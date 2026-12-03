@@ -2,17 +2,33 @@
   "name": "@yajob/api",
   "version": "0.0.0",
   "private": true,
-  "description": "YaJob backend (NestJS). Placeholder until YAJ-9 scaffolds the Nest app.",
+  "description": "YaJob backend (NestJS): REST API, CLI and MCP server.",
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "build": "tsc -b",
+    "dev": "tsc -b && concurrently --kill-others --names tsc,api \"tsc -b --watch --preserveWatchOutput\" \"node --watch dist/main.js\"",
     "start": "node dist/main.js"
   },
   "dependencies": {
-    "@yajob/shared": "workspace:*"
+    "@nestjs/common": "^12.6.3",
+    "@nestjs/config": "^12.1.1",
+    "@nestjs/core": "^12.6.3",
+    "@nestjs/event-emitter": "^12.0.3",
+    "@nestjs/platform-express": "^12.6.3",
+    "@orpc/nest": "^1.17.3",
+    "@yajob/shared": "workspace:*",
+    "express": "^5.3.0",
+    "nestjs-pino": "^5.3.2",
+    "pino": "^10.4.0",
+    "pino-http": "^11.0.0",
+    "pino-pretty": "^13.2.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^24.19.4"
+    "@types/node": "^24.19.4",
+    "concurrently": "^10.1.0"
   }
 }
