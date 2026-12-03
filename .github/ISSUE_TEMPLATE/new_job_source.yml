@@ -1,0 +1,48 @@
+name: New job source
+description: Propose a new job board for Job Discovery.
+labels: [job-source]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: Job board
+      placeholder: e.g. Computrabajo
+    validations:
+      required: true
+  - type: input
+    id: url
+    attributes:
+      label: Website
+    validations:
+      required: true
+  - type: dropdown
+    id: access
+    attributes:
+      label: How can offers be fetched?
+      options:
+        - Official public API
+        - Public RSS / feed
+        - Public HTML pages (no login)
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: Endpoints, rate limits, regions or anything that helps implement it.
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Scraping rules
+      options:
+        - label: Offers can be fetched without logging in
+          required: true
+        - label: I checked the site's terms of service and robots.txt
+          required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to implement this source myself
