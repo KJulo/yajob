@@ -1,0 +1,7 @@
+{
+  "name": "@yajob/web",
+  "version": "0.0.0",
+  "private": true,
+  "description": "YaJob web dashboard (Next.js). Placeholder until YAJ-25 migrates the React template.",
+  "license": "AGPL-3.0-only"
+}
