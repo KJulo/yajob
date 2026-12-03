@@ -1,0 +1,601 @@
+{
+  "data": [
+    {
+      "id": "tech-lead-grupo-mariposa-remote-09e1",
+      "type": "job",
+      "attributes": {
+        "title": "Tech Lead",
+        "description_headline": "Requisitos del perfil",
+        "description": "<div>Buscamos un profesional con experiencia senior en al menos una de las competencias técnicas (backend o frontend). El candidato deberá contar con experiencia probada en liderar equipos técnicos y habilidades para coordinar con diversas áreas involucradas en el desarrollo de software.</div><div>El stack tecnológico utilizado por la compañía incluye:</div><ul><li>Backend: Java, Golang, Node.js</li><li>Bases de datos: MongoDB, Couchbase</li><li>Frontend: Angular, Flutter</li></ul><div>Además, debe poseer habilidades blandas como liderazgo, comunicación efectiva, capacidad para motivar y facilitar el trabajo en equipo, así como un enfoque hacia la mejora continua y solución proactiva de problemas.</div>",
+        "projects": "<div><strong>Global Mobility Apex, S.A.</strong> es una corporación multinacional de bebidas y alimentos fundada en 1885, con presencia en más de 14 países y más de 15,000 colaboradores. Nuestro portafolio de bebidas es el más amplio de la región, con socios estratégicos como PepsiCo y AB InBev. En los últimos años hemos impulsado una expansión global, estructurándonos en cuatro unidades de negocio: apex (transformación), cbc (distribución), beliv (innovación en bebidas) y bia (alimentos). Buscamos talentos para acompañar nuestra estrategia de crecimiento y liderar iniciativas tecnológicas que soporten nuestra misión de entregar valor y alegría a nuestros clientes y comunidades.</div>",
+        "functions_headline": "Responsabilidades principales",
+        "functions": "<ul><li>Liderar un equipo multidisciplinario que incluye perfiles de backend, frontend y data.</li><li>Coordinar y colaborar con equipos de Cloud, Delivery y QA para asegurar la calidad y la entrega oportuna de los proyectos.</li><li>Servir como guía y puente entre los equipos de producto y desarrollo, facilitando la comunicación y alineación estratégica.</li><li>Participar activamente en el diseño y construcción de soluciones de alto nivel con enfoque en resiliencia y alta disponibilidad.</li><li>Mantener motivado al equipo y actuar como facilitador de procesos para promover un ambiente de trabajo positivo y eficiente.</li></ul>",
+        "benefits_headline": "Condiciones",
+        "benefits": "<ul><li>Ambiente de trabajo colaborativo y dinámico.</li><li>Desarrollo profesional continuo y oportunidades de crecimiento.</li><li>Flexibilidad de horarios y equilibrio entre vida laboral y personal.</li></ul>",
+        "desirable_headline": "Habilidades deseables",
+        "desirable": "<div>Se valorará experiencia adicional en manejo de arquitecturas de microservicios, conocimiento avanzado de prácticas de DevOps, experiencia previa en entornos ágiles, y familiaridad con metodologías de aseguramiento de calidad y testing automatizado. También se considera un plus el conocimiento en herramientas de monitoreo y gestión de la observabilidad para garantizar la alta disponibilidad de los sistemas.</div>",
+        "remote": true,
+        "remote_modality": "remote_local",
+        "remote_zone": null,
+        "countries": ["Remote"],
+        "lang": "es",
+        "category_name": "Programming",
+        "perks": ["flexible_hours", "health_coverage"],
+        "min_salary": null,
+        "max_salary": null,
+        "published_at": 1796252811,
+        "response_time_in_days": {
+          "min": 15,
+          "max": 27
+        },
+        "applications_count": 33,
+        "location_regions": {
+          "data": [
+            {
+              "id": 9,
+              "type": "location_region"
+            }
+          ]
+        },
+        "location_tenants": {
+          "data": [
+            {
+              "id": 2,
+              "type": "location_tenant"
+            },
+            {
+              "id": 27,
+              "type": "location_tenant"
+            },
+            {
+              "id": 3,
+              "type": "location_tenant"
+            },
+            {
+              "id": 1,
+              "type": "location_tenant"
+            },
+            {
+              "id": 7,
+              "type": "location_tenant"
+            },
+            {
+              "id": 6,
+              "type": "location_tenant"
+            }
+          ]
+        },
+        "location_cities": {
+          "data": []
+        },
+        "modality": {
+          "data": {
+            "id": 1,
+            "type": "modality"
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": 4,
+            "type": "seniority"
+          }
+        },
+        "tags": {
+          "data": [
+            {
+              "id": 2,
+              "type": "tag"
+            },
+            {
+              "id": 58,
+              "type": "tag"
+            },
+            {
+              "id": 100,
+              "type": "tag"
+            },
+            {
+              "id": 104,
+              "type": "tag"
+            },
+            {
+              "id": 133,
+              "type": "tag"
+            },
+            {
+              "id": 296,
+              "type": "tag"
+            },
+            {
+              "id": 36856,
+              "type": "tag"
+            },
+            {
+              "id": 36857,
+              "type": "tag"
+            },
+            {
+              "id": 37863,
+              "type": "tag"
+            }
+          ]
+        },
+        "company": {
+          "data": {
+            "id": 12414,
+            "type": "company"
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://www.getonbrd.com/jobs/tech-lead-grupo-mariposa-remote-09e1"
+      }
+    },
+    {
+      "id": "desarrollador-full-stack-java-net-bc-tecnologia-santiago",
+      "type": "job",
+      "attributes": {
+        "title": "Desarrollador Full-Stack Java / .NET",
+        "description_headline": "Requisitos excluyentes",
+        "description": "<ul><li>Profesional titulado de Analista Programador, Ingeniería en Informática, Ingeniería Civil Informática o carrera afín.</li><li>Al menos 2 años de experiencia en proyectos de desarrollo de software.</li><li>Experiencia en desarrollo Full Stack con Java y .NET.</li><li>Experiencia con Java/J2EE, JSF, Hibernate, JSP y Apache Camel.</li><li>Experiencia con C#, .NET Framework, .NET Core / .NET moderno y ASP.NET Core.</li><li>Experiencia con servidores de aplicaciones Red Hat JBoss EAP, IBM WebSphere u Oracle WebLogic.</li><li>Experiencia con Angular o AngularJS (desde la versión 1.5.0).</li><li>Experiencia con bases de datos Oracle (PL/SQL) o SQL Server 2008 en adelante.</li><li>Conocimientos de APIs y seguridad de servicios.</li><li>Conocimientos de arquitectura SOA y servicios REST y SOAP.</li><li>Manejo de control de versiones Git.</li><li>Experiencia con Eclipse, JBoss Developer Studio, Visual Studio o Visual Studio Code.</li><li>No encontrarse cursando estudios actualmente.</li></ul><p>Buscamos un profesional con experiencia en desarrollo y mantenimiento de aplicaciones frontend y backend, orientado a la calidad de los entregables, el trabajo colaborativo y la mejora continua.</p><ul><li>Proactividad y orientación a resultados.</li><li>Comunicación efectiva.</li><li>Trabajo en equipo.</li><li>Capacidad de autoaprendizaje.</li><li>Adaptabilidad a nuevos desafíos tecnológicos.</li><li>Orientación a la calidad y mejora continua.</li></ul>",
+        "projects": "<p>En <strong>BC Tecnología</strong> nos encontramos en búsqueda de un <strong>Desarrollador Full Stack Java / .NET Semi Senior</strong> para integrarse a un importante proyecto del sector bancario.</p><p>Buscamos un profesional responsable del desarrollo e implementación de soluciones tecnológicas, participando activamente en la construcción y evolución de componentes de software, bajo la orientación de perfiles senior.</p><p>Su rol estará enfocado en el desarrollo integral de aplicaciones, siguiendo los lineamientos técnicos y metodológicos definidos por el equipo, asegurando la calidad de las entregas, el cumplimiento de los objetivos y la aplicación de buenas prácticas de desarrollo, en un entorno colaborativo y de aprendizaje continuo.</p>",
+        "functions_headline": "Principales funciones",
+        "functions": "<ul><li>Desarrollar e implementar soluciones de software, siguiendo las especificaciones técnicas y funcionales definidas por el equipo.</li><li>Participar en el desarrollo y mantenimiento de aplicaciones frontend y backend.</li><li>Ejecutar pruebas unitarias, revisiones de código y actividades de aseguramiento de calidad.</li><li>Elaborar y mantener documentación técnica.</li><li>Participar en la integración de aplicaciones, APIs y servicios.</li><li>Cumplir con los estándares de desarrollo, seguridad y calidad establecidos por la organización.</li><li>Identificar y comunicar oportunamente riesgos e impedimentos técnicos.</li><li>Colaborar con equipos multidisciplinarios, contribuyendo a la mejora continua y al cumplimiento de los compromisos.</li></ul>",
+        "benefits_headline": "",
+        "benefits": "",
+        "desirable_headline": "Conocimientos deseables",
+        "desirable": "<ul><li>Red Hat JBoss Fuse.</li><li>ASP.NET MVC.</li><li>TypeScript y JavaScript.</li><li>Manejo de estructuras JSON.</li><li>NPM, Bower y Gulp.</li></ul>",
+        "remote": false,
+        "remote_modality": "hybrid",
+        "remote_zone": null,
+        "countries": ["Chile"],
+        "lang": "lang_not_specified",
+        "category_name": "Programming",
+        "perks": [],
+        "min_salary": null,
+        "max_salary": null,
+        "published_at": 1796237249,
+        "response_time_in_days": {
+          "min": null,
+          "max": null
+        },
+        "applications_count": 10,
+        "location_regions": {
+          "data": []
+        },
+        "location_tenants": {
+          "data": []
+        },
+        "location_cities": {
+          "data": [
+            {
+              "id": 1,
+              "type": "location_city"
+            }
+          ]
+        },
+        "modality": {
+          "data": {
+            "id": 1,
+            "type": "modality"
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": 3,
+            "type": "seniority"
+          }
+        },
+        "tags": {
+          "data": [
+            {
+              "id": 2,
+              "type": "tag"
+            },
+            {
+              "id": 5,
+              "type": "tag"
+            },
+            {
+              "id": 53,
+              "type": "tag"
+            },
+            {
+              "id": 104,
+              "type": "tag"
+            },
+            {
+              "id": 159,
+              "type": "tag"
+            },
+            {
+              "id": 875,
+              "type": "tag"
+            },
+            {
+              "id": 3528,
+              "type": "tag"
+            },
+            {
+              "id": 15661,
+              "type": "tag"
+            }
+          ]
+        },
+        "company": {
+          "data": {
+            "id": 9458,
+            "type": "company"
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://www.getonbrd.com/jobs/desarrollador-full-stack-java-net-bc-tecnologia-santiago"
+      }
+    },
+    {
+      "id": "desarrollador-full-stack-bc-tecnologia-remote-58ae",
+      "type": "job",
+      "attributes": {
+        "title": "Desarrollador Full-Stack",
+        "description_headline": "Requisitos",
+        "description": "<ul><li>Formación profesional universitaria en Ingeniería Civil, Ingeniería de Ejecución o carrera relacionada al área TI.</li><li>Al menos 2 años de experiencia en desarrollo de software.</li><li>Experiencia en desarrollo Full Stack.</li><li>Manejo de JavaScript, Node.js y Angular.</li><li>Experiencia con Java y Spring Boot.</li><li>Conocimientos de HTML y CSS.</li><li>Experiencia trabajando con PostgreSQL.</li><li>Conocimiento de APIs REST y su aplicación práctica.</li><li>Experiencia desarrollando microservicios con Node.js / Express.</li><li>Conocimientos de programación orientada a objetos.</li><li>Experiencia realizando pruebas unitarias y de integración.</li><li>Conocimientos de desarrollo web responsive.</li><li>Experiencia con metodologías ágiles, idealmente Scrum.</li></ul>",
+        "projects": "<p>En BC Tecnología nos encontramos en búsqueda de un/a Desarrollador/a Full Stack para integrarse a un proyecto tecnológico orientado al desarrollo, evolución y continuidad operacional de soluciones TI.</p><p>Buscamos un profesional con experiencia tanto en Frontend como Backend, capaz de analizar requerimientos, desarrollar nuevas funcionalidades, mantener sistemas existentes y asegurar la calidad de las soluciones implementadas.</p>",
+        "functions_headline": "Principales funciones",
+        "functions": "<ul><li>Crear y modificar componentes de software asociados a mejoras, automatizaciones y nuevos requerimientos.</li><li>Desarrollar funcionalidades tanto Frontend como Backend.</li><li>Diseñar y desarrollar soluciones eficientes, escalables y mantenibles.</li><li>Desarrollar APIs, BFF y microservicios.</li><li>Realizar y mantener pruebas unitarias e integrales.</li><li>Validar las soluciones desarrolladas en los distintos ambientes.</li><li>Corregir defectos o incidencias detectadas durante las pruebas QA.</li><li>Participar activamente en cada sprint, asegurando entregables con calidad y potencialmente desplegables a producción.</li><li>Aplicar buenas prácticas de programación y estándares definidos por arquitectura y liderazgo técnico.</li><li>Participar en la mejora continua de las soluciones y procesos de desarrollo.</li><li>Colaborar con Product Owner, QA, arquitectura y equipos técnicos.</li></ul>",
+        "benefits_headline": "",
+        "benefits": "",
+        "desirable_headline": "Conocimientos adicionales valorados",
+        "desirable": "<ul><li>Experiencia con AWS o Microsoft Azure.</li><li>Manejo de pipelines CI/CD.</li><li>Experiencia técnica en gestión de proyectos o liderazgo de equipos de desarrollo.</li><li>Conocimientos en arquitectura de software.</li><li>Experiencia en ambientes de alta disponibilidad y continuidad operacional.</li><li>Ideal experiencia con Adobe Experience Manager (AEM).</li></ul>",
+        "remote": true,
+        "remote_modality": "remote_local",
+        "remote_zone": null,
+        "countries": ["Remote"],
+        "lang": "lang_not_specified",
+        "category_name": "Programming",
+        "perks": [],
+        "min_salary": 1900,
+        "max_salary": 2000,
+        "published_at": 1796162111,
+        "response_time_in_days": {
+          "min": null,
+          "max": null
+        },
+        "applications_count": 111,
+        "location_regions": {
+          "data": []
+        },
+        "location_tenants": {
+          "data": [
+            {
+              "id": 1,
+              "type": "location_tenant"
+            }
+          ]
+        },
+        "location_cities": {
+          "data": []
+        },
+        "modality": {
+          "data": {
+            "id": 1,
+            "type": "modality"
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": 3,
+            "type": "seniority"
+          }
+        },
+        "tags": {
+          "data": [
+            {
+              "id": 1,
+              "type": "tag"
+            },
+            {
+              "id": 2,
+              "type": "tag"
+            },
+            {
+              "id": 51,
+              "type": "tag"
+            },
+            {
+              "id": 58,
+              "type": "tag"
+            },
+            {
+              "id": 104,
+              "type": "tag"
+            },
+            {
+              "id": 156,
+              "type": "tag"
+            },
+            {
+              "id": 587,
+              "type": "tag"
+            },
+            {
+              "id": 863,
+              "type": "tag"
+            },
+            {
+              "id": 888,
+              "type": "tag"
+            }
+          ]
+        },
+        "company": {
+          "data": {
+            "id": 9458,
+            "type": "company"
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://www.getonbrd.com/jobs/desarrollador-full-stack-bc-tecnologia-remote-58ae"
+      }
+    },
+    {
+      "id": "tech-lead-grupo-mariposa-remote-ff58",
+      "type": "job",
+      "attributes": {
+        "title": "Tech Lead",
+        "description_headline": "Requisitos del perfil",
+        "description": "<div>Buscamos un profesional con experiencia senior en al menos una de las competencias técnicas (backend o frontend). El candidato deberá contar con experiencia probada en liderar equipos técnicos y habilidades para coordinar con diversas áreas involucradas en el desarrollo de software.</div><div>El stack tecnológico utilizado por la compañía incluye:</div><ul><li>Backend: Java, Golang, Node.js</li><li>Bases de datos: MongoDB, Couchbase</li><li>Frontend: Angular, Flutter</li></ul><div>Además, debe poseer habilidades blandas como liderazgo, comunicación efectiva, capacidad para motivar y facilitar el trabajo en equipo, así como un enfoque hacia la mejora continua y solución proactiva de problemas.</div>",
+        "projects": "<div><strong>Global Mobility Apex, S.A.</strong> es una corporación multinacional de bebidas y alimentos fundada en 1885, con presencia en más de 14 países y más de 15,000 colaboradores. Nuestro portafolio de bebidas es el más amplio de la región, con socios estratégicos como PepsiCo y AB InBev. En los últimos años hemos impulsado una expansión global, estructurándonos en cuatro unidades de negocio: apex (transformación), cbc (distribución), beliv (innovación en bebidas) y bia (alimentos). Buscamos talentos para acompañar nuestra estrategia de crecimiento y liderar iniciativas tecnológicas que soporten nuestra misión de entregar valor y alegría a nuestros clientes y comunidades.</div>",
+        "functions_headline": "Responsabilidades principales",
+        "functions": "<ul><li>Liderar un equipo multidisciplinario que incluye perfiles de backend, frontend y data.</li><li>Coordinar y colaborar con equipos de Cloud, Delivery y QA para asegurar la calidad y la entrega oportuna de los proyectos.</li><li>Servir como guía y puente entre los equipos de producto y desarrollo, facilitando la comunicación y alineación estratégica.</li><li>Participar activamente en el diseño y construcción de soluciones de alto nivel con enfoque en resiliencia y alta disponibilidad.</li><li>Mantener motivado al equipo y actuar como facilitador de procesos para promover un ambiente de trabajo positivo y eficiente.</li></ul>",
+        "benefits_headline": "Condiciones",
+        "benefits": "<ul><li>Ambiente de trabajo colaborativo y dinámico.</li><li>Desarrollo profesional continuo y oportunidades de crecimiento.</li><li>Flexibilidad de horarios y equilibrio entre vida laboral y personal.</li></ul>",
+        "desirable_headline": "Habilidades deseables",
+        "desirable": "<div>Se valorará experiencia adicional en manejo de arquitecturas de microservicios, conocimiento avanzado de prácticas de DevOps, experiencia previa en entornos ágiles, y familiaridad con metodologías de aseguramiento de calidad y testing automatizado. También se considera un plus el conocimiento en herramientas de monitoreo y gestión de la observabilidad para garantizar la alta disponibilidad de los sistemas.</div>",
+        "remote": true,
+        "remote_modality": "remote_local",
+        "remote_zone": null,
+        "countries": ["Remote"],
+        "lang": "es",
+        "category_name": "Programming",
+        "perks": ["flexible_hours", "health_coverage"],
+        "min_salary": null,
+        "max_salary": null,
+        "published_at": 1795535105,
+        "response_time_in_days": {
+          "min": 1,
+          "max": 7
+        },
+        "applications_count": 280,
+        "location_regions": {
+          "data": [
+            {
+              "id": 9,
+              "type": "location_region"
+            }
+          ]
+        },
+        "location_tenants": {
+          "data": [
+            {
+              "id": 1,
+              "type": "location_tenant"
+            },
+            {
+              "id": 2,
+              "type": "location_tenant"
+            },
+            {
+              "id": 6,
+              "type": "location_tenant"
+            },
+            {
+              "id": 27,
+              "type": "location_tenant"
+            },
+            {
+              "id": 7,
+              "type": "location_tenant"
+            }
+          ]
+        },
+        "location_cities": {
+          "data": []
+        },
+        "modality": {
+          "data": {
+            "id": 1,
+            "type": "modality"
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": 4,
+            "type": "seniority"
+          }
+        },
+        "tags": {
+          "data": [
+            {
+              "id": 2,
+              "type": "tag"
+            },
+            {
+              "id": 58,
+              "type": "tag"
+            },
+            {
+              "id": 100,
+              "type": "tag"
+            },
+            {
+              "id": 104,
+              "type": "tag"
+            },
+            {
+              "id": 133,
+              "type": "tag"
+            },
+            {
+              "id": 296,
+              "type": "tag"
+            },
+            {
+              "id": 3502,
+              "type": "tag"
+            },
+            {
+              "id": 36856,
+              "type": "tag"
+            },
+            {
+              "id": 36857,
+              "type": "tag"
+            },
+            {
+              "id": 37863,
+              "type": "tag"
+            }
+          ]
+        },
+        "company": {
+          "data": {
+            "id": 12414,
+            "type": "company"
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://www.getonbrd.com/jobs/tech-lead-grupo-mariposa-remote-ff58"
+      }
+    },
+    {
+      "id": "desarrollador-full-stack-junior-python-django-react-magnet-santiago",
+      "type": "job",
+      "attributes": {
+        "title": "Desarrollador Full-Stack Junior (Python, Django, React)",
+        "description_headline": "Requisitos mínimos",
+        "description": "<ul><li>Entre 0 y 2 años de experiencia en desarrollo web. También consideramos recién egresados/as con proyectos propios, portafolio sólido o prácticas profesionales relevantes.</li><li>Formación en Ingeniería Civil Informática, Ingeniería en Ejecución Informática, Analista Programador o carreras afines.</li><li>Conocimientos de HTML, CSS y JavaScript/TypeScript.</li><li>Conocimientos de lógica de programación y fundamentos de desarrollo web.</li><li>Manejo de Git para control de versiones.</li><li>Experiencia o conocimientos en algún framework de desarrollo web, como Django o NestJS.</li></ul>",
+        "projects": "<p>Magnet es una empresa de ingeniería enfocada en usar software para entregar soluciones de alta calidad a los problemas de nuestros clientes. Nos gusta entender sus procesos y su negocio para así entregarles el máximo valor posible.</p><p>Hace 14 años comenzamos desarrollando pequeñas plataformas de software, pero hoy trabajamos en grandes proyectos, como gestionar las limitaciones operacionales de una aerolínea completa o digitalizar el proceso de migraciones de un país.</p><p>Si bien somos bastante exigentes en términos técnicos, ya que tenemos un gran enfoque en la ingeniería, también nos dedicamos a pasarlo bien cada vez que podemos. En ese sentido, nos esforzamos muchísimo en tener una cultura abierta, que le permita a todas/os crecer profesionalmente y sentirse bien en su trabajo, no solo porque entendemos que entregar productos de calidad está directamente relacionado a un equipo feliz, sino porque ese es el tipo de empresa que decidimos formar.</p>",
+        "functions_headline": "Propósito del cargo",
+        "functions": "<p>¡Estamos en búsqueda de un/a <strong>Desarrollador/a Web Fullstack Junior</strong> para sumarse al equipo de <strong>Innovación y Desarrollo</strong>!</p><p>Buscamos a alguien con ganas de aprender, experimentar y participar en la construcción de soluciones tecnológicas desde cero. Serás parte de un equipo enfocado en desarrollar aplicaciones web que respondan a necesidades del negocio, trabajando tanto en el frontend como en el backend.</p><p>Tu rol será desarrollar, probar y mantener aplicaciones web de extremo a extremo, integrando APIs y servicios en la nube, y contribuyendo a la mejora continua de los procesos de desarrollo, siempre con foco en entregar soluciones de valor.</p><p>Si bien esperamos que siempre tengas una opinión sobre cómo debe ser la solución que implementas, siempre podrás apoyarte en nuestro equipo (y particularmente en devs con más experiencia y seniority) para intercambiar ideas, obtener guía en el aprendizaje y apoyo en el diseño de la arquitectura de la solución.</p><p><strong>Responsabilidades y habilidades</strong></p><ul><li>Desarrollar, probar y mantener aplicaciones web, tanto en el frontend como en el backend.</li><li>Construir e integrar APIs y servicios externos.</li><li>Colaborar con distintas áreas del negocio para comprender sus necesidades y desarrollar soluciones que aporten valor.</li><li>Participar en la mejora continua de los procesos de desarrollo, con foco en la calidad y el delivery.</li><li>Contribuir a la construcción de soluciones tecnológicas desde cero.</li></ul>",
+        "benefits_headline": "Beneficios",
+        "benefits": "<p>Nos esforzamos en crear un ambiente de trabajo y una cultura que potencie a nuestro equipo. Tenemos una organización horizontal en la que hay espacio para el aporte de todos al tomar decisiones. Fomentamos una cultura abierta para tener feedback constante por parte del equipo y así mejorar cuando nos equivocamos.</p><p>Celebramos los cumpleaños y planificamos actividades de encuentro de equipo durante el año. También el equipo ha creado varios \"clubes secretos\" que organizan actividades por su cuenta (after office, salidas al cine, etc).</p><p><strong>Además:</strong></p><ul><li>Seguro complementario de salud, vida, dental y catastrófico.</li><li>Descuentos en farmacias, clínicas dentales y convenios con instituciones.</li><li>Espacios de capacitación, con acceso a cursos y material.</li><li>Inducciones para asumir tus responsabilidades.</li><li>Soporte práctico y teórico, al cual podrás acudir en cualquier momento.</li><li>Actividades anuales, como el aniversario, fiestas patrias y el paseíto de fin de año.</li></ul>",
+        "desirable_headline": "Requisitos opcionales",
+        "desirable": "<ul><li>Back-end: Conocimientos de Python y Django o Django REST Framework.</li><li>Front-end: Conocimientos de React.</li><li>Cloud / Infraestructura: Nociones de Google Cloud Platform (GCP) o experiencia realizando despliegues en la nube.</li><li>Bases de Datos: Manejo de bases de datos SQL (PostgreSQL, MySQL) o NoSQL.</li></ul>",
+        "remote": false,
+        "remote_modality": "no_remote",
+        "remote_zone": null,
+        "countries": ["Chile"],
+        "lang": "es",
+        "category_name": "Programming",
+        "perks": [
+          "internal_talks",
+          "life_insurance",
+          "paid_sick_days",
+          "digital_library",
+          "health_coverage",
+          "company_retreats",
+          "computer_repairs",
+          "dental_insurance",
+          "computer_provided",
+          "personal_coaching",
+          "shopping_discounts"
+        ],
+        "min_salary": 1600,
+        "max_salary": 1900,
+        "published_at": 1795469057,
+        "response_time_in_days": {
+          "min": 0,
+          "max": 2
+        },
+        "applications_count": 524,
+        "location_regions": {
+          "data": []
+        },
+        "location_tenants": {
+          "data": []
+        },
+        "location_cities": {
+          "data": [
+            {
+              "id": 1,
+              "type": "location_city"
+            }
+          ]
+        },
+        "modality": {
+          "data": {
+            "id": 1,
+            "type": "modality"
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": 2,
+            "type": "seniority"
+          }
+        },
+        "tags": {
+          "data": [
+            {
+              "id": 1,
+              "type": "tag"
+            },
+            {
+              "id": 11,
+              "type": "tag"
+            },
+            {
+              "id": 12,
+              "type": "tag"
+            },
+            {
+              "id": 18,
+              "type": "tag"
+            },
+            {
+              "id": 53,
+              "type": "tag"
+            },
+            {
+              "id": 64,
+              "type": "tag"
+            },
+            {
+              "id": 82,
+              "type": "tag"
+            },
+            {
+              "id": 123,
+              "type": "tag"
+            },
+            {
+              "id": 259,
+              "type": "tag"
+            },
+            {
+              "id": 828,
+              "type": "tag"
+            }
+          ]
+        },
+        "company": {
+          "data": {
+            "id": 1517,
+            "type": "company"
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://www.getonbrd.com/jobs/desarrollador-full-stack-junior-python-django-react-magnet-santiago"
+      }
+    }
+  ],
+  "meta": {
+    "page": 1,
+    "per_page": 5,
+    "total_pages": 9
+  }
+}

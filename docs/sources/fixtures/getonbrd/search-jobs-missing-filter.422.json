@@ -1,0 +1,4 @@
+{
+  "message": "One of query, companies, featured, remote, country_code, board_host parameters is required",
+  "code": "unprocessable_content"
+}
