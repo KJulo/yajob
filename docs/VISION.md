@@ -86,13 +86,36 @@ apps/
       mcp/            MCP server exposing the services to agents (future)
   web/        Next.js dashboard
 packages/
-  shared/     Shared types and DTOs
+  shared/     Shared types, zod schemas and oRPC contracts
 ```
 
 - **Stack:** TypeScript (strict) everywhere, NestJS, Next.js, Prisma, SQLite (Postgres optional),
   pnpm workspaces.
 - Services talk to each other only through their module's public service API. They never read
-  another module's tables directly.
+  another module's tables directly. A lint rule enforces these boundaries, and modules can react
+  to each other through in-process events.
+- **API layer:** contract-first with [oRPC](https://orpc.unnoq.com/). Contracts and zod schemas live
+  in `packages/shared`. From the same contracts, the backend serves a versioned REST API
+  (`/api/v1`) with an OpenAPI spec, and the web app gets a fully typed client. The OpenAPI spec is
+  a public contract: breaking it must be a deliberate, versioned change.
+- The CLI and the MCP server call the module services in-process, without going through HTTP.
+
+## Clients and remote access (future)
+
+The API is designed so other clients can connect to your own instance, for example a native
+mobile app (Swift/Kotlin clients generated from the OpenAPI spec, or the typed oRPC client in
+React Native).
+
+- **Localhost by default.** The server listens on `127.0.0.1` unless you opt in to your network
+  (`HOST` setting or device pairing).
+- **Device pairing by QR code.** The dashboard (or `yajob pair`) shows a QR code with the server
+  address and a one-time code. The device exchanges it for its own token, and paired devices can
+  be listed and revoked at any time. No accounts, no passwords.
+- **Local networks only by default.** Only localhost, private LAN and Tailscale addresses are
+  accepted unless you explicitly allow public ones.
+- **Away from home:** use a private network such as [Tailscale](https://tailscale.com/) or your own
+  tunnel. YaJob will never run a central relay. A self-hostable, end-to-end encrypted, opt-in relay
+  may be considered later.
 
 ## Roadmap
 
