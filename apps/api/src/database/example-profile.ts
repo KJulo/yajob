@@ -17,17 +17,20 @@ export const EXAMPLE_SEARCH_PROFILE = {
 } satisfies Prisma.SearchProfileCreateInput;
 
 /**
- * Creates the example search profile, or resets it to its defaults when it already exists, so the
- * seed can run any number of times.
+ * Creates the example search profile when no profile with its name exists. An existing profile is
+ * left untouched, so the seed can run any number of times without undoing the user's edits.
  */
-export function seedExampleSearchProfile(
+export async function seedExampleSearchProfile(
   prisma: Pick<PrismaClient, 'searchProfile'>,
-): Promise<{ id: string; name: string }> {
-  const { name, ...fields } = EXAMPLE_SEARCH_PROFILE;
-  return prisma.searchProfile.upsert({
-    where: { name },
-    create: EXAMPLE_SEARCH_PROFILE,
-    update: fields,
-    select: { id: true, name: true },
+): Promise<{ id: string; name: string; created: boolean }> {
+  const select = { id: true, name: true } as const;
+  const existing = await prisma.searchProfile.findUnique({
+    where: { name: EXAMPLE_SEARCH_PROFILE.name },
+    select,
   });
+  if (existing) {
+    return { ...existing, created: false };
+  }
+  const profile = await prisma.searchProfile.create({ data: EXAMPLE_SEARCH_PROFILE, select });
+  return { ...profile, created: true };
 }
