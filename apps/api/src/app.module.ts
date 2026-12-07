@@ -7,6 +7,7 @@ import { LoggerModule } from 'nestjs-pino';
 import { type Env, validateEnv } from './config/env.js';
 import { ENV_FILE_PATH } from './config/paths.js';
 import { DatabaseModule } from './database/index.js';
+import { HttpClientModule } from './http/index.js';
 import { createLoggerOptions } from './logging/logger-options.js';
 import { ApplicationsModule } from './modules/applications/index.js';
 import { DiscoveryModule } from './modules/discovery/index.js';
@@ -34,6 +35,7 @@ import { HealthModule } from './modules/health/index.js';
     // In-process events: modules react to each other's events instead of importing internals.
     EventEmitterModule.forRoot(),
     DatabaseModule,
+    HttpClientModule,
     ORPCModule.forRoot({}),
     HealthModule,
     DiscoveryModule,

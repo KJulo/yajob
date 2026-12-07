@@ -34,6 +34,9 @@ once and the process exits with code 1.
 | `LOG_LEVEL`    | `info`                 | Minimum pino log level.                                           |
 | `DATABASE_URL` | `file:./data/yajob.db` | SQLite file. Relative paths resolve from `apps/api`.              |
 
+The `HTTP_*` variables configure the outbound HTTP client; see
+[Outbound HTTP client](#outbound-http-client).
+
 Each HTTP request is logged at `info` (failures at `error`), except successful
 `GET /api/v1/health` checks, which are logged at `debug` so container healthchecks do not flood
 the logs.
@@ -102,6 +105,61 @@ The schema avoids SQLite-only features, so Postgres stays an option. Switching m
 `provider = "postgresql"` in the schema, replacing the driver adapter in
 `src/database/sqlite-adapter.ts` (for example `@prisma/adapter-pg`), relaxing the `file:` check on
 `DATABASE_URL`, and generating a new initial migration for Postgres.
+
+## Outbound HTTP client
+
+Job source providers call the network through the shared `HttpClient` from `src/http` (import it
+from `src/http/index.ts`; `pnpm lint` rejects imports of its internals). `HttpClientModule` is
+global, so a provider just injects `HttpClient`. It is a thin layer over Node's built-in `fetch`
+(undici), with no extra dependency:
+
+```ts
+const { body } = await this.http.getJson('getonbrd', url); // body: unknown, parse it with zod
+const page = await this.http.getText('linkedin', url, { headers: { 'Accept-Language': 'en-US' } });
+```
+
+- **Honest identity.** Every request sends `User-Agent: YaJob/<version> (+https://github.com/KJulo/yajob)`
+  (the version comes from `apps/api/package.json`), or `HTTP_USER_AGENT` if set. Callers cannot set
+  `User-Agent` or `Cookie`, there is no cookie jar, and browser user agents are rejected at startup.
+  See the provider rules in [CONTRIBUTING.md](../../CONTRIBUTING.md#adding-a-new-job-source).
+- **Pacing per source.** Each source key (`getonbrd`, `linkedin`, or any other, which gets the
+  `DEFAULT` settings) has one rate limiter, shared by every request to that source in the process.
+  It spaces the starts of requests by a minimum interval plus random jitter and caps how many run
+  at once. Retries are paced too.
+- **Retries.** Only `GET` and `HEAD` are retried: on network errors, timeouts and the statuses in
+  `HTTP_RETRY_STATUSES` (`429` and `5xx`; other `4xx` never are), up to `HTTP_MAX_ATTEMPTS`, with
+  exponential backoff and full jitter. A `Retry-After` header (seconds or HTTP date) replaces the
+  backoff, but a wait longer than `HTTP_RETRY_MAX_DELAY_MS` is never accepted.
+- **`429 Too Many Requests`.** The client waits for `Retry-After` (or the source's cooldown) and
+  retries, and every other request to the source waits as well. After `HTTP_MAX_RATE_LIMIT_RETRIES`
+  retries, or when the wait would exceed `HTTP_RETRY_MAX_DELAY_MS`, it throws `RateLimitedError`
+  with `retryAt`, the earliest time to try again. It never retries forever: the provider should end
+  its run for that source as partial and not call it again before `retryAt` (backing off further on
+  consecutive rate-limited runs is the scheduler's job).
+- **Timeouts and cancellation.** Each attempt has a timeout (`HTTP_TIMEOUT_MS`, or `timeoutMs` per
+  call) that covers the headers and the body. A caller's `signal` cancels the request, its retries
+  and its waits; the call then rejects with the signal's reason (an `AbortError`).
+- **Errors.** `HttpStatusError` (non-`2xx` answer, with `status`: a provider can treat `404` as a
+  removed posting), its subclass `RateLimitedError`, `TimeoutError` and `NetworkError`. All extend
+  `HttpClientError`, which carries the `source`, the logged `url` and the number of `attempts`.
+- **Logging.** One line per attempt through pino, with `source`, `method`, `url`, `status` (or
+  `error`), `latencyMs` and `attempt`. Successes and non-retried `4xx` are logged at `info`; retries
+  (with `retryInMs`), `5xx`, network failures and rate limiting (with `retryAt`) at `warn`. Bodies
+  and headers are never logged, and the values of query parameters that look sensitive (`api_key`,
+  `token`, `signature`…) are redacted.
+
+Default pacing, derived from the research in [`docs/sources/`](../../docs/sources):
+
+| Source     | Interval | Jitter | Concurrency | Cooldown after a `429` | Why                                                                                                   |
+| ---------- | -------- | ------ | ----------- | ---------------------- | ----------------------------------------------------------------------------------------------------- |
+| `getonbrd` | 500 ms   | 0      | 1           | 10 s, then retry once  | Its documented limit is 20 requests every 5 s per IP ([getonbrd.md](../../docs/sources/getonbrd.md)). |
+| `linkedin` | 30 s     | 0–10 s | 1           | 5 min: ends the run    | `429`s at 7 s and 15 s spacing, none at ≥ 20 s ([linkedin.md](../../docs/sources/linkedin.md)).       |
+| others     | 1 s      | 0      | 1           | 30 s, then retry once  | Conservative default for a source without its own settings.                                           |
+
+Every value can be overridden with the `HTTP_<SOURCE>_*` variables in [`.env.example`](.env.example).
+The client does not depend on Nest: tests construct it with `new HttpClient(config, { clock })`,
+injecting a fake clock so backoff and pacing never really wait (see `test/http.ts`, which also has a
+local mock server).
 
 ## Modules
 
