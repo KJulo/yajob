@@ -311,10 +311,22 @@ responsible for complying with each site's terms."_
    [CONTRIBUTING.md](../../CONTRIBUTING.md#opt-in-restricted-sources) rules (see
    [Decision](#decision-opt-in-restricted-source)). Still open for the implementation: the exact
    warning text and where the UI shows it (YAJ-12 and the provider ticket).
-2. **User-Agent:** the policy is an honest `YaJob/<version> (+repo URL)` UA, but it is untested
-   against LinkedIn. If it turns out to be blocked, should the provider ship anyway (and fail
-   visibly), or should the maintainer revisit the policy? Not decided; it needs evidence from the
-   implementation first.
+2. **User-Agent:** the policy is an honest `YaJob/<version> (+repo URL)` UA.
+   - **Live check (2026-12-07, YAJ-20):** tested 2 real requests from this machine using the shared
+     `HttpClient` (`User-Agent: YaJob/0.0.0 (+https://github.com/KJulo/yajob)`,
+     `Accept-Language: en-US,en;q=0.9`, no cookies, `LINKEDIN_SOURCE_POLICY` 30 s + 0–10 s jitter,
+     `stopOn429: true`):
+     1. Listing (`seeMoreJobPostings/search?keywords=Frontend+Developer&location=Chile&f_TPR=r604800&start=0`):
+        **HTTP `200`** (739 ms). Parsed **10/10** job cards, all 10 passed `NormalizedJobSchema`
+        (10/10 with date, location and company URL). No authwall or `999`.
+     2. Detail (`jobPosting/{id}`, ~33 s later): **HTTP `429`** (283 ms). Stopped immediately with
+        no retry, producing `JobProviderError` (`kind: 'rate_limited'`, 5 min cooldown).
+   - **Takeaway (needs maintainer decision):** LinkedIn did not outright block the honest UA on the
+     first listing request, but rate-limited the second request (`jobPosting/{id}`) with `429` even
+     after ~33 s spacing (whereas the 2026-12-03 Chrome-UA capture saw no `429` at ≥ 20 s). It is
+     not yet clear whether that `429` was UA-dependent, detail-endpoint-specific, or transient
+     burst/IP throttling. The provider ships with `LINKEDIN_FETCH_DETAIL=false` by default and fails
+     visibly on `429` without retrying or switching UAs.
 3. **Remote filtering:** `f_WT` is ignored, so do we accept heuristics (title/location/description
    keywords, ES/EN) for `workplaceType`? Should the contract allow `unknown`?
 4. **`geoId` lookup:** no public guest endpoint for location → `geoId` was found. Should search
