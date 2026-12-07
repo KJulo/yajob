@@ -8,3 +8,9 @@ allowBuilds:
   prisma: true
 
 engineStrict: true
+
+# nest-commander 3.21 pins @golevelup/nestjs-discovery 7.0.3, whose peer range stops at NestJS 11.
+# 7.1.0, a compatible minor release, adds NestJS 12 to that range. Drop this once nest-commander
+# depends on it.
+overrides:
+  'nest-commander>@golevelup/nestjs-discovery': 7.1.0

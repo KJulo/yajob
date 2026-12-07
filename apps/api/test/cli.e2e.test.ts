@@ -1,0 +1,196 @@
+import { Injectable, Module } from '@nestjs/common';
+import { Command, CommandRunner, Option } from 'nest-commander';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { CliError } from '../src/cli/cli-error.js';
+import { CliOutput, type CliStreams } from '../src/cli/cli-output.js';
+import { CLI_COMMAND_MODULES } from '../src/cli/commands/index.js';
+import { runCli, type RunCliOptions } from '../src/cli/run-cli.js';
+import { readApiVersion } from '../src/config/version.js';
+import { DiscoveryModule, JobProviderRegistry } from '../src/modules/discovery/index.js';
+
+// Runs the `yajob` CLI in-process, as `pnpm yajob …` does (src/cli.ts only forwards process.argv
+// and sets the exit code), with every real module and an empty in-memory database
+// (test/setup.ts).
+
+interface CliResult {
+  readonly exitCode: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+async function yajob(
+  args: readonly string[],
+  commands?: RunCliOptions['commands'],
+): Promise<CliResult> {
+  let stdout = '';
+  let stderr = '';
+  const streams: CliStreams = {
+    out: (text) => {
+      stdout += text;
+    },
+    err: (text) => {
+      stderr += text;
+    },
+  };
+  const exitCode = await runCli(args, { streams, ...(commands && { commands }) });
+  return { exitCode, stdout, stderr };
+}
+
+afterEach(() => {
+  delete process.env.ENABLED_JOB_SOURCES;
+});
+
+describe('yajob --help', () => {
+  it('lists the commands', async () => {
+    const { exitCode, stdout, stderr } = await yajob(['--help']);
+
+    expect(exitCode).toBe(0);
+    expect(stderr).toBe('');
+    expect(stdout).toMatch(/^Usage: yajob \[options\] \[command\]/);
+    expect(stdout).toContain('Commands:');
+    expect(stdout).toMatch(/^ {2}sources\s+List the job sources/m);
+    expect(stdout).toMatch(/^ {2}help \[command\]\s+display help for command/m);
+    expect(stdout).toContain('Run "yajob help <command>"');
+  });
+
+  it('lists every registered command module', async () => {
+    const { stdout } = await yajob(['--help']);
+    const commandNames = [...stdout.matchAll(/^ {2}([a-z][\w-]*)\b/gm)].map((match) => match[1]);
+
+    // One `@Command()` per command module, plus commander's own `help`.
+    expect(commandNames).toEqual(expect.arrayContaining(['help', 'sources']));
+    expect(commandNames).toHaveLength(CLI_COMMAND_MODULES.length + 1);
+  });
+
+  it('shows the help of one command', async () => {
+    const { exitCode, stdout } = await yajob(['help', 'sources']);
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toMatch(/^Usage: yajob sources \[options\]/);
+    expect(stdout).toContain('List the job sources');
+  });
+});
+
+describe('yajob', () => {
+  it('prints the version from apps/api/package.json', async () => {
+    const { exitCode, stdout } = await yajob(['--version']);
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe(`${readApiVersion()}\n`);
+  });
+
+  it('prints the help on stderr and fails without a command', async () => {
+    const { exitCode, stdout, stderr } = await yajob([]);
+
+    expect(exitCode).toBe(1);
+    expect(stdout).toBe('');
+    expect(stderr).toContain('Usage: yajob');
+  });
+
+  it('rejects an unknown command', async () => {
+    const { exitCode, stdout, stderr } = await yajob(['scrap']);
+
+    expect(exitCode).toBe(1);
+    expect(stdout).toBe('');
+    expect(stderr).toContain("unknown command 'scrap'");
+  });
+
+  it('rejects an unknown option of a command without exiting the process', async () => {
+    const { exitCode, stderr } = await yajob(['sources', '--nope']);
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("unknown option '--nope'");
+  });
+
+  it('reports an invalid configuration as one line and fails', async () => {
+    process.env.ENABLED_JOB_SOURCES = 'not-a-board';
+
+    const { exitCode, stdout, stderr } = await yajob(['sources']);
+
+    expect(exitCode).toBe(1);
+    expect(stdout).toBe('');
+    expect(stderr).toMatch(/^yajob: ENABLED_JOB_SOURCES names unknown job sources: not-a-board\./);
+  });
+});
+
+describe('yajob sources', () => {
+  it('lists the registered sources with their status', async () => {
+    const { exitCode, stdout, stderr } = await yajob(['sources']);
+
+    expect(exitCode).toBe(0);
+    expect(stderr).toBe('');
+    const lines = stdout.split('\n');
+    expect(lines[0]).toMatch(/^SOURCE\s+NAME\s+STATUS\s+URL\s+NOTES$/);
+    expect(stdout).toMatch(/^getonbrd\s+Get on Board\s+enabled\s+https:\/\/\S+$/m);
+    // Restricted sources are disabled by default and the notice says why.
+    expect(stdout).toMatch(/^linkedin\s+LinkedIn\s+disabled\s+\S+\s+opt-in restricted$/m);
+    expect(stdout).toContain('stays disabled unless ENABLED_JOB_SOURCES names it');
+    expect(stdout).toContain("LinkedIn's User Agreement");
+  });
+
+  it('follows ENABLED_JOB_SOURCES', async () => {
+    process.env.ENABLED_JOB_SOURCES = 'linkedin';
+
+    const { exitCode, stdout } = await yajob(['sources']);
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toMatch(/^getonbrd\s+Get on Board\s+disabled/m);
+    expect(stdout).toMatch(/^linkedin\s+LinkedIn\s+enabled/m);
+    expect(stdout).toContain('ENABLED_JOB_SOURCES enables it');
+  });
+});
+
+// A new command is one module in CLI_COMMAND_MODULES: it gets the shared core and the service
+// modules, and its failures become exit codes.
+@Command({ name: 'probe', description: 'Test command' })
+@Injectable()
+class ProbeCommand extends CommandRunner {
+  constructor(
+    private readonly registry: JobProviderRegistry,
+    private readonly output: CliOutput,
+  ) {
+    super();
+  }
+
+  run(_args: string[], options?: { fail?: string }): Promise<void> {
+    if (options?.fail === 'expected') throw new CliError('nothing to do', 3);
+    if (options?.fail === 'unexpected') throw new Error('boom');
+    this.output.line(`sources: ${this.registry.sources().length.toString()}`);
+    return Promise.resolve();
+  }
+
+  @Option({ flags: '--fail <kind>', description: 'Fail on purpose' })
+  parseFail(value: string): string {
+    return value;
+  }
+}
+
+@Module({ imports: [DiscoveryModule], providers: [ProbeCommand] })
+class ProbeCommandModule {}
+
+describe('a command module', () => {
+  const commands = [...CLI_COMMAND_MODULES, ProbeCommandModule];
+
+  it('injects the service modules and prints through CliOutput', async () => {
+    const { exitCode, stdout } = await yajob(['probe'], commands);
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe('sources: 2\n');
+  });
+
+  it('turns a CliError into its message and exit code', async () => {
+    const { exitCode, stdout, stderr } = await yajob(['probe', '--fail', 'expected'], commands);
+
+    expect(exitCode).toBe(3);
+    expect(stdout).toBe('');
+    expect(stderr).toBe('yajob: nothing to do\n');
+  });
+
+  it('turns any other error into exit code 1', async () => {
+    const { exitCode, stderr } = await yajob(['probe', '--fail', 'unexpected'], commands);
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toBe('yajob: boom\n');
+  });
+});
