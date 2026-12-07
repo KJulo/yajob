@@ -86,9 +86,29 @@ Every provider must follow these rules:
 
 - Use official or public APIs first. Fall back to public pages only when no API exists.
 - **Never** require the user's credentials or a logged-in session.
-- Use conservative rate limits and identify requests honestly.
-- Respect the site's terms of service and `robots.txt`.
+- Use conservative rate limits, and back off when the site answers `429 Too Many Requests`.
+- Identify requests honestly: send a stable `User-Agent` such as
+  `YaJob/<version> (+https://github.com/KJulo/yajob)`. Never impersonate a browser or rotate user
+  agents.
+- Respect the site's terms of service and `robots.txt`. The only exception is an
+  [opt-in restricted source](#opt-in-restricted-sources).
 - Include tests with recorded responses (fixtures), so parsers are tested without network access.
+
+### Opt-in restricted sources
+
+Some sites restrict automated access in their terms of service or `robots.txt`. A provider for such
+a site may exist only as an **opt-in restricted source**, which must also follow these rules:
+
+- It is **disabled by default**, and the user has to enable it explicitly.
+- Before it runs, YaJob shows a clear warning that names the restriction and the risks: the site may
+  block the user's IP or account, and using the provider breaches the site's terms.
+- It never uses credentials, logged-in sessions or cookies.
+- It makes no attempt to evade blocking: no user agent or IP rotation, no proxies, no CAPTCHA or
+  challenge solving, no fingerprint spoofing.
+- It uses conservative rate limits and backs off on `429`.
+
+Providers that are enabled by default must respect the site's terms of service and `robots.txt`.
+LinkedIn is the first restricted source; see [docs/sources/linkedin.md](docs/sources/linkedin.md).
 
 ## Reporting bugs and proposing features
 
