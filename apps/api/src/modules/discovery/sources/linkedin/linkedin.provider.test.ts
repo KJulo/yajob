@@ -1,4 +1,5 @@
 import { ConfigModule } from '@nestjs/config';
+import { DiscoveryModule as NestDiscoveryModule } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import type { NormalizedJob, SearchQuery } from '@yajob/shared';
 import { LoggerModule } from 'nestjs-pino';
@@ -16,12 +17,13 @@ import {
   TEST_USER_AGENT,
   testHttpConfig,
 } from '../../../../../test/http.js';
-import { DiscoveryModule } from '../../discovery.module.js';
 import { consumeSearch } from '../../providers/consume-search.js';
 import { isTwoPhaseProvider, type JobProvider } from '../../providers/job-provider.js';
 import { JobProviderError, JobSourceDisabledError } from '../../providers/job-provider.errors.js';
 import { JobProviderRegistry } from '../../providers/job-provider.registry.js';
 import { mergeJobDetail } from '../../providers/merge-job-detail.js';
+import { JOB_SOURCE_MODULES } from '../index.js';
+import { LinkedInSourceModule } from './linkedin.module.js';
 import {
   LINKEDIN_RESTRICTION_NOTICE,
   LinkedInProvider,
@@ -520,14 +522,18 @@ describe('LinkedInSourceModule wiring', () => {
         ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true, validate: validateEnv }),
         LoggerModule.forRoot({ pinoHttp: { level: 'silent' } }),
         HttpClientModule,
-        DiscoveryModule,
+        NestDiscoveryModule,
+        LinkedInSourceModule,
       ],
+      providers: [JobProviderRegistry],
     }).compile();
     await moduleRef.init();
     return moduleRef;
   }
 
   it('registers linkedin as disabled by default and installs LINKEDIN_SOURCE_POLICY on HttpClient', async () => {
+    expect(JOB_SOURCE_MODULES).toContain(LinkedInSourceModule);
+
     const moduleRef = await bootDiscovery();
     try {
       const registry = moduleRef.get(JobProviderRegistry);
