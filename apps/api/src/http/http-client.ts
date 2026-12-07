@@ -137,6 +137,11 @@ export class HttpClient {
     return sourcePolicySchema.parse(merged);
   }
 
+  /** Current time according to the clock used for request and cooldown calculations. */
+  now(): number {
+    return this.#clock.now();
+  }
+
   /** `GET` a URL and return its body as text. */
   getText(source: string, url: string | URL, options: HttpGetOptions = {}) {
     return this.request(source, url, { ...options, method: 'GET' });

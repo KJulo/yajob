@@ -177,9 +177,13 @@ Proposals for the provider tickets (GetOnBrd YAJ-18, LinkedIn YAJ-20), reconcili
 | `tags`           | tag names                                                                                                                 | `[]`                                                                                                                                                                                                          |
 | `published`      | `published_at` → `{ at, precision: 'instant' }`                                                                           | card `time[datetime]` → `{ at: midnight UTC, precision: 'day' }`; `fetchDetail` returns `null` (listing-only; preserved by `mergeJobDetail`)                                                                  |
 | `fetchDetail`    | none (no public single-job endpoint)                                                                                      | `/jobs-guest/jobs/api/jobPosting/{id}`; `404` → `gone`                                                                                                                                                        |
-| metadata         | `restriction: null`, `serverFilters: ['location']` (country code), `staleAfterHours: 24`                                  | `restriction: { notice }`, `serverFilters: ['location', 'postedWithin']`, `staleAfterHours: null`                                                                                                             |
+| metadata         | `restriction: null`, `serverFilters: []`, `staleAfterHours: 24`                                                           | `restriction: { notice }`, `serverFilters: ['location', 'postedWithin']`, `staleAfterHours: null`                                                                                                             |
 
 What the research drafts proposed and the contract dropped or changed:
+
+Get on Board exposes a country-code filter, but `SearchQuery.location` is free text, not a
+country code. Its provider therefore applies no optional server filters; the core applies them
+after normalization. The API's remote filter also omits `remote_local` jobs.
 
 - `workMode` + `remoteScope` (GetOnBrd) vs `workplaceType` with `unknown` (LinkedIn): one nullable
   `workMode`; `null` is "unknown". A remote job's `locations` hold the areas it is open to. Whether

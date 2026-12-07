@@ -188,3 +188,14 @@ The API is a modular monolith: one Nest module per service in `src/modules/<name
   [`docs/job-providers.md`](../../docs/job-providers.md)).
 - HTTP endpoints implement a procedure of the shared contract with `@Implement` from `@orpc/nest`
   (see `src/modules/health`). Contract paths are relative to `/api/v1`.
+
+### Get on Board live smoke check
+
+To make one opt-in request to the public API and print up to three normalized titles and
+companies, run:
+
+```sh
+GETONBRD_SMOKE=1 pnpm --filter @yajob/api exec vitest run src/modules/discovery/sources/getonbrd/provider.test.ts -t 'smoke:'
+```
+
+The default test suite skips this check. It stops after the first page and does not persist jobs.
