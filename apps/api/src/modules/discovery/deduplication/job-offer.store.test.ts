@@ -11,7 +11,6 @@ import {
   testConfigModule,
 } from '../../../../test/fake-job-provider.js';
 import { DatabaseModule } from '../../../database/index.js';
-import { DiscoveryModule } from '../discovery.module.js';
 import { consumeSearch } from '../providers/consume-search.js';
 import { computeJobFingerprint } from './fingerprint.js';
 import { JobOfferStore } from './job-offer.store.js';
@@ -29,7 +28,8 @@ describe('JobOfferStore', () => {
   beforeEach(async () => {
     database = await createTestDatabase();
     moduleRef = await Test.createTestingModule({
-      imports: [testConfigModule({ DATABASE_URL: database.url }), DatabaseModule, DiscoveryModule],
+      imports: [testConfigModule({ DATABASE_URL: database.url }), DatabaseModule],
+      providers: [JobOfferStore],
     }).compile();
     await moduleRef.init();
     store = moduleRef.get(JobOfferStore);
@@ -449,17 +449,125 @@ describe('JobOfferStore', () => {
       expect(refreshedThird.duplicateOfId).toBe(second.jobOffer.id);
     });
 
-    it('sets duplicateOfId to null via ON DELETE SET NULL when the canonical row is deleted', async () => {
-      const canonical = await store.upsert(fakeJob('getonbrd', { externalId: 'gob-1' }), T1);
-      const duplicate = await store.upsert(fakeJob('linkedin', { externalId: 'li-1' }), T2);
-      expect(duplicate.jobOffer.duplicateOfId).toBe(canonical.jobOffer.id);
+    it('sets duplicateOfId to null via ON DELETE SET NULL and repairs surviving links on later insert or reconcileGroup', async () => {
+      const first = await store.upsert(fakeJob('getonbrd', { externalId: 'gob-1' }), T1);
+      const second = await store.upsert(fakeJob('linkedin', { externalId: 'li-1' }), T2);
+      const third = await store.upsert(fakeJob('indeed', { externalId: 'in-1' }), T3);
+      expect(second.jobOffer.duplicateOfId).toBe(first.jobOffer.id);
+      expect(third.jobOffer.duplicateOfId).toBe(first.jobOffer.id);
 
-      await database.prisma.jobOffer.delete({ where: { id: canonical.jobOffer.id } });
+      await database.prisma.jobOffer.delete({ where: { id: first.jobOffer.id } });
 
-      const remaining = await database.prisma.jobOffer.findUniqueOrThrow({
-        where: { id: duplicate.jobOffer.id },
+      // ON DELETE SET NULL clears the deleted canonical reference without deleting survivors.
+      const unlinkedSecond = await database.prisma.jobOffer.findUniqueOrThrow({
+        where: { id: second.jobOffer.id },
       });
-      expect(remaining.duplicateOfId).toBeNull();
+      const unlinkedThird = await database.prisma.jobOffer.findUniqueOrThrow({
+        where: { id: third.jobOffer.id },
+      });
+      expect(unlinkedSecond.duplicateOfId).toBeNull();
+      expect(unlinkedThird.duplicateOfId).toBeNull();
+
+      // A later insert into the same fingerprint group repairs links for all surviving rows.
+      const fourth = await store.upsert(fakeJob('workana', { externalId: 'wk-1' }), T4);
+      const repairedSecond = await database.prisma.jobOffer.findUniqueOrThrow({
+        where: { id: second.jobOffer.id },
+      });
+      const repairedThird = await database.prisma.jobOffer.findUniqueOrThrow({
+        where: { id: third.jobOffer.id },
+      });
+
+      expect(repairedSecond.duplicateOfId).toBeNull();
+      expect(repairedThird.duplicateOfId).toBe(second.jobOffer.id);
+      expect(fourth.jobOffer.duplicateOfId).toBe(second.jobOffer.id);
+
+      // Explicit `reconcileGroup()` also repairs links immediately after a hard delete.
+      await database.prisma.jobOffer.delete({ where: { id: second.jobOffer.id } });
+      expect(third.jobOffer.fingerprint).not.toBeNull();
+      if (third.jobOffer.fingerprint !== null) {
+        await store.reconcileGroup(third.jobOffer.fingerprint);
+      }
+
+      const newCanonicalThird = await database.prisma.jobOffer.findUniqueOrThrow({
+        where: { id: third.jobOffer.id },
+      });
+      const rehomedFourth = await database.prisma.jobOffer.findUniqueOrThrow({
+        where: { id: fourth.jobOffer.id },
+      });
+      expect(newCanonicalThird.duplicateOfId).toBeNull();
+      expect(rehomedFourth.duplicateOfId).toBe(third.jobOffer.id);
+    });
+
+    it('reconciles both the old and new fingerprint groups when a job moves between groups', async () => {
+      // Group A: gob-a (T1, canonical) <- li-a (T2) <- in-a (T3)
+      const gobA = await store.upsert(
+        fakeJob('getonbrd', { externalId: 'gob-a', title: 'Frontend Developer' }),
+        T1,
+      );
+      const liA = await store.upsert(
+        fakeJob('linkedin', { externalId: 'li-a', title: 'Frontend Developer' }),
+        T2,
+      );
+      const inA = await store.upsert(
+        fakeJob('indeed', { externalId: 'in-a', title: 'Frontend Developer' }),
+        T3,
+      );
+
+      // Group B: gob-b (T2) and an unlinked li-b (T3) simulating a stale state after deletion.
+      const gobB = await store.upsert(
+        fakeJob('getonbrd', { externalId: 'gob-b', title: 'Platform Engineer' }),
+        T2,
+      );
+      const liB = await store.upsert(
+        fakeJob('linkedin', { externalId: 'li-b', title: 'Platform Engineer' }),
+        T3,
+      );
+      await database.prisma.jobOffer.update({
+        where: { id: liB.jobOffer.id },
+        data: { duplicateOfId: null },
+      });
+
+      // Move li-a (T2) from Group A into Group B (not earliest if gob-b has smaller id, or equal T2).
+      // Also move gob-a (T1) into Group B in a second step so both non-earliest and earliest moves are tested.
+      await store.upsert(
+        fakeJob('linkedin', { externalId: 'li-a', title: 'Platform Engineer' }),
+        T4,
+      );
+
+      // Group A remains consistent (in-a still points to gob-a).
+      const refreshedInA = await database.prisma.jobOffer.findUniqueOrThrow({
+        where: { id: inA.jobOffer.id },
+      });
+      expect(refreshedInA.duplicateOfId).toBe(gobA.jobOffer.id);
+
+      // Group B is fully reconciled (including previously stale li-b) with no chains or self-links.
+      const groupB = await database.prisma.jobOffer.findMany({
+        where: { fingerprint: gobB.jobOffer.fingerprint },
+        orderBy: [{ firstSeenAt: 'asc' }, { id: 'asc' }],
+      });
+      expect(groupB).toHaveLength(3);
+      const canonicalB = groupB[0];
+      expect(canonicalB).toBeDefined();
+      if (canonicalB !== undefined) {
+        expect(canonicalB.duplicateOfId).toBeNull();
+        for (const member of groupB.slice(1)) {
+          expect(member.duplicateOfId).not.toBe(member.id);
+          expect(member.duplicateOfId).toBe(
+            member.source === canonicalB.source ? null : canonicalB.id,
+          );
+        }
+      }
+
+      // Now move gob-a (T1) out of Group A and verify li-a/in-a in Group A stay valid (in-a becomes sole root).
+      await store.upsert(
+        fakeJob('getonbrd', { externalId: 'gob-a', title: 'Security Architect' }),
+        T4,
+      );
+      const finalInA = await database.prisma.jobOffer.findUniqueOrThrow({
+        where: { id: inA.jobOffer.id },
+      });
+      expect(finalInA.duplicateOfId).toBeNull();
+      expect(liA.jobOffer.id).not.toBe(finalInA.id);
     });
 
     it('clears duplicateOfId when a duplicate posting updates to a non-matching fingerprint', async () => {
@@ -475,26 +583,116 @@ describe('JobOfferStore', () => {
       expect(updated.jobOffer.duplicateOfId).toBeNull();
     });
 
-    it('resolves pre-existing duplicateOfId pointers to the canonical root so chains never form', async () => {
-      const root = await store.upsert(fakeJob('getonbrd', { externalId: 'gob-root' }), T2);
-      // Simulate an anomalous pre-existing row pointing to `root` with an earlier `firstSeenAt`.
-      await database.prisma.jobOffer.create({
+    it('stores fingerprint as null and skips cross-source linking when normalized company is empty', async () => {
+      const first = await store.upsert(
+        fakeJob('getonbrd', { externalId: 'gob-empty-co', company: { name: '---', url: null } }),
+        T1,
+      );
+      const second = await store.upsert(
+        fakeJob('linkedin', { externalId: 'li-empty-co', company: { name: '...', url: null } }),
+        T2,
+      );
+
+      expect(first.jobOffer.fingerprint).toBeNull();
+      expect(first.jobOffer.duplicateOfId).toBeNull();
+      expect(second.jobOffer.fingerprint).toBeNull();
+      expect(second.jobOffer.duplicateOfId).toBeNull();
+    });
+
+    it('flattens pre-existing duplicateOfId chains so chains never form and no job links to itself', async () => {
+      const first = await store.upsert(fakeJob('getonbrd', { externalId: 'gob-root' }), T1);
+      const second = await store.upsert(fakeJob('linkedin', { externalId: 'li-mid' }), T2);
+      // Inject a broken chain pointing third -> second instead of third -> first.
+      const third = await database.prisma.jobOffer.create({
         data: {
-          source: 'linkedin',
-          externalId: 'li-chained',
-          url: 'https://linkedin.example/jobs/li-chained',
-          title: root.jobOffer.title,
-          company: root.jobOffer.company,
-          fingerprint: root.jobOffer.fingerprint,
-          duplicateOfId: root.jobOffer.id,
-          firstSeenAt: T1,
-          lastSeenAt: T1,
+          source: 'indeed',
+          externalId: 'in-chained',
+          url: 'https://indeed.example/jobs/in-chained',
+          title: first.jobOffer.title,
+          company: first.jobOffer.company,
+          fingerprint: first.jobOffer.fingerprint,
+          duplicateOfId: second.jobOffer.id,
+          firstSeenAt: T3,
+          lastSeenAt: T3,
         },
       });
 
-      const third = await store.upsert(fakeJob('indeed', { externalId: 'in-1' }), T3);
+      const fourth = await store.upsert(fakeJob('workana', { externalId: 'wk-1' }), T4);
 
-      expect(third.jobOffer.duplicateOfId).toBe(root.jobOffer.id);
+      const all = await database.prisma.jobOffer.findMany({
+        where: { fingerprint: first.jobOffer.fingerprint },
+      });
+      for (const row of all) {
+        expect(row.duplicateOfId).not.toBe(row.id);
+      }
+      const repairedThird = await database.prisma.jobOffer.findUniqueOrThrow({
+        where: { id: third.id },
+      });
+      expect(repairedThird.duplicateOfId).toBe(first.jobOffer.id);
+      expect(fourth.jobOffer.duplicateOfId).toBe(first.jobOffer.id);
+    });
+
+    it('handles concurrent upserts of the same job and of cross-source duplicates safely', async () => {
+      const sameJob = fakeJob('getonbrd', {
+        externalId: 'concurrent-same',
+        title: 'Senior Frontend Developer',
+        company: { name: 'Acme Digital SpA', url: null },
+        locations: [{ city: 'Santiago', region: null, country: 'Chile' }],
+      });
+
+      // Open a second Nest/Prisma connection to the same SQLite file to exercise real lock/unique races.
+      const secondModule = await Test.createTestingModule({
+        imports: [testConfigModule({ DATABASE_URL: database.url }), DatabaseModule],
+        providers: [JobOfferStore],
+      }).compile();
+      await secondModule.init();
+      const secondStore = secondModule.get(JobOfferStore);
+
+      try {
+        // Concurrent upserts of the exact same `(source, externalId)` across both stores and within one store.
+        const sameResults = await Promise.all([
+          store.upsert(sameJob, T1),
+          secondStore.upsert(sameJob, T2),
+          store.upsert(sameJob, T3),
+        ]);
+
+        const uniqueIds = new Set(sameResults.map((result) => result.jobOffer.id));
+        expect(uniqueIds.size).toBe(1);
+        expect(await database.prisma.jobOffer.count()).toBe(1);
+
+        // Concurrent inserts of two cross-source duplicates across separate connections.
+        const gobDup = fakeJob('getonbrd', {
+          externalId: 'gob-concurrent-dup',
+          title: 'Backend Engineer',
+          company: { name: 'Northwind Ltda.', url: null },
+          locations: [{ city: 'Santiago', region: null, country: 'Chile' }],
+        });
+        const liDup = fakeJob('linkedin', {
+          externalId: 'li-concurrent-dup',
+          title: 'Backend Engineer (Remote)',
+          company: { name: 'Northwind', url: null },
+          locationRaw: 'Santiago, Santiago Metropolitan Region, Chile',
+          locations: [
+            { city: 'Santiago', region: 'Santiago Metropolitan Region', country: 'Chile' },
+          ],
+          workMode: null,
+        });
+
+        await Promise.all([store.upsert(gobDup, T1), secondStore.upsert(liDup, T2)]);
+
+        const storedGob = await database.prisma.jobOffer.findUniqueOrThrow({
+          where: { source_externalId: { source: 'getonbrd', externalId: 'gob-concurrent-dup' } },
+        });
+        const storedLi = await database.prisma.jobOffer.findUniqueOrThrow({
+          where: { source_externalId: { source: 'linkedin', externalId: 'li-concurrent-dup' } },
+        });
+
+        expect(storedGob.fingerprint).toBe(storedLi.fingerprint);
+        expect(storedGob.duplicateOfId).toBeNull();
+        expect(storedLi.duplicateOfId).toBe(storedGob.id);
+      } finally {
+        await secondModule.close();
+      }
     });
 
     it('creates no duplicate rows when the same provider scrape is run twice', async () => {

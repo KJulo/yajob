@@ -21,14 +21,28 @@ export interface JobFingerprintInput {
 
 /**
  * Computes a deterministic SHA-256 cross-source deduplication fingerprint from normalized title,
- * company and location.
+ * company and location, or `null` when cross-source fingerprinting is not safe.
+ *
+ * Rules:
+ * - Returns `null` when either the normalized company name or normalized title is empty (for
+ *   example punctuation-only placeholders), preventing unrelated postings from colliding on an
+ *   empty key.
+ * - A missing location (`''`) still produces a fingerprint when both title and company are
+ *   non-empty. Because the NUL-delimited preimage distinguishes `''` (unknown location),
+ *   `'remote'` (location-less remote), and `'city country'` (located), a locationless posting
+ *   only matches another locationless posting with the same normalized title and company, never
+ *   a located or explicitly remote posting.
  *
  * Lives in the backend discovery module rather than `@yajob/shared` because only the API computes
  * and stores fingerprints (keeping `@yajob/shared` runtime-agnostic and free of `node:crypto`).
  */
-export function computeJobFingerprint(job: JobFingerprintInput): string {
+export function computeJobFingerprint(job: JobFingerprintInput): string | null {
   const title = normalizeJobTitle(job.title);
   const company = normalizeCompanyName(job.company.name);
+  if (title === '' || company === '') {
+    return null;
+  }
+
   const location = normalizeJobLocation({
     locations: job.locations,
     locationRaw: job.locationRaw,

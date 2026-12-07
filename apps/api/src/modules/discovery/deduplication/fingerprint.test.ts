@@ -287,23 +287,77 @@ describe('computeJobFingerprint', () => {
     expect(second).toBe(first);
   });
 
-  it('matches the same posting across GetOnBrd and LinkedIn despite formatting differences', () => {
-    const getonbrdJob = fakeJob('getonbrd', {
+  it('matches the same posting across GetOnBrd and LinkedIn despite realistic location and formatting differences', () => {
+    // GetOnBrd: locationRaw is null, structured city + country only, workMode set.
+    const getonbrdSantiago = fakeJob('getonbrd', {
       title: 'Sr. Front-End Developer',
       company: { name: 'Acme Digital SpA', url: 'https://www.getonbrd.com/companies/acme-digital' },
       locationRaw: null,
       locations: [{ city: 'Santiago', region: null, country: 'Chile' }],
       workMode: 'remote',
     });
-    const linkedinJob = fakeJob('linkedin', {
+    // LinkedIn: "City, Administrative Region, Country" with parsed region and workMode: null.
+    const linkedinSantiagoParsed = fakeJob('linkedin', {
       title: 'Senior Frontend Developer (Remote)',
       company: { name: 'Acme Digital', url: 'https://www.linkedin.com/company/acme-digital' },
       locationRaw: 'Santiago, Santiago Metropolitan Region, Chile',
       locations: [{ city: 'Santiago', region: 'Santiago Metropolitan Region', country: 'Chile' }],
       workMode: null,
     });
+    // LinkedIn fallback when parser leaves `locations: []` and only keeps `locationRaw`.
+    const linkedinSantiagoRawOnly = fakeJob('linkedin', {
+      title: 'Senior Frontend Developer - 100% Remoto',
+      company: {
+        name: 'Acme Digital S.p.A.',
+        url: 'https://www.linkedin.com/company/acme-digital',
+      },
+      locationRaw: 'Santiago, Santiago Metropolitan Region, Chile',
+      locations: [],
+      workMode: null,
+    });
 
-    expect(computeJobFingerprint(getonbrdJob)).toBe(computeJobFingerprint(linkedinJob));
+    const getonbrdBerlin = fakeJob('getonbrd', {
+      title: 'Staff Frontend Engineer',
+      company: { name: 'Fixture AI GmbH', url: null },
+      locationRaw: null,
+      locations: [{ city: 'Berlin', region: null, country: 'Germany' }],
+      workMode: 'hybrid',
+    });
+    const linkedinBerlin = fakeJob('linkedin', {
+      title: 'Staff Frontend Engineer (m/f/d)',
+      company: { name: 'Fixture AI', url: null },
+      locationRaw: 'Berlin, Berlin, Germany',
+      locations: [{ city: 'Berlin', region: 'Berlin', country: 'Germany' }],
+      workMode: null,
+    });
+
+    const expectedSantiago = computeJobFingerprint(getonbrdSantiago);
+    expect(expectedSantiago).not.toBeNull();
+    expect(computeJobFingerprint(linkedinSantiagoParsed)).toBe(expectedSantiago);
+    expect(computeJobFingerprint(linkedinSantiagoRawOnly)).toBe(expectedSantiago);
+    expect(computeJobFingerprint(getonbrdBerlin)).toBe(computeJobFingerprint(linkedinBerlin));
+  });
+
+  it('returns null when the normalized company or title is empty', () => {
+    expect(computeJobFingerprint(input({ company: { name: '---' } }))).toBeNull();
+    expect(computeJobFingerprint(input({ company: { name: '   ...   ' } }))).toBeNull();
+    expect(computeJobFingerprint(input({ title: '!!!' }))).toBeNull();
+  });
+
+  it('fingerprints missing-location jobs when title and company are present without colliding with remote or located jobs', () => {
+    const missingLocation = computeJobFingerprint(
+      input({ locations: [], locationRaw: null, workMode: null }),
+    );
+    const remoteWithoutLocation = computeJobFingerprint(
+      input({ locations: [], locationRaw: null, workMode: 'remote' }),
+    );
+    const located = computeJobFingerprint(
+      input({ locations: [{ city: 'Santiago', region: null, country: 'Chile' }], workMode: null }),
+    );
+
+    expect(missingLocation).toMatch(/^[0-9a-f]{64}$/);
+    expect(missingLocation).not.toBe(remoteWithoutLocation);
+    expect(missingLocation).not.toBe(located);
   });
 
   it('produces different fingerprints for different companies, titles or locations', () => {

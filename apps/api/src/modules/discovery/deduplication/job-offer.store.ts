@@ -1,10 +1,12 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 import { Injectable } from '@nestjs/common';
 import type { JobLocation, NormalizedJob } from '@yajob/shared';
 
 import {
   type JobOffer,
   type JobOfferLocation,
-  type Prisma,
+  Prisma,
   PrismaService,
 } from '../../../database/index.js';
 import { computeJobFingerprint } from './fingerprint.js';
@@ -19,13 +21,6 @@ export interface UpsertJobOfferResult {
   readonly jobOffer: StoredJobOffer;
 }
 
-interface FingerprintPeer {
-  readonly id: string;
-  readonly source: string;
-  readonly firstSeenAt: Date;
-  readonly duplicateOfId: string | null;
-}
-
 const PEER_SELECT = {
   id: true,
   source: true,
@@ -37,6 +32,56 @@ const PEER_ORDER_BY: Prisma.JobOfferOrderByWithRelationInput[] = [
   { firstSeenAt: 'asc' },
   { id: 'asc' },
 ];
+
+/** Maximum transaction attempts when retrying transient concurrency conflicts (P2002 / SQLITE_BUSY). */
+const MAX_TRANSACTION_ATTEMPTS = 6;
+const RETRY_BASE_DELAY_MS = 10;
+const RETRY_MAX_DELAY_MS = 200;
+
+const RETRYABLE_PRISMA_CODES = new Set([
+  // SQLite busy / lock-upgrade conflict mapped by `@prisma/adapter-better-sqlite3` ("Operation has timed out").
+  'P1008',
+  // Unique constraint race on concurrent inserts of the same `(source, externalId)`.
+  'P2002',
+  // Interactive transaction API error (e.g. busy/timeout starting or committing a transaction).
+  'P2028',
+  // Transaction failed due to a write conflict or deadlock.
+  'P2034',
+]);
+
+const BUSY_OR_LOCKED_PATTERN =
+  /SQLITE_BUSY|SQLITE_LOCKED|database is locked|database table is locked/i;
+
+function isRetryableTransactionError(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    if (RETRYABLE_PRISMA_CODES.has(error.code)) {
+      return true;
+    }
+  }
+
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current !== null && typeof current === 'object'; depth++) {
+    const record = current as { code?: unknown; message?: unknown; cause?: unknown };
+    if (
+      typeof record.code === 'string' &&
+      (record.code.startsWith('SQLITE_BUSY') || record.code.startsWith('SQLITE_LOCKED'))
+    ) {
+      return true;
+    }
+    if (typeof record.message === 'string' && BUSY_OR_LOCKED_PATTERN.test(record.message)) {
+      return true;
+    }
+    current = record.cause;
+  }
+
+  return false;
+}
+
+function retryDelayMs(attempt: number): number {
+  const exponential = Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS * 2 ** (attempt - 1));
+  const jitter = Math.floor(Math.random() * RETRY_BASE_DELAY_MS);
+  return exponential + jitter;
+}
 
 function escapeHtml(text: string): string {
   return text
@@ -105,87 +150,6 @@ function sameLocationSet(
   return true;
 }
 
-function comparePeers(a: FingerprintPeer, b: FingerprintPeer): number {
-  const timeDiff = a.firstSeenAt.getTime() - b.firstSeenAt.getTime();
-  if (timeDiff !== 0) {
-    return timeDiff;
-  }
-  // On exact timestamp ties, keep an already-canonical row ahead of an existing duplicate.
-  if (a.duplicateOfId === null && b.duplicateOfId !== null) {
-    return -1;
-  }
-  if (a.duplicateOfId !== null && b.duplicateOfId === null) {
-    return 1;
-  }
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-}
-
-/**
- * Walks `duplicateOfId` pointers until reaching the canonical root (`duplicateOfId === null`),
- * guarding against cycles so cross-source links never form chains.
- */
-async function resolveCanonicalRoot(
-  tx: Prisma.TransactionClient,
-  start: FingerprintPeer,
-): Promise<FingerprintPeer> {
-  let current = start;
-  const visited = new Set<string>([current.id]);
-
-  while (current.duplicateOfId !== null) {
-    if (visited.has(current.duplicateOfId)) {
-      break;
-    }
-    const parent = await tx.jobOffer.findUnique({
-      where: { id: current.duplicateOfId },
-      select: PEER_SELECT,
-    });
-    if (parent === null) {
-      break;
-    }
-    visited.add(parent.id);
-    current = parent;
-  }
-
-  return current;
-}
-
-/**
- * Reconciles `duplicateOfId` across all rows sharing `fingerprint` so every row from a different
- * source than the canonical earliest-seen row points directly to it, and rows from the same source
- * as the canonical row have `duplicateOfId = null`.
- */
-async function reconcileFingerprintGroup(
-  tx: Prisma.TransactionClient,
-  fingerprint: string,
-): Promise<void> {
-  const peers = await tx.jobOffer.findMany({
-    where: { fingerprint },
-    select: PEER_SELECT,
-    orderBy: PEER_ORDER_BY,
-  });
-  const canonical = peers[0];
-  if (canonical === undefined) {
-    return;
-  }
-
-  if (canonical.duplicateOfId !== null) {
-    await tx.jobOffer.update({
-      where: { id: canonical.id },
-      data: { duplicateOfId: null },
-    });
-  }
-
-  for (const peer of peers.slice(1)) {
-    const targetDuplicateOfId = peer.source === canonical.source ? null : canonical.id;
-    if (peer.duplicateOfId !== targetDuplicateOfId) {
-      await tx.jobOffer.update({
-        where: { id: peer.id },
-        data: { duplicateOfId: targetDuplicateOfId },
-      });
-    }
-  }
-}
-
 /**
  * Persists normalized job offers with within-source deduplication (`(source, externalId)` upsert)
  * and cross-source duplicate linking (`fingerprint` + `duplicateOfId`).
@@ -198,20 +162,26 @@ async function reconcileFingerprintGroup(
  * - **Null-preserving updates:** mirrors `mergeJobDetail()` — populated fields win, while `null`
  *   scalars, `null` composites (`salary`, `published`), and empty lists (`locations`, `tags`)
  *   preserve existing stored values. Non-null composites replace all of their sub-fields together.
- * - **Cross-source dedup:** links a posting via `duplicateOfId` to the canonical (earliest
- *   `firstSeenAt`) row from a **different source** with the same fingerprint. Never links two rows
- *   of the same source and always points directly to the canonical root (never chains).
- * - **Atomicity:** each `upsert()` call runs in a single database transaction.
+ * - **Cross-source dedup:** after every insert or update, {@link reconcileGroup} recomputes
+ *   `duplicateOfId` across the fingerprint group (and across the old group if a posting's
+ *   fingerprint changed). When `computeJobFingerprint()` returns `null` (empty normalized company
+ *   or title), the row is stored with `fingerprint: null` and `duplicateOfId: null`.
+ * - **Atomicity & concurrency:** each `upsert()` runs inside a Prisma transaction with bounded
+ *   retry on unique-constraint races (`P2002`) and SQLite lock/busy contention (`SQLITE_BUSY` /
+ *   `SQLITE_LOCKED` / `P2028` / `P2034`).
  *
  * `detailLevel` / `detailFetchedAt`, `JobOfferMatch` persistence and `ScrapeRun` bookkeeping are
  * intentionally left for the scrape orchestrator (YAJ-16).
  */
 @Injectable()
 export class JobOfferStore {
+  /** Serializes transactions within this store instance so concurrent in-process calls never contend on SQLite's single connection. */
+  private writeQueue: Promise<void> = Promise.resolve();
+
   constructor(private readonly prisma: PrismaService) {}
 
-  upsert(job: NormalizedJob, seenAt: Date = new Date()): Promise<UpsertJobOfferResult> {
-    return this.prisma.$transaction(async (tx) => {
+  async upsert(job: NormalizedJob, seenAt: Date = new Date()): Promise<UpsertJobOfferResult> {
+    return this.runSerializableTransaction(async (tx) => {
       const existing = await tx.jobOffer.findUnique({
         where: { source_externalId: { source: job.source, externalId: job.externalId } },
         include: { locations: true },
@@ -222,6 +192,94 @@ export class JobOfferStore {
       }
       return this.updateOffer(tx, existing, job, seenAt);
     });
+  }
+
+  /**
+   * Recomputes `duplicateOfId` for every row sharing `fingerprint`.
+   *
+   * Group linking rules:
+   * - The canonical root is the earliest-seen row across all sources, ordered deterministically by
+   *   `(firstSeenAt ASC, id ASC)`.
+   * - The canonical root always has `duplicateOfId = null`.
+   * - Every other row from a **different source** than the canonical root points directly to the
+   *   canonical root (`duplicateOfId = canonical.id`), so chains never form and a row is never
+   *   linked to itself.
+   * - Every other row from the **same source** as the canonical root keeps `duplicateOfId = null`
+   *   (two postings from the same source are never linked to each other, e.g. reposted slugs on
+   *   the same board). Multiple postings from another source each point directly to the canonical
+   *   root, so same-source rows never link to one another there either.
+   *
+   * Exposed publicly so a future hard-delete path (today postings are only soft-unpublished via
+   * `unpublishedAt`) can call `reconcileGroup(fingerprint, tx)` after deleting a canonical row
+   * (`onDelete: SetNull`) to re-home any surviving rows immediately.
+   */
+  async reconcileGroup(fingerprint: string, tx?: Prisma.TransactionClient): Promise<void> {
+    if (tx !== undefined) {
+      await this.reconcileGroupInTx(fingerprint, tx);
+      return;
+    }
+    await this.runSerializableTransaction((innerTx) =>
+      this.reconcileGroupInTx(fingerprint, innerTx),
+    );
+  }
+
+  private runSerializableTransaction<T>(
+    operation: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    const run = async (): Promise<T> => {
+      let lastError: unknown;
+      for (let attempt = 1; attempt <= MAX_TRANSACTION_ATTEMPTS; attempt++) {
+        try {
+          return await this.prisma.$transaction(operation);
+        } catch (error) {
+          lastError = error;
+          if (attempt === MAX_TRANSACTION_ATTEMPTS || !isRetryableTransactionError(error)) {
+            throw error;
+          }
+          await delay(retryDelayMs(attempt));
+        }
+      }
+      throw lastError;
+    };
+
+    const result = this.writeQueue.then(run, run);
+    this.writeQueue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  private async reconcileGroupInTx(
+    fingerprint: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    const members = await tx.jobOffer.findMany({
+      where: { fingerprint },
+      select: PEER_SELECT,
+      orderBy: PEER_ORDER_BY,
+    });
+    const canonical = members[0];
+    if (canonical === undefined) {
+      return;
+    }
+
+    if (canonical.duplicateOfId !== null) {
+      await tx.jobOffer.update({
+        where: { id: canonical.id },
+        data: { duplicateOfId: null },
+      });
+    }
+
+    for (const member of members.slice(1)) {
+      const targetDuplicateOfId = member.source === canonical.source ? null : canonical.id;
+      if (member.duplicateOfId !== targetDuplicateOfId) {
+        await tx.jobOffer.update({
+          where: { id: member.id },
+          data: { duplicateOfId: targetDuplicateOfId },
+        });
+      }
+    }
   }
 
   private async insertOffer(
@@ -237,26 +295,6 @@ export class JobOfferStore {
       locations,
       workMode: job.workMode,
     });
-
-    const peers = await tx.jobOffer.findMany({
-      where: { fingerprint },
-      select: PEER_SELECT,
-      orderBy: PEER_ORDER_BY,
-    });
-
-    const earliestPeer = peers[0];
-    let duplicateOfId: string | null = null;
-    let becomesNewCanonical = false;
-
-    if (earliestPeer !== undefined) {
-      if (earliestPeer.firstSeenAt.getTime() <= seenAt.getTime()) {
-        const canonical = await resolveCanonicalRoot(tx, earliestPeer);
-        duplicateOfId = canonical.source === job.source ? null : canonical.id;
-      } else {
-        // Out-of-order insert with an earlier `seenAt`: this row becomes the new canonical root.
-        becomesNewCanonical = true;
-      }
-    }
 
     const created = await tx.jobOffer.create({
       data: {
@@ -279,7 +317,7 @@ export class JobOfferStore {
         publishedAt: job.published?.at ?? null,
         publishedAtPrecision: job.published?.precision ?? null,
         fingerprint,
-        duplicateOfId,
+        duplicateOfId: null,
         firstSeenAt: seenAt,
         lastSeenAt: seenAt,
         unpublishedAt: null,
@@ -288,11 +326,17 @@ export class JobOfferStore {
       include: { locations: true },
     });
 
-    if (becomesNewCanonical) {
-      await reconcileFingerprintGroup(tx, fingerprint);
+    if (fingerprint === null) {
+      return { status: 'inserted', jobOffer: created };
     }
 
-    return { status: 'inserted', jobOffer: created };
+    await this.reconcileGroupInTx(fingerprint, tx);
+
+    const jobOffer = await tx.jobOffer.findUniqueOrThrow({
+      where: { id: created.id },
+      include: { locations: true },
+    });
+    return { status: 'inserted', jobOffer };
   }
 
   private async updateOffer(
@@ -318,33 +362,6 @@ export class JobOfferStore {
       workMode: effectiveWorkMode,
     });
 
-    const peers = await tx.jobOffer.findMany({
-      where: { fingerprint, id: { not: existing.id } },
-      select: PEER_SELECT,
-      orderBy: PEER_ORDER_BY,
-    });
-
-    const selfPeer: FingerprintPeer = {
-      id: existing.id,
-      source: existing.source,
-      firstSeenAt: existing.firstSeenAt,
-      duplicateOfId: existing.fingerprint === fingerprint ? existing.duplicateOfId : null,
-    };
-    const sortedGroup = [...peers, selfPeer].sort(comparePeers);
-    const earliest = sortedGroup[0];
-
-    let duplicateOfId: string | null = null;
-    let needsGroupReconcile = false;
-
-    if (earliest !== undefined && earliest.id !== existing.id) {
-      const canonical = await resolveCanonicalRoot(tx, earliest);
-      duplicateOfId =
-        canonical.id === existing.id || canonical.source === existing.source ? null : canonical.id;
-    } else if (peers.length > 0) {
-      // This row is the canonical root for `fingerprint`; ensure peers point to it consistently.
-      needsGroupReconcile = true;
-    }
-
     const incomingDescription = extractDescription(job.description);
     const lastSeenAt =
       seenAt.getTime() > existing.lastSeenAt.getTime() ? seenAt : existing.lastSeenAt;
@@ -359,11 +376,15 @@ export class JobOfferStore {
       seniority: job.seniority?.raw ?? existing.seniority,
       description: incomingDescription ?? existing.description,
       fingerprint,
-      duplicateOfId,
       lastSeenAt,
       // Re-observing a posting in a scrape confirms it is published again.
       unpublishedAt: null,
     };
+
+    // Clear any stale link when the posting drops out of its previous fingerprint group.
+    if (fingerprint === null || fingerprint !== existing.fingerprint) {
+      updateData.duplicateOfId = null;
+    }
 
     if (job.salary !== null) {
       updateData.salaryRaw = job.salary.raw;
@@ -394,20 +415,23 @@ export class JobOfferStore {
       });
     }
 
-    const updated = await tx.jobOffer.update({
+    await tx.jobOffer.update({
       where: { id: existing.id },
       data: updateData,
-      include: { locations: true },
     });
 
-    if (needsGroupReconcile) {
-      await reconcileFingerprintGroup(tx, fingerprint);
+    if (fingerprint !== null) {
+      await this.reconcileGroupInTx(fingerprint, tx);
     }
 
     if (existing.fingerprint !== null && existing.fingerprint !== fingerprint) {
-      await reconcileFingerprintGroup(tx, existing.fingerprint);
+      await this.reconcileGroupInTx(existing.fingerprint, tx);
     }
 
-    return { status: 'updated', jobOffer: updated };
+    const jobOffer = await tx.jobOffer.findUniqueOrThrow({
+      where: { id: existing.id },
+      include: { locations: true },
+    });
+    return { status: 'updated', jobOffer };
   }
 }
