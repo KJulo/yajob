@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { DEFAULT_DATABASE_URL } from '../database/database-url.js';
+import { DEFAULT_DATABASE_URL, sqliteUrlProblem } from './database-url.js';
 
 /**
  * Environment variables the API reads. Every variable has a default, so the API runs with zero
@@ -23,7 +23,12 @@ export const envSchema = z.object({
    */
   DATABASE_URL: z
     .string()
-    .regex(/^file:.+/, { error: 'Must be a SQLite URL such as file:./data/yajob.db' })
+    .superRefine((url, context) => {
+      const problem = sqliteUrlProblem(url);
+      if (problem !== null) {
+        context.addIssue({ code: 'custom', message: problem });
+      }
+    })
     .default(DEFAULT_DATABASE_URL),
 });
 

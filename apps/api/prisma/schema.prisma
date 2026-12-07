@@ -107,6 +107,8 @@ model JobOffer {
   @@unique([source, externalId])
   @@index([fingerprint])
   @@index([lastSeenAt])
+  // Staleness checks per source (postings not seen for a while).
+  @@index([source, lastSeenAt])
 }
 
 /// One place a job is located in, or one area a remote job is open to. Each row fills one level or
@@ -159,7 +161,8 @@ model JobOfferMatch {
   lastMatchedAt  DateTime @default(now())
 
   @@id([jobOfferId, searchProfileId])
-  @@index([searchProfileId])
+  // A profile's matches ranked by relevance (also serves lookups by profile).
+  @@index([searchProfileId, relevanceScore])
 }
 
 /// One execution of one provider for one search profile.
@@ -174,13 +177,13 @@ model ScrapeRun {
   finishedAt      DateTime?
 
   /// Postings returned by the source.
-  found    Int @default(0)
+  found        Int     @default(0)
   /// Postings stored for the first time.
-  inserted Int @default(0)
+  inserted     Int     @default(0)
   /// Postings already stored and refreshed.
-  updated  Int @default(0)
+  updated      Int     @default(0)
   /// Requests or postings that failed.
-  errors   Int @default(0)
+  errors       Int     @default(0)
   /// Summary of the failure when `status` is `failed` or `partial`.
   errorMessage String?
 

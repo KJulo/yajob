@@ -85,6 +85,9 @@ CREATE INDEX "JobOffer_fingerprint_idx" ON "JobOffer"("fingerprint");
 CREATE INDEX "JobOffer_lastSeenAt_idx" ON "JobOffer"("lastSeenAt");
 
 -- CreateIndex
+CREATE INDEX "JobOffer_source_lastSeenAt_idx" ON "JobOffer"("source", "lastSeenAt");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "JobOffer_source_externalId_key" ON "JobOffer"("source", "externalId");
 
 -- CreateIndex
@@ -94,7 +97,7 @@ CREATE INDEX "JobOfferLocation_jobOfferId_idx" ON "JobOfferLocation"("jobOfferId
 CREATE UNIQUE INDEX "SearchProfile_name_key" ON "SearchProfile"("name");
 
 -- CreateIndex
-CREATE INDEX "JobOfferMatch_searchProfileId_idx" ON "JobOfferMatch"("searchProfileId");
+CREATE INDEX "JobOfferMatch_searchProfileId_relevanceScore_idx" ON "JobOfferMatch"("searchProfileId", "relevanceScore");
 
 -- CreateIndex
 CREATE INDEX "ScrapeRun_searchProfileId_startedAt_idx" ON "ScrapeRun"("searchProfileId", "startedAt");

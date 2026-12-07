@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { defineConfig } from 'prisma/config';
 
-import { DEFAULT_DATABASE_URL, resolveSqlitePath } from './src/database/database-url.js';
+import { DEFAULT_DATABASE_URL, resolveSqlitePath } from './src/config/database-url.js';
 
 const apiRoot = import.meta.dirname;
 
@@ -20,8 +20,10 @@ export default defineConfig({
   schema: join(apiRoot, 'prisma', 'schema.prisma'),
   migrations: {
     path: join(apiRoot, 'prisma', 'migrations'),
-    // Compiled by `pnpm build`; `pnpm db:seed` builds first.
-    seed: 'node dist/database/seed.js',
+    // Compiled by `pnpm build`; `pnpm db:seed` builds first. Absolute, so `prisma db seed` works
+    // from any directory (e.g. `--config apps/api/prisma.config.ts` from the repository root).
+    // Prisma splits the command on spaces without a shell, so spaces in the path are escaped.
+    seed: `node ${join(apiRoot, 'dist', 'database', 'seed.js').replaceAll(' ', '\\ ')}`,
   },
   datasource: {
     // Absolute path, so the CLI opens the same file as the API wherever it is run from.

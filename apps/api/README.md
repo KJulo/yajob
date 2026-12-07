@@ -57,7 +57,9 @@ Data is stored in SQLite through [Prisma](https://www.prisma.io/) 7 with the
 `@prisma/adapter-better-sqlite3` driver adapter. By default the database is
 `apps/api/data/yajob.db`, which Git ignores. Relative `DATABASE_URL` paths are resolved from
 `apps/api`, not from the working directory, so the API, the seed and the Prisma CLI always open the
-same file, and the directory is created when missing.
+same file, and the directory is created when missing. The URL is a plain `file:<path>`: query
+parameters (`?connection_limit=1`) are rejected, because the driver would treat them as part of the
+file name.
 
 - Schema: [`prisma/schema.prisma`](prisma/schema.prisma). Model decisions:
   [`docs/data-model.md`](../../docs/data-model.md).
@@ -65,23 +67,32 @@ same file, and the directory is created when missing.
 - CLI configuration: [`prisma.config.ts`](prisma.config.ts). It reads `DATABASE_URL` the same way
   as the API (process environment first, then `apps/api/.env`).
 - The client is generated into `src/generated/prisma/` (ignored by Git, ESLint and Prettier).
-  `pnpm install` and `pnpm build` generate it, so neither needs an existing database.
+  `pnpm install` and `pnpm build` generate it, so neither needs an existing database. The
+  `postinstall` step ([`scripts/postinstall.mjs`](scripts/postinstall.mjs)) skips generation when
+  the Prisma CLI is not installed, as in `pnpm install --prod`: a production image builds in a stage
+  with dev dependencies, and the compiled client ships inside `dist`.
 
 Code uses the injectable `PrismaService` from `src/database` (`DatabaseModule` is global). It
 connects during `app.init()`, so a database that cannot be opened stops the bootstrap, and it
-disconnects on `app.close()`. Import the model types and enums from `src/database` too.
+disconnects on `app.close()`. Import the model types and enums from `src/database/index.ts` too:
+`pnpm lint` rejects imports of `src/generated` or of `src/database` internals from anywhere else.
 
 Commands, from `apps/api` (or with `pnpm --filter @yajob/api <script>` from the root):
 
-| Command            | What it does                                                                         |
-| ------------------ | ------------------------------------------------------------------------------------ |
-| `pnpm db:migrate`  | Apply pending migrations; after a schema change, create one (`prisma migrate dev`).  |
-| `pnpm db:deploy`   | Apply pending migrations only, never create one (`prisma migrate deploy`).           |
-| `pnpm db:seed`     | Build, then create the example search profile "Fullstack / Frontend". Safe to rerun. |
-| `pnpm db:generate` | Regenerate the Prisma client after editing the schema.                               |
-| `pnpm db:studio`   | Browse the data in Prisma Studio.                                                    |
+| Command            | What it does                                                                        |
+| ------------------ | ----------------------------------------------------------------------------------- |
+| `pnpm db:migrate`  | Apply pending migrations; after a schema change, create one (`prisma migrate dev`). |
+| `pnpm db:deploy`   | Apply pending migrations only, never create one (`prisma migrate deploy`).          |
+| `pnpm db:seed`     | Build, then create the example search profile "Fullstack / Frontend" if missing.    |
+| `pnpm db:generate` | Regenerate the Prisma client after editing the schema.                              |
+| `pnpm db:studio`   | Browse the data in Prisma Studio.                                                   |
 
 A fresh setup is `pnpm db:deploy && pnpm db:seed`.
+
+The seed only creates what is missing: when a profile named "Fullstack / Frontend" exists, it is
+left as is, so rerunning the seed never undoes your edits. It refuses to run with
+`NODE_ENV=production` unless `ALLOW_PRODUCTION_SEED=true` is set. `prisma db seed` runs the same
+compiled seed, also from the repository root with `--config apps/api/prisma.config.ts`.
 
 ### Postgres
 
