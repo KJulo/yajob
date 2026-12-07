@@ -6,6 +6,11 @@ export type FixtureSource = 'getonbrd' | 'linkedin';
 
 const FIXTURES_ROOT = new URL('../../../docs/sources/fixtures/', import.meta.url);
 
+/** Absolute path of a source's fixture folder. */
+export function fixtureDir(source: FixtureSource): string {
+  return fileURLToPath(new URL(`${source}/`, FIXTURES_ROOT));
+}
+
 /** Absolute path of a fixture file, e.g. `fixturePath('getonbrd', 'search-jobs.json')`. */
 export function fixturePath(source: FixtureSource, file: string): string {
   return fileURLToPath(new URL(`${source}/${file}`, FIXTURES_ROOT));

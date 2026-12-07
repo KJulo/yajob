@@ -72,16 +72,24 @@ git-ignored. CI runs `pnpm test` on every pull request.
   `src/config/env.test.ts`.
 - **API tests** that boot the whole Nest application live in `apps/api/test/` (for example
   `health.e2e.test.ts`). They use `@nestjs/testing`, listen on a random local port and call the API
-  with `fetch`. Vitest sets `NODE_ENV=test`, so `apps/api/.env` is ignored and the tests never
-  depend on your local settings. Set any variable a test needs inside the test.
+  with `fetch`.
+- **Isolated environment.** `apps/api/test/setup.ts` removes every variable the API reads from the
+  test process and sets `NODE_ENV=test` and `LOG_LEVEL=silent`. With `NODE_ENV=test` the API also
+  ignores `apps/api/.env`, so neither your shell nor your local `.env` can change a test's result.
+  Set any other variable a test needs inside the test.
+- **Databases.** Tests that use a database must create a dedicated database for the test (for
+  example a temporary SQLite file) and never point at the development database.
 - **No network access.** Tests never call a real job board. Providers and parsers are tested
   against fixtures (see below).
 - Tests are type-checked by `pnpm typecheck` and linted with the same type-aware rules as the rest
   of the code. Each package has a `tsconfig.test.json` that covers the tests and emits nothing; the
   build uses `tsconfig.json`, which excludes `*.test.ts`, so tests never end up in `dist`.
-- In `apps/api`, Vitest compiles TypeScript with Oxc, configured to emit decorator metadata like
-  `tsc` does, so Nest's constructor injection works in tests. `test/decorator-metadata.test.ts`
-  fails if that ever breaks.
+- In `apps/api`, Vitest compiles TypeScript with Oxc, configured to emit decorator metadata so
+  Nest's constructor injection works in tests. Oxc supports that metadata only partially: it has
+  no type information, so it cannot always infer a type the way `tsc` does (see
+  [Vite's notes](https://vite.dev/guide/features#emitdecoratormetadata)). Injecting classes works,
+  and `test/decorator-metadata.test.ts` fails if it breaks. If a dependency ever resolves wrongly
+  in tests, use an explicit `@Inject()` or switch the transform to `unplugin-swc`.
 - In `apps/api`, `@yajob/shared` resolves to the shared package's sources, so the tests do not need
   a prior `pnpm build`.
 
@@ -102,13 +110,14 @@ calling the network.
   import { readFixture, readJsonFixture } from '../../../test/fixtures.js';
 
   const json = await readJsonFixture('getonbrd', 'search-jobs.json'); // unknown: parse it with zod
-  const html = await readFixture('linkedin', '2026-12-03-job-posting-4492735110-with-salary.html');
+  const html = await readFixture('linkedin', '2026-12-03-job-posting-1000000011-with-salary.html');
   ```
 
 - **No real job data.** Do not commit new responses recorded from a production site. Fixtures are
   public, and redistributing a source's job data can break its terms (GetOnBrd's Terms, Section
   7.1, forbid it). Use the source's sandbox when it has one (GetOnBrd does), or write a synthetic
   fixture by hand: keep the real markup or JSON structure, but use fake companies, jobs and IDs.
+  The LinkedIn fixtures are built that way: real markup, synthetic job content.
 - **No personal data and no tracking identifiers.** Replace names of people, profile links,
   per-request IDs, tracking IDs and CSRF tokens with deterministic placeholders such as
   `fixtureRefId0000000001==`, and say so in the folder's `README.md`. Never commit API keys, cookies
