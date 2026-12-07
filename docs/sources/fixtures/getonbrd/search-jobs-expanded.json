@@ -1,0 +1,1116 @@
+{
+  "data": [
+    {
+      "id": "react-front-end-developer-parrotbot-remote",
+      "type": "job",
+      "attributes": {
+        "title": "React Front-end Developer",
+        "description_headline": "Description",
+        "description": "<p>Ability to work well in a team environment and effectively communicate with both technical and non-technical stakeholders. Tech projects often involve collaboration with people from a variety of backgrounds, and the ability to communicate clearly and work well with others is crucial for success.</p><p>Familiarity with operating systems, such as Windows, Linux, or macOS. An understanding of operating systems is essential for many tech jobs, as it allows the candidate to install, configure, and troubleshoot software and hardware on those systems.</p>",
+        "projects": "<p>We empower our users to build amazing and beautiful content that is displayed on large screens in the education, retail, corporate communications, healthcare and hospitality environments.</p><p>We have lots of data pipelines, small machines, bots and apps. All neatly tied together. If you are a hacker at heart who enjoys many lean and clean projects, this could be an exciting opportunity for you.</p>",
+        "functions_headline": "The role",
+        "functions": "<p>We want you to be an integral part of the small clients team. You'll be able to take a leading role in delivering an excellent web experience to our 1,000+ customers and our thousands of users.</p><p>Responsibilities:</p><ul><li>Working with the design and backend engineering team to implement new features on the frontend</li><li>Making sure the web client can scale 7-10x in the next year</li><li>Maintaining security and stability during rapid growth</li><li>Help mitigate and resolve bugs / work with the customer support team to resolve frontend bugs</li></ul>",
+        "benefits_headline": "What we offer to you",
+        "benefits": "<ul><li>Remote work</li><li>Flexible work schedules and good work/life balance</li><li>Competitive pay + equity</li><li>Health &amp; dental insurance</li></ul><ul><li>100% Remote (we believe in trust and autonomy)</li><li>2 x Annual Team Retreats</li><li>Competitive salary</li><li>Medical, Dental with HSA option - 99% premiums paid (<i>US residents</i>)</li></ul>",
+        "desirable_headline": "Desirable skills",
+        "desirable": "<ul><li>Prior history of open source contributions</li><li>Experience working in remote teams</li></ul>",
+        "remote": true,
+        "remote_modality": "fully_remote",
+        "remote_zone": null,
+        "countries": ["Remote"],
+        "lang": "en",
+        "category_name": "Programming",
+        "perks": ["remote_full", "paid_sick_days", "computer_provided", "vacation_on_birthday"],
+        "min_salary": 1500,
+        "max_salary": 1800,
+        "published_at": 1776283239,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 17,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": { "data": [] },
+        "modality": {
+          "data": {
+            "id": "712213898",
+            "type": "modality",
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "754705284",
+            "type": "seniority",
+            "attributes": { "name": "Sin experiencia", "locale_key": "no_experience" }
+          }
+        },
+        "tags": {
+          "data": [
+            {
+              "id": "front_end",
+              "type": "tag",
+              "attributes": { "name": "Front-End", "keywords": null }
+            },
+            { "id": "linux", "type": "tag", "attributes": { "name": "Linux", "keywords": null } }
+          ]
+        },
+        "company": {
+          "data": {
+            "id": "parrotbot",
+            "type": "company",
+            "attributes": {
+              "name": "ParrotBot",
+              "description": "Software de chatbots e interfaces conversacionales para la industria del turismo.",
+              "long_description": "",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.parrotbot.com",
+              "twitter": null,
+              "github": null,
+              "facebook": null,
+              "angellist": null,
+              "country": "CL",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/915869890/parrotbot.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/react-front-end-developer-parrotbot-remote"
+      }
+    },
+    {
+      "id": "full-stack-rails-react-dev-impetuous-frog-sandbox-remote",
+      "type": "job",
+      "attributes": {
+        "title": "Full-Stack Rails/React Dev",
+        "description_headline": "Description",
+        "description": "<p>Strong problem-solving skills and the ability to think critically. This is a crucial attribute for any tech job, as it allows the candidate to analyze and troubleshoot complex issues, and find innovative solutions to challenges.</p><p>A bachelor's degree in a related field such as computer science, information technology, or engineering. This requirement demonstrates a foundation in technical concepts and principles, as well as an understanding of the software development process.</p>",
+        "projects": "<p>We have deep experience building community from the ground up. We are building the best products to help companies manage and scale their user groups and event communities all over the world. We are a distributed company and strive to be as diverse as the people using our products.</p><p>Several Fortune 500 companies are among our customer list. We earn continously awards for customer satisfaction and environmental ethics. We are on our way to become a carbon-neutral company by next year. Accountability is huge and we strive to “wow” our clients every day.</p>",
+        "functions_headline": "The role",
+        "functions": "<p>We want you to be an integral part of the small clients team. You'll be able to take a leading role in delivering an excellent web experience to our 1,000+ customers and our thousands of users.</p><p>Responsibilities:</p><ul><li>Working with the design and backend engineering team to implement new features on the frontend</li><li>Making sure the web client can scale 7-10x in the next year</li><li>Maintaining security and stability during rapid growth</li><li>Help mitigate and resolve bugs / work with the customer support team to resolve frontend bugs</li></ul>",
+        "benefits_headline": "What we offer to you",
+        "benefits": "<p>We're happy to pay for coworking space near where you live if you like to be able to work from somewhere other than home. We have quarterly in-person team/developer meetings.</p>",
+        "desirable_headline": "Desirable skills",
+        "desirable": "<ul><li>Experience with mobile</li><li>Experience with Objective-C</li><li>Familiarity with agile methodologies is a plus</li><li>Has experience shipping products</li><li>Self-starter with a passion for product development</li></ul><ul><li>Contributed open source code related to our tech stack</li><li>Led small project teams building and launching features</li><li>Built B2B SaaS products</li><li>Experience with sales or sales tools</li></ul>",
+        "remote": true,
+        "remote_modality": "fully_remote",
+        "remote_zone": null,
+        "countries": ["Remote"],
+        "lang": "en",
+        "category_name": "Programming",
+        "perks": ["remote_full"],
+        "min_salary": 3500,
+        "max_salary": 3900,
+        "published_at": 1773777639,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 8,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": { "data": [] },
+        "modality": {
+          "data": {
+            "id": "712213898",
+            "type": "modality",
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "758591768",
+            "type": "seniority",
+            "attributes": { "name": "Senior", "locale_key": "senior" }
+          }
+        },
+        "tags": { "data": [] },
+        "company": {
+          "data": {
+            "id": "impetuous-frog-sandbox",
+            "type": "company",
+            "attributes": {
+              "name": "Impetuous Frog Sandbox",
+              "description": "We deliver the best scalable cloud services with a smile.",
+              "long_description": "We encourage transparency and practicing a mature approach to the work-place. Work/Life harmony is an important part of our organization - we believe you bring your best to work when you practice self care (whatever that looks like for you). We come from 12 countries and 14 states; a collection of talented humans rich in diverse backgrounds, lifestyles and cultures. Twice a year we meet up somewhere around the world to spend time with one another.",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": null,
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/1042398309/goodwaves.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/full-stack-rails-react-dev-impetuous-frog-sandbox-remote"
+      }
+    },
+    {
+      "id": "full-stack-rails-react-dev-purple-duck-sandbox-remote",
+      "type": "job",
+      "attributes": {
+        "title": "Full-Stack Rails/React Dev",
+        "description_headline": "Description",
+        "description": "<p>Strong problem-solving skills and the ability to think critically. This is a crucial attribute for any tech job, as it allows the candidate to analyze and troubleshoot complex issues, and find innovative solutions to challenges.</p><p>A bachelor's degree in a related field such as computer science, information technology, or engineering. This requirement demonstrates a foundation in technical concepts and principles, as well as an understanding of the software development process.</p>",
+        "projects": "<p>We have deep experience building community from the ground up. We are building the best products to help companies manage and scale their user groups and event communities all over the world. We are a distributed company and strive to be as diverse as the people using our products.</p><p>Several Fortune 500 companies are among our customer list. We earn continously awards for customer satisfaction and environmental ethics. We are on our way to become a carbon-neutral company by next year. Accountability is huge and we strive to “wow” our clients every day.</p>",
+        "functions_headline": "The role",
+        "functions": "<p>We want you to be an integral part of the small clients team. You'll be able to take a leading role in delivering an excellent web experience to our 1,000+ customers and our thousands of users.</p><p>Responsibilities:</p><ul><li>Working with the design and backend engineering team to implement new features on the frontend</li><li>Making sure the web client can scale 7-10x in the next year</li><li>Maintaining security and stability during rapid growth</li><li>Help mitigate and resolve bugs / work with the customer support team to resolve frontend bugs</li></ul>",
+        "benefits_headline": "What we offer to you",
+        "benefits": "<p>We're happy to pay for coworking space near where you live if you like to be able to work from somewhere other than home. We have quarterly in-person team/developer meetings.</p>",
+        "desirable_headline": "Desirable skills",
+        "desirable": "<ul><li>Experience with mobile</li><li>Experience with Objective-C</li><li>Familiarity with agile methodologies is a plus</li><li>Has experience shipping products</li><li>Self-starter with a passion for product development</li></ul><ul><li>Contributed open source code related to our tech stack</li><li>Led small project teams building and launching features</li><li>Built B2B SaaS products</li><li>Experience with sales or sales tools</li></ul>",
+        "remote": true,
+        "remote_modality": "fully_remote",
+        "remote_zone": null,
+        "countries": ["Remote"],
+        "lang": "en",
+        "category_name": "Programming",
+        "perks": ["remote_full"],
+        "min_salary": 3500,
+        "max_salary": 3900,
+        "published_at": 1773777639,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 8,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": { "data": [] },
+        "modality": {
+          "data": {
+            "id": "712213898",
+            "type": "modality",
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "758591768",
+            "type": "seniority",
+            "attributes": { "name": "Senior", "locale_key": "senior" }
+          }
+        },
+        "tags": { "data": [] },
+        "company": {
+          "data": {
+            "id": "purple-duck-sandbox",
+            "type": "company",
+            "attributes": {
+              "name": "Purple Duck Sandbox",
+              "description": "We deliver the best scalable cloud services with a smile.",
+              "long_description": "<div>We encourage transparency and practicing a mature approach to the work-place. Work/Life harmony is an important part of our organization - we believe you bring your best to work when you practice self care (whatever that looks like for you). We come from 12 countries and 14 states; a collection of talented humans rich in diverse backgrounds, lifestyles and cultures. Twice a year we meet up somewhere around the world to spend time with one another.</div>",
+              "projects": null,
+              "benefits": "",
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": "",
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/1042398275/goodwaves.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/full-stack-rails-react-dev-purple-duck-sandbox-remote"
+      }
+    },
+    {
+      "id": "full-stack-rails-react-dev-calm-otter-sandbox-remote",
+      "type": "job",
+      "attributes": {
+        "title": "Full-Stack Rails/React Dev",
+        "description_headline": "Description",
+        "description": "<p>Strong problem-solving skills and the ability to think critically. This is a crucial attribute for any tech job, as it allows the candidate to analyze and troubleshoot complex issues, and find innovative solutions to challenges.</p><p>A bachelor's degree in a related field such as computer science, information technology, or engineering. This requirement demonstrates a foundation in technical concepts and principles, as well as an understanding of the software development process.</p>",
+        "projects": "<p>We have deep experience building community from the ground up. We are building the best products to help companies manage and scale their user groups and event communities all over the world. We are a distributed company and strive to be as diverse as the people using our products.</p><p>Several Fortune 500 companies are among our customer list. We earn continously awards for customer satisfaction and environmental ethics. We are on our way to become a carbon-neutral company by next year. Accountability is huge and we strive to “wow” our clients every day.</p>",
+        "functions_headline": "The role",
+        "functions": "<p>We want you to be an integral part of the small clients team. You'll be able to take a leading role in delivering an excellent web experience to our 1,000+ customers and our thousands of users.</p><p>Responsibilities:</p><ul><li>Working with the design and backend engineering team to implement new features on the frontend</li><li>Making sure the web client can scale 7-10x in the next year</li><li>Maintaining security and stability during rapid growth</li><li>Help mitigate and resolve bugs / work with the customer support team to resolve frontend bugs</li></ul>",
+        "benefits_headline": "What we offer to you",
+        "benefits": "<p>We're happy to pay for coworking space near where you live if you like to be able to work from somewhere other than home. We have quarterly in-person team/developer meetings.</p>",
+        "desirable_headline": "Desirable skills",
+        "desirable": "<ul><li>Experience with mobile</li><li>Experience with Objective-C</li><li>Familiarity with agile methodologies is a plus</li><li>Has experience shipping products</li><li>Self-starter with a passion for product development</li></ul><ul><li>Contributed open source code related to our tech stack</li><li>Led small project teams building and launching features</li><li>Built B2B SaaS products</li><li>Experience with sales or sales tools</li></ul>",
+        "remote": true,
+        "remote_modality": "fully_remote",
+        "remote_zone": null,
+        "countries": ["Remote"],
+        "lang": "en",
+        "category_name": "Programming",
+        "perks": ["remote_full"],
+        "min_salary": 3500,
+        "max_salary": 3900,
+        "published_at": 1773777639,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 8,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": { "data": [] },
+        "modality": {
+          "data": {
+            "id": "712213898",
+            "type": "modality",
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "758591768",
+            "type": "seniority",
+            "attributes": { "name": "Senior", "locale_key": "senior" }
+          }
+        },
+        "tags": { "data": [] },
+        "company": {
+          "data": {
+            "id": "calm-otter-sandbox",
+            "type": "company",
+            "attributes": {
+              "name": "Calm Otter Sandbox",
+              "description": "We deliver the best scalable cloud services with a smile.",
+              "long_description": "We encourage transparency and practicing a mature approach to the work-place. Work/Life harmony is an important part of our organization - we believe you bring your best to work when you practice self care (whatever that looks like for you). We come from 12 countries and 14 states; a collection of talented humans rich in diverse backgrounds, lifestyles and cultures. Twice a year we meet up somewhere around the world to spend time with one another.",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": null,
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/1042398206/goodwaves.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/full-stack-rails-react-dev-calm-otter-sandbox-remote"
+      }
+    },
+    {
+      "id": "full-stack-rails-react-dev-acid-labs-sandbox-remote",
+      "type": "job",
+      "attributes": {
+        "title": "Full-Stack Rails/React Dev",
+        "description_headline": "Description",
+        "description": "<p>Strong problem-solving skills and the ability to think critically. This is a crucial attribute for any tech job, as it allows the candidate to analyze and troubleshoot complex issues, and find innovative solutions to challenges.</p><p>A bachelor's degree in a related field such as computer science, information technology, or engineering. This requirement demonstrates a foundation in technical concepts and principles, as well as an understanding of the software development process.</p>",
+        "projects": "<p>We have deep experience building community from the ground up. We are building the best products to help companies manage and scale their user groups and event communities all over the world. We are a distributed company and strive to be as diverse as the people using our products.</p><p>Several Fortune 500 companies are among our customer list. We earn continously awards for customer satisfaction and environmental ethics. We are on our way to become a carbon-neutral company by next year. Accountability is huge and we strive to “wow” our clients every day.</p>",
+        "functions_headline": "The role",
+        "functions": "<p>We want you to be an integral part of the small clients team. You'll be able to take a leading role in delivering an excellent web experience to our 1,000+ customers and our thousands of users.</p><p>Responsibilities:</p><ul><li>Working with the design and backend engineering team to implement new features on the frontend</li><li>Making sure the web client can scale 7-10x in the next year</li><li>Maintaining security and stability during rapid growth</li><li>Help mitigate and resolve bugs / work with the customer support team to resolve frontend bugs</li></ul>",
+        "benefits_headline": "What we offer to you",
+        "benefits": "<p>We're happy to pay for coworking space near where you live if you like to be able to work from somewhere other than home. We have quarterly in-person team/developer meetings.</p>",
+        "desirable_headline": "Desirable skills",
+        "desirable": "<ul><li>Experience with mobile</li><li>Experience with Objective-C</li><li>Familiarity with agile methodologies is a plus</li><li>Has experience shipping products</li><li>Self-starter with a passion for product development</li></ul><ul><li>Contributed open source code related to our tech stack</li><li>Led small project teams building and launching features</li><li>Built B2B SaaS products</li><li>Experience with sales or sales tools</li></ul>",
+        "remote": true,
+        "remote_modality": "fully_remote",
+        "remote_zone": null,
+        "countries": ["Remote"],
+        "lang": "en",
+        "category_name": "Programming",
+        "perks": ["remote_full"],
+        "min_salary": 3500,
+        "max_salary": 3900,
+        "published_at": 1773777639,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 8,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": { "data": [] },
+        "modality": {
+          "data": {
+            "id": "712213898",
+            "type": "modality",
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "758591768",
+            "type": "seniority",
+            "attributes": { "name": "Senior", "locale_key": "senior" }
+          }
+        },
+        "tags": { "data": [] },
+        "company": {
+          "data": {
+            "id": "acid-labs-sandbox",
+            "type": "company",
+            "attributes": {
+              "name": "Acid Labs Sandbox",
+              "description": "Buscamos talento que quiera construir tecnología con impacto. Si compartes nuestra visión y quieres crecer con nosotros, explora nuestras oportunidades.",
+              "long_description": "<p> - En Acid Labs somos consultores que ayudan a mejorar el proceso de tu empresa con asesoramiento claro e integración de soluciones donde más impactan .<br> - Desarrollamos soluciones que acompañan a clientes y equipos en el momento justo: asistentes de IA, personalización y autoservicio integrados a tus canales .<br>- Staff Augmentation TI: el talento especializado que tu equipo necesita .<br>Incorpora profesionales a demanda con dominio técnico y garantiza el control total del delivery, asegurando el encaje operativo y la transferencia de conocimiento.</p>",
+              "projects": null,
+              "benefits": "",
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": "",
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/1042398173/goodwaves.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/full-stack-rails-react-dev-acid-labs-sandbox-remote"
+      }
+    },
+    {
+      "id": "full-stack-rails-react-dev-goodwaves-remote",
+      "type": "job",
+      "attributes": {
+        "title": "Full-Stack Rails/React Dev",
+        "description_headline": "Description",
+        "description": "<p>Strong problem-solving skills and the ability to think critically. This is a crucial attribute for any tech job, as it allows the candidate to analyze and troubleshoot complex issues, and find innovative solutions to challenges.</p><p>A bachelor's degree in a related field such as computer science, information technology, or engineering. This requirement demonstrates a foundation in technical concepts and principles, as well as an understanding of the software development process.</p>",
+        "projects": "<p>We have deep experience building community from the ground up. We are building the best products to help companies manage and scale their user groups and event communities all over the world. We are a distributed company and strive to be as diverse as the people using our products.</p><p>Several Fortune 500 companies are among our customer list. We earn continously awards for customer satisfaction and environmental ethics. We are on our way to become a carbon-neutral company by next year. Accountability is huge and we strive to “wow” our clients every day.</p>",
+        "functions_headline": "The role",
+        "functions": "<p>We want you to be an integral part of the small clients team. You'll be able to take a leading role in delivering an excellent web experience to our 1,000+ customers and our thousands of users.</p><p>Responsibilities:</p><ul><li>Working with the design and backend engineering team to implement new features on the frontend</li><li>Making sure the web client can scale 7-10x in the next year</li><li>Maintaining security and stability during rapid growth</li><li>Help mitigate and resolve bugs / work with the customer support team to resolve frontend bugs</li></ul>",
+        "benefits_headline": "What we offer to you",
+        "benefits": "<p>We're happy to pay for coworking space near where you live if you like to be able to work from somewhere other than home. We have quarterly in-person team/developer meetings.</p>",
+        "desirable_headline": "Desirable skills",
+        "desirable": "<ul><li>Experience with mobile</li><li>Experience with Objective-C</li><li>Familiarity with agile methodologies is a plus</li><li>Has experience shipping products</li><li>Self-starter with a passion for product development</li></ul><ul><li>Contributed open source code related to our tech stack</li><li>Led small project teams building and launching features</li><li>Built B2B SaaS products</li><li>Experience with sales or sales tools</li></ul>",
+        "remote": true,
+        "remote_modality": "fully_remote",
+        "remote_zone": null,
+        "countries": ["Remote"],
+        "lang": "en",
+        "category_name": "Programming",
+        "perks": ["remote_full"],
+        "min_salary": 3500,
+        "max_salary": 3900,
+        "published_at": 1773777639,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 8,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": { "data": [] },
+        "modality": {
+          "data": {
+            "id": "712213898",
+            "type": "modality",
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "758591768",
+            "type": "seniority",
+            "attributes": { "name": "Senior", "locale_key": "senior" }
+          }
+        },
+        "tags": { "data": [] },
+        "company": {
+          "data": {
+            "id": "goodwaves",
+            "type": "company",
+            "attributes": {
+              "name": "Goodwaves",
+              "description": "We deliver the best scalable cloud services with a smile.",
+              "long_description": "We encourage transparency and practicing a mature approach to the work-place. Work/Life harmony is an important part of our organization - we believe you bring your best to work when you practice self care (whatever that looks like for you). We come from 12 countries and 14 states; a collection of talented humans rich in diverse backgrounds, lifestyles and cultures. Twice a year we meet up somewhere around the world to spend time with one another.",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": null,
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/818494636/goodwaves.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/full-stack-rails-react-dev-goodwaves-remote"
+      }
+    },
+    {
+      "id": "desarrollador-a-frontend-react-impetuous-frog-sandbox-bogota",
+      "type": "job",
+      "attributes": {
+        "title": "Desarrollador/a Front-end React",
+        "description_headline": null,
+        "description": "<p><strong>Requisitos:</strong></p><ul><li>Al menos 3 años de experiencia desarrollando frontend con React y TypeScript.</li><li>Experiencia consumiendo APIs REST y manejando estado en aplicaciones web.</li><li>Manejo de Git, revisión de código y trabajo con metodologías ágiles (Scrum o Kanban).</li></ul><p><strong>Deseable:</strong></p><ul><li>Experiencia con Next.js.</li><li>Pruebas de punta a punta con Playwright o Cypress.</li></ul>",
+        "projects": "<p>Imagemaker es una consultora de transformación digital con equipos en Chile, Colombia y Estados Unidos. Diseñamos y construimos plataformas digitales para clientes de banca, seguros y retail, trabajando en células ágiles donde desarrollo, QA, diseño y producto comparten objetivos y se apoyan en el día a día.</p><p>Buscamos un/a Desarrollador/a Frontend React semi senior para sumarse a la célula que construye el comercio electrónico de una cadena de retail, con foco en una experiencia de compra rápida y accesible. Tu desempeño se medirá por la calidad de las interfaces que entregas, su rendimiento y accesibilidad, y el cumplimiento de los compromisos de cada sprint.</p>",
+        "functions_headline": null,
+        "functions": "<ul><li>Desarrollar componentes y vistas en React con TypeScript a partir de los diseños del equipo.</li><li>Integrar las interfaces con APIs REST y manejar estados, errores y tiempos de carga.</li><li>Escribir pruebas con Jest y Testing Library, y participar en las revisiones de código.</li><li>Cuidar el rendimiento y la accesibilidad del sitio junto a QA y diseño.</li></ul>",
+        "benefits_headline": null,
+        "benefits": "<ul><li>Contrato a término indefinido y modalidad híbrida en Bogotá.</li><li>Medicina prepagada.</li><li>Presupuesto anual para capacitaciones y certificaciones.</li></ul>",
+        "desirable_headline": null,
+        "desirable": "",
+        "remote": false,
+        "remote_modality": "hybrid",
+        "remote_zone": null,
+        "countries": ["Colombia"],
+        "lang": "lang_not_specified",
+        "category_name": "Programming",
+        "perks": [],
+        "min_salary": null,
+        "max_salary": null,
+        "published_at": 1793732153,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 0,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": {
+          "data": [
+            {
+              "id": "989872630",
+              "type": "tenant_city",
+              "attributes": { "name": "Bogotá", "country": "Colombia" }
+            }
+          ]
+        },
+        "modality": {
+          "data": {
+            "id": "712213898",
+            "type": "modality",
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "275357348",
+            "type": "seniority",
+            "attributes": { "name": "Semi Senior", "locale_key": "semi_senior" }
+          }
+        },
+        "tags": {
+          "data": [
+            { "id": "git", "type": "tag", "attributes": { "name": "Git", "keywords": null } },
+            {
+              "id": "typescript",
+              "type": "tag",
+              "attributes": { "name": "typescript", "keywords": null }
+            }
+          ]
+        },
+        "company": {
+          "data": {
+            "id": "impetuous-frog-sandbox",
+            "type": "company",
+            "attributes": {
+              "name": "Impetuous Frog Sandbox",
+              "description": "We deliver the best scalable cloud services with a smile.",
+              "long_description": "We encourage transparency and practicing a mature approach to the work-place. Work/Life harmony is an important part of our organization - we believe you bring your best to work when you practice self care (whatever that looks like for you). We come from 12 countries and 14 states; a collection of talented humans rich in diverse backgrounds, lifestyles and cultures. Twice a year we meet up somewhere around the world to spend time with one another.",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": null,
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/1042398309/goodwaves.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/desarrollador-a-frontend-react-impetuous-frog-sandbox-bogota"
+      }
+    },
+    {
+      "id": "desarrollador-a-full-stack-semi-senior-impetuous-frog-sandbox-santiago-dbdc",
+      "type": "job",
+      "attributes": {
+        "title": "Desarrollador/a Full-Stack Semi Senior",
+        "description_headline": null,
+        "description": "<p dir=\"ltr\">Buscamos un/a Desarrollador/a Full Stack Semi Senior para integrarse a nuestro equipo de ingeniería en Santiago. Participarás en el diseño, desarrollo y mantención de aplicaciones web para clientes del sector financiero y retail, trabajando en células ágiles junto a QA, diseño y product owners.</p><p dir=\"ltr\">El cargo es de jornada completa, modalidad híbrida (3 días presenciales en oficina, 2 remotos), con contrato indefinido tras un período inicial a plazo fijo de 3 meses. La jornada es de 40 horas semanales distribuidas de lunes a viernes, conforme al Código del Trabajo.</p><p dir=\"ltr\">Ofrecemos incorporación a proyectos de alto impacto tecnológico, plan de capacitación continua y acompañamiento de un mentor técnico durante los primeros meses.</p>",
+        "projects": "<p>Desarrollar y mantener funcionalidades de frontend y backend según los requerimientos del producto.<br>Escribir pruebas unitarias e integrarlas al pipeline de CI.<br>Participar en refinamiento, estimaciones y revisiones de código del equipo.<br>Documentar los componentes desarrollados y apoyar los despliegues a ambientes productivos.</p>",
+        "functions_headline": null,
+        "functions": "<p dir=\"ltr\">3 años de experiencia en desarrollo web full stack</p><p dir=\"ltr\">Título técnico o profesional en informática, ejecución en computación, ingeniería civil en informática o carrera afín.<br>Dominio de JavaScript/TypeScript, React y Node.js.<br>Experiencia con bases de datos relacionales (PostgreSQL) y control de versiones con Git.<br>Conocimientos de integración continua y pruebas automatizadas.<br>Deseable: experiencia con Python, Docker o servicios cloud (AWS/GCP).</p>",
+        "benefits_headline": null,
+        "benefits": "",
+        "desirable_headline": null,
+        "desirable": "",
+        "remote": false,
+        "remote_modality": "no_remote",
+        "remote_zone": null,
+        "countries": ["Chile"],
+        "lang": "lang_not_specified",
+        "category_name": "Programming",
+        "perks": [],
+        "min_salary": null,
+        "max_salary": null,
+        "published_at": 1789673754,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 0,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": {
+          "data": [
+            {
+              "id": "739950171",
+              "type": "tenant_city",
+              "attributes": { "name": "Santiago", "country": "Chile" }
+            }
+          ]
+        },
+        "modality": {
+          "data": {
+            "id": "356312776",
+            "type": "modality",
+            "attributes": { "name": "Part time", "locale_key": "part_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "275357348",
+            "type": "seniority",
+            "attributes": { "name": "Semi Senior", "locale_key": "semi_senior" }
+          }
+        },
+        "tags": {
+          "data": [
+            {
+              "id": "continuous_integration",
+              "type": "tag",
+              "attributes": { "name": "Continuous Integration", "keywords": null }
+            },
+            { "id": "git", "type": "tag", "attributes": { "name": "Git", "keywords": null } },
+            {
+              "id": "node_js",
+              "type": "tag",
+              "attributes": { "name": "Node.js", "keywords": null }
+            },
+            {
+              "id": "javascript",
+              "type": "tag",
+              "attributes": { "name": "JavaScript", "keywords": null }
+            },
+            {
+              "id": "postgresql",
+              "type": "tag",
+              "attributes": { "name": "PostgreSQL", "keywords": null }
+            },
+            {
+              "id": "typescript",
+              "type": "tag",
+              "attributes": { "name": "typescript", "keywords": null }
+            }
+          ]
+        },
+        "company": {
+          "data": {
+            "id": "impetuous-frog-sandbox",
+            "type": "company",
+            "attributes": {
+              "name": "Impetuous Frog Sandbox",
+              "description": "We deliver the best scalable cloud services with a smile.",
+              "long_description": "We encourage transparency and practicing a mature approach to the work-place. Work/Life harmony is an important part of our organization - we believe you bring your best to work when you practice self care (whatever that looks like for you). We come from 12 countries and 14 states; a collection of talented humans rich in diverse backgrounds, lifestyles and cultures. Twice a year we meet up somewhere around the world to spend time with one another.",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": null,
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/1042398309/goodwaves.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/desarrollador-a-full-stack-semi-senior-impetuous-frog-sandbox-santiago-dbdc"
+      }
+    },
+    {
+      "id": "desarrollador-a-full-stack-semi-senior-impetuous-frog-sandbox-santiago-396d",
+      "type": "job",
+      "attributes": {
+        "title": "Desarrollador/a Full-Stack Semi Senior",
+        "description_headline": null,
+        "description": "<p dir=\"ltr\">Buscamos un/a Desarrollador/a Full Stack Semi Senior para integrarse a nuestro equipo de ingeniería en Santiago. Participarás en el diseño, desarrollo y mantención de aplicaciones web para clientes del sector financiero y retail, trabajando en células ágiles junto a QA, diseño y product owners.</p><p dir=\"ltr\">El cargo es de jornada completa, modalidad híbrida (3 días presenciales en oficina, 2 remotos), con contrato indefinido tras un período inicial a plazo fijo de 3 meses. La jornada es de 40 horas semanales distribuidas de lunes a viernes, conforme al Código del Trabajo.</p><p dir=\"ltr\">Ofrecemos incorporación a proyectos de alto impacto tecnológico, plan de capacitación continua y acompañamiento de un mentor técnico durante los primeros meses.</p>",
+        "projects": "<p>Desarrollar y mantener funcionalidades de frontend y backend según los requerimientos del producto.<br>Escribir pruebas unitarias e integrarlas al pipeline de CI.<br>Participar en refinamiento, estimaciones y revisiones de código del equipo.<br>Documentar los componentes desarrollados y apoyar los despliegues a ambientes productivos.</p>",
+        "functions_headline": null,
+        "functions": "<p dir=\"ltr\">3 años de experiencia en desarrollo web full stack</p><p dir=\"ltr\">Título técnico o profesional en informática, ejecución en computación, ingeniería civil en informática o carrera afín.<br>Dominio de JavaScript/TypeScript, React y Node.js.<br>Experiencia con bases de datos relacionales (PostgreSQL) y control de versiones con Git.<br>Conocimientos de integración continua y pruebas automatizadas.<br>Deseable: experiencia con Python, Docker o servicios cloud (AWS/GCP).</p>",
+        "benefits_headline": null,
+        "benefits": "",
+        "desirable_headline": null,
+        "desirable": "",
+        "remote": false,
+        "remote_modality": "no_remote",
+        "remote_zone": null,
+        "countries": ["Chile"],
+        "lang": "lang_not_specified",
+        "category_name": "Programming",
+        "perks": [],
+        "min_salary": null,
+        "max_salary": null,
+        "published_at": 1789673753,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 0,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": {
+          "data": [
+            {
+              "id": "739950171",
+              "type": "tenant_city",
+              "attributes": { "name": "Santiago", "country": "Chile" }
+            }
+          ]
+        },
+        "modality": {
+          "data": {
+            "id": "356312776",
+            "type": "modality",
+            "attributes": { "name": "Part time", "locale_key": "part_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "275357348",
+            "type": "seniority",
+            "attributes": { "name": "Semi Senior", "locale_key": "semi_senior" }
+          }
+        },
+        "tags": {
+          "data": [
+            {
+              "id": "continuous_integration",
+              "type": "tag",
+              "attributes": { "name": "Continuous Integration", "keywords": null }
+            },
+            { "id": "git", "type": "tag", "attributes": { "name": "Git", "keywords": null } },
+            {
+              "id": "node_js",
+              "type": "tag",
+              "attributes": { "name": "Node.js", "keywords": null }
+            },
+            {
+              "id": "javascript",
+              "type": "tag",
+              "attributes": { "name": "JavaScript", "keywords": null }
+            },
+            {
+              "id": "postgresql",
+              "type": "tag",
+              "attributes": { "name": "PostgreSQL", "keywords": null }
+            },
+            {
+              "id": "typescript",
+              "type": "tag",
+              "attributes": { "name": "typescript", "keywords": null }
+            }
+          ]
+        },
+        "company": {
+          "data": {
+            "id": "impetuous-frog-sandbox",
+            "type": "company",
+            "attributes": {
+              "name": "Impetuous Frog Sandbox",
+              "description": "We deliver the best scalable cloud services with a smile.",
+              "long_description": "We encourage transparency and practicing a mature approach to the work-place. Work/Life harmony is an important part of our organization - we believe you bring your best to work when you practice self care (whatever that looks like for you). We come from 12 countries and 14 states; a collection of talented humans rich in diverse backgrounds, lifestyles and cultures. Twice a year we meet up somewhere around the world to spend time with one another.",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": null,
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/1042398309/goodwaves.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/desarrollador-a-full-stack-semi-senior-impetuous-frog-sandbox-santiago-396d"
+      }
+    },
+    {
+      "id": "desarrollador-a-full-stack-semi-senior-impetuous-frog-sandbox-santiago-d5fd",
+      "type": "job",
+      "attributes": {
+        "title": "Desarrollador/a Full-Stack Semi Senior",
+        "description_headline": null,
+        "description": "<p dir=\"ltr\">Buscamos un/a Desarrollador/a Full Stack Semi Senior para integrarse a nuestro equipo de ingeniería en Santiago. Participarás en el diseño, desarrollo y mantención de aplicaciones web para clientes del sector financiero y retail, trabajando en células ágiles junto a QA, diseño y product owners.</p><p dir=\"ltr\">El cargo es de jornada completa, modalidad híbrida (3 días presenciales en oficina, 2 remotos), con contrato indefinido tras un período inicial a plazo fijo de 3 meses. La jornada es de 40 horas semanales distribuidas de lunes a viernes, conforme al Código del Trabajo.</p><p dir=\"ltr\">Ofrecemos incorporación a proyectos de alto impacto tecnológico, plan de capacitación continua y acompañamiento de un mentor técnico durante los primeros meses.</p>",
+        "projects": "<p>Desarrollar y mantener funcionalidades de frontend y backend según los requerimientos del producto.<br>Escribir pruebas unitarias e integrarlas al pipeline de CI.<br>Participar en refinamiento, estimaciones y revisiones de código del equipo.<br>Documentar los componentes desarrollados y apoyar los despliegues a ambientes productivos.</p>",
+        "functions_headline": null,
+        "functions": "<p dir=\"ltr\">3 años de experiencia en desarrollo web full stack</p><p dir=\"ltr\">Título técnico o profesional en informática, ejecución en computación, ingeniería civil en informática o carrera afín.<br>Dominio de JavaScript/TypeScript, React y Node.js.<br>Experiencia con bases de datos relacionales (PostgreSQL) y control de versiones con Git.<br>Conocimientos de integración continua y pruebas automatizadas.<br>Deseable: experiencia con Python, Docker o servicios cloud (AWS/GCP).</p>",
+        "benefits_headline": null,
+        "benefits": "",
+        "desirable_headline": null,
+        "desirable": "",
+        "remote": false,
+        "remote_modality": "no_remote",
+        "remote_zone": null,
+        "countries": ["Chile"],
+        "lang": "lang_not_specified",
+        "category_name": "Programming",
+        "perks": [],
+        "min_salary": null,
+        "max_salary": null,
+        "published_at": 1789673218,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 0,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": {
+          "data": [
+            {
+              "id": "739950171",
+              "type": "tenant_city",
+              "attributes": { "name": "Santiago", "country": "Chile" }
+            }
+          ]
+        },
+        "modality": {
+          "data": {
+            "id": "356312776",
+            "type": "modality",
+            "attributes": { "name": "Part time", "locale_key": "part_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "275357348",
+            "type": "seniority",
+            "attributes": { "name": "Semi Senior", "locale_key": "semi_senior" }
+          }
+        },
+        "tags": {
+          "data": [
+            { "id": "git", "type": "tag", "attributes": { "name": "Git", "keywords": null } },
+            {
+              "id": "node_js",
+              "type": "tag",
+              "attributes": { "name": "Node.js", "keywords": null }
+            },
+            {
+              "id": "javascript",
+              "type": "tag",
+              "attributes": { "name": "JavaScript", "keywords": null }
+            },
+            {
+              "id": "postgresql",
+              "type": "tag",
+              "attributes": { "name": "PostgreSQL", "keywords": null }
+            },
+            {
+              "id": "typescript",
+              "type": "tag",
+              "attributes": { "name": "typescript", "keywords": null }
+            }
+          ]
+        },
+        "company": {
+          "data": {
+            "id": "impetuous-frog-sandbox",
+            "type": "company",
+            "attributes": {
+              "name": "Impetuous Frog Sandbox",
+              "description": "We deliver the best scalable cloud services with a smile.",
+              "long_description": "We encourage transparency and practicing a mature approach to the work-place. Work/Life harmony is an important part of our organization - we believe you bring your best to work when you practice self care (whatever that looks like for you). We come from 12 countries and 14 states; a collection of talented humans rich in diverse backgrounds, lifestyles and cultures. Twice a year we meet up somewhere around the world to spend time with one another.",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": null,
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/1042398309/goodwaves.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/desarrollador-a-full-stack-semi-senior-impetuous-frog-sandbox-santiago-d5fd"
+      }
+    },
+    {
+      "id": "desarrollador-a-full-stack-semi-senior-impetuous-frog-sandbox-santiago",
+      "type": "job",
+      "attributes": {
+        "title": "Desarrollador/a Full-Stack Semi Senior",
+        "description_headline": null,
+        "description": "<p dir=\"ltr\">Buscamos un/a Desarrollador/a Full Stack Semi Senior para integrarse a nuestro equipo de ingeniería en Santiago. Participarás en el diseño, desarrollo y mantención de aplicaciones web para clientes del sector financiero y retail, trabajando en células ágiles junto a QA, diseño y product owners.</p><p dir=\"ltr\">El cargo es de jornada completa, modalidad híbrida (3 días presenciales en oficina, 2 remotos), con contrato indefinido tras un período inicial a plazo fijo de 3 meses. La jornada es de 40 horas semanales distribuidas de lunes a viernes, conforme al Código del Trabajo.</p><p dir=\"ltr\">Ofrecemos incorporación a proyectos de alto impacto tecnológico, plan de capacitación continua y acompañamiento de un mentor técnico durante los primeros meses.</p>",
+        "projects": "<p>Desarrollar y mantener funcionalidades de frontend y backend según los requerimientos del producto.<br>Escribir pruebas unitarias e integrarlas al pipeline de CI.<br>Participar en refinamiento, estimaciones y revisiones de código del equipo.<br>Documentar los componentes desarrollados y apoyar los despliegues a ambientes productivos.</p>",
+        "functions_headline": null,
+        "functions": "<p dir=\"ltr\">3 años de experiencia en desarrollo web full stack</p><p dir=\"ltr\">Título técnico o profesional en informática, ejecución en computación, ingeniería civil en informática o carrera afín.<br>Dominio de JavaScript/TypeScript, React y Node.js.<br>Experiencia con bases de datos relacionales (PostgreSQL) y control de versiones con Git.<br>Conocimientos de integración continua y pruebas automatizadas.<br>Deseable: experiencia con Python, Docker o servicios cloud (AWS/GCP).</p>",
+        "benefits_headline": null,
+        "benefits": "",
+        "desirable_headline": null,
+        "desirable": "",
+        "remote": false,
+        "remote_modality": "no_remote",
+        "remote_zone": null,
+        "countries": ["Chile"],
+        "lang": "lang_not_specified",
+        "category_name": "Programming",
+        "perks": [],
+        "min_salary": 200,
+        "max_salary": 300,
+        "published_at": 1789670864,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 0,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": {
+          "data": [
+            {
+              "id": "739950171",
+              "type": "tenant_city",
+              "attributes": { "name": "Santiago", "country": "Chile" }
+            }
+          ]
+        },
+        "modality": {
+          "data": {
+            "id": "712213898",
+            "type": "modality",
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "275357348",
+            "type": "seniority",
+            "attributes": { "name": "Semi Senior", "locale_key": "semi_senior" }
+          }
+        },
+        "tags": {
+          "data": [
+            {
+              "id": "continuous_integration",
+              "type": "tag",
+              "attributes": { "name": "Continuous Integration", "keywords": null }
+            },
+            { "id": "git", "type": "tag", "attributes": { "name": "Git", "keywords": null } },
+            {
+              "id": "node_js",
+              "type": "tag",
+              "attributes": { "name": "Node.js", "keywords": null }
+            },
+            {
+              "id": "javascript",
+              "type": "tag",
+              "attributes": { "name": "JavaScript", "keywords": null }
+            },
+            {
+              "id": "postgresql",
+              "type": "tag",
+              "attributes": { "name": "PostgreSQL", "keywords": null }
+            },
+            {
+              "id": "typescript",
+              "type": "tag",
+              "attributes": { "name": "typescript", "keywords": null }
+            }
+          ]
+        },
+        "company": {
+          "data": {
+            "id": "impetuous-frog-sandbox",
+            "type": "company",
+            "attributes": {
+              "name": "Impetuous Frog Sandbox",
+              "description": "We deliver the best scalable cloud services with a smile.",
+              "long_description": "We encourage transparency and practicing a mature approach to the work-place. Work/Life harmony is an important part of our organization - we believe you bring your best to work when you practice self care (whatever that looks like for you). We come from 12 countries and 14 states; a collection of talented humans rich in diverse backgrounds, lifestyles and cultures. Twice a year we meet up somewhere around the world to spend time with one another.",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": null,
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/1042398309/goodwaves.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/desarrollador-a-full-stack-semi-senior-impetuous-frog-sandbox-santiago"
+      }
+    },
+    {
+      "id": "react-js-engineer-techcom-remote",
+      "type": "job",
+      "attributes": {
+        "title": "React/JS Engineer",
+        "description_headline": "Description",
+        "description": "<p>Familiarity with operating systems, such as Windows, Linux, or macOS. An understanding of operating systems is essential for many tech jobs, as it allows the candidate to install, configure, and troubleshoot software and hardware on those systems.</p><p>Experience with software development methodologies, such as Agile or Scrum. These methodologies provide frameworks for organizing and completing software development projects, and familiarity with them is important for ensuring the success of those projects.</p>",
+        "projects": "<p>Our mission is to build the world’s best job. We spend our time thinking about how to give a global workforce complete control of their own work life while automating the hundreds of thousands of man hours which would normally be required to manage people on this scale.</p><p>We want people who are passionate, open, multicultural, friendly, humble and smart to join us and help this fast-growing, award-winning company to revolutionize the tech industry.</p>",
+        "functions_headline": "The role",
+        "functions": "<p>We want you to be an integral part of the small clients team. You'll be able to take a leading role in delivering an excellent web experience to our 1,000+ customers and our thousands of users.</p><p>You will be in charge of working closely with the dev team in order to craft useful solutions. Over time, your role will evolve to oversee all of our operations for our mobile products.</p>",
+        "benefits_headline": "What we offer to you",
+        "benefits": "<ul><li>100% Remote (we believe in trust and autonomy)</li><li>2 x Annual Team Retreats</li><li>Competitive salary</li><li>Medical, Dental with HSA option - 99% premiums paid (<i>US residents</i>)</li></ul><ul><li>Remote work</li><li>Flexible work schedules and good work/life balance</li><li>Competitive pay + equity</li><li>Health &amp; dental insurance</li></ul>",
+        "desirable_headline": "Desirable skills",
+        "desirable": "<ul><li>Contributed open source code related to our tech stack</li><li>Led small project teams building and launching features</li><li>Built B2B SaaS products</li><li>Experience with sales or sales tools</li></ul>",
+        "remote": true,
+        "remote_modality": "remote_local",
+        "remote_zone": null,
+        "countries": ["Remote"],
+        "lang": "lang_not_specified",
+        "category_name": "Programming",
+        "perks": [
+          "pet_friendly",
+          "life_insurance",
+          "speaker_travel",
+          "retirement_plan",
+          "dental_insurance",
+          "commuting_stipend",
+          "personal_coaching",
+          "recreational_areas",
+          "shopping_discounts",
+          "time_for_side_projects"
+        ],
+        "min_salary": 2000,
+        "max_salary": 2600,
+        "published_at": 1774209639,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 0,
+        "location_regions": {
+          "data": [
+            { "id": "south_america", "type": "region", "attributes": { "name": "South America" } }
+          ]
+        },
+        "location_tenants": { "data": [] },
+        "location_cities": { "data": [] },
+        "modality": {
+          "data": {
+            "id": "712213898",
+            "type": "modality",
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "758591768",
+            "type": "seniority",
+            "attributes": { "name": "Senior", "locale_key": "senior" }
+          }
+        },
+        "tags": {
+          "data": [
+            { "id": "agile", "type": "tag", "attributes": { "name": "Agile", "keywords": null } },
+            { "id": "linux", "type": "tag", "attributes": { "name": "Linux", "keywords": null } }
+          ]
+        },
+        "company": {
+          "data": {
+            "id": "techcom",
+            "type": "company",
+            "attributes": {
+              "name": "Techcom",
+              "description": "Somos la compañía de servicios IT número 1 en México.",
+              "long_description": "",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.techcom.com",
+              "twitter": "techcom",
+              "github": null,
+              "facebook": null,
+              "angellist": null,
+              "country": "MX",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/646281259/techcom.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/react-js-engineer-techcom-remote"
+      }
+    },
+    {
+      "id": "frontend-react-developer-grwing-three-lima",
+      "type": "job",
+      "attributes": {
+        "title": "Front-end React Developer",
+        "description_headline": "Description",
+        "description": "<p>Ability to work well in a team environment and effectively communicate with both technical and non-technical stakeholders. Tech projects often involve collaboration with people from a variety of backgrounds, and the ability to communicate clearly and work well with others is crucial for success.</p><p>Experience with software development methodologies, such as Agile or Scrum. These methodologies provide frameworks for organizing and completing software development projects, and familiarity with them is important for ensuring the success of those projects.</p>",
+        "projects": "<p>We empower our users to build amazing and beautiful content that is displayed on large screens in the education, retail, corporate communications, healthcare and hospitality environments.</p><p>We are a fully remote, 13-person team. We are a life- and family-first company that seeks meaningful experiences outside of work and we endeavour to help our customers do the same.</p>",
+        "functions_headline": "The role",
+        "functions": "<p>You will be in charge of working closely with the dev team in order to craft useful solutions. Over time, your role will evolve to oversee all of our operations for our mobile products.</p><p>We want you to be an integral part of the small clients team. You'll be able to take a leading role in delivering an excellent web experience to our 1,000+ customers and our thousands of users.</p>",
+        "benefits_headline": "What we offer to you",
+        "benefits": "<ul><li>Essential hardware provided, including a laptop<br></li><li>Full training, including safeguarding, health and safety and information security <br></li><li>Staff Employee Assistance Program<br></li></ul><ul><li>100% Remote (we believe in trust and autonomy)</li><li>2 x Annual Team Retreats</li><li>Competitive salary</li><li>Medical, Dental with HSA option - 99% premiums paid (<i>US residents</i>)</li></ul>",
+        "desirable_headline": "Desirable skills",
+        "desirable": "<ul><li>Experience with mobile</li><li>Experience with Objective-C</li><li>Familiarity with agile methodologies is a plus</li><li>Has experience shipping products</li><li>Self-starter with a passion for product development</li></ul><ul><li>Prior history of open source contributions</li><li>Experience working in remote teams</li></ul>",
+        "remote": false,
+        "remote_modality": "hybrid",
+        "remote_zone": null,
+        "countries": ["Peru"],
+        "lang": "lang_not_specified",
+        "category_name": "Programming",
+        "perks": ["relocation", "performance_bonus", "beverages_and_snacks"],
+        "min_salary": 3000,
+        "max_salary": 3500,
+        "published_at": 1774209639,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 0,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": {
+          "data": [
+            {
+              "id": "1028924207",
+              "type": "tenant_city",
+              "attributes": { "name": "Lima", "country": "Peru" }
+            }
+          ]
+        },
+        "modality": {
+          "data": {
+            "id": "712213898",
+            "type": "modality",
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "758591768",
+            "type": "seniority",
+            "attributes": { "name": "Senior", "locale_key": "senior" }
+          }
+        },
+        "tags": {
+          "data": [
+            { "id": "agile", "type": "tag", "attributes": { "name": "Agile", "keywords": null } }
+          ]
+        },
+        "company": {
+          "data": {
+            "id": "grwing-three",
+            "type": "company",
+            "attributes": {
+              "name": "Grwing Three",
+              "description": "We revolutionize the payments industry in Peru.",
+              "long_description": null,
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.grwingthree.com",
+              "twitter": null,
+              "github": null,
+              "facebook": null,
+              "angellist": null,
+              "country": "PE",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/892163535/grwing_three.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/frontend-react-developer-grwing-three-lima"
+      }
+    }
+  ],
+  "meta": { "page": 1, "per_page": 15, "total_pages": 1 }
+}

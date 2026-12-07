@@ -1,0 +1,10 @@
+{
+  "data": [
+    { "id": "ux", "type": "tag", "attributes": { "name": "UX", "keywords": null } },
+    { "id": "c", "type": "tag", "attributes": { "name": "C", "keywords": null } },
+    { "id": "c++", "type": "tag", "attributes": { "name": "C++", "keywords": null } },
+    { "id": "blogger", "type": "tag", "attributes": { "name": "Blogger", "keywords": null } },
+    { "id": "seo", "type": "tag", "attributes": { "name": "SEO", "keywords": null } }
+  ],
+  "meta": { "page": 1, "per_page": 5, "total_pages": 25 }
+}

@@ -1,0 +1,21 @@
+{
+  "data": {
+    "id": "parrotbot",
+    "type": "company",
+    "attributes": {
+      "name": "ParrotBot",
+      "description": "Software de chatbots e interfaces conversacionales para la industria del turismo.",
+      "long_description": "",
+      "projects": null,
+      "benefits": null,
+      "web": "https://www.parrotbot.com",
+      "twitter": null,
+      "github": null,
+      "facebook": null,
+      "angellist": null,
+      "country": "CL",
+      "response_time_in_days": { "min": null, "max": null },
+      "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/915869890/parrotbot.png"
+    }
+  }
+}
