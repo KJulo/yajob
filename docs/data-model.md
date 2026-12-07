@@ -125,6 +125,27 @@ posting missing from one run is therefore **not** evidence that it was removed.
   can re-home surviving rows immediately after `onDelete: SetNull` (today postings are only
   soft-unpublished via `unpublishedAt`).
 
+### Detail level
+
+`JobOffer.detailFetchedAt` is the last time the posting was stored at full detail
+(`NormalizedJob.detailLevel: 'full'`: a single-phase search result or a merged `fetchDetail()`
+response). It stays `null` while only a listing card is stored, and a later listing never clears
+it. The orchestrator uses it to decide which listings still need a detail fetch, instead of
+guessing from `description === null`. A timestamp rather than a `detailLevel` enum, so a future
+re-check can also pick rows whose detail is old.
+
+### Scrape runs
+
+`ScrapeRunService` (YAJ-16) writes one `ScrapeRun` per source per profile run: it opens the row as
+`running` and closes it with `finishedAt` and the metrics. `found` counts every posting the source
+returned, before filtering; `inserted` and `updated` count the postings stored after the profile's
+filters; `errors` counts failed postings (invalid data, a failed detail fetch or write) plus one for
+a search that stopped on an error. `status` is `succeeded` for a complete search without errors,
+`failed` when the search failed before returning anything, and `partial` otherwise (cut short,
+including by the provider's request budget, or with some errors). `errorMessage` summarizes the
+first few problems. Every stored posting gets a `JobOfferMatch` for the profile, with the keyword
+engine's `matchedKeywords` and `relevanceScore`.
+
 ### Deliberately not stored (yet)
 
 - Personal data: no recruiter or poster names, profile links or "people you know" blocks.
@@ -133,4 +154,3 @@ posting missing from one run is therefore **not** evidence that it was removed.
 - The employment type and the normalized seniority level. `NormalizedJob` has both
   (`employmentType`, `seniority.level` on a common six-level scale), but `seniority` here keeps the
   source label only. Add columns when a feature filters on them.
-- `detailLevel` / `detailFetchedAt` on `JobOffer` (planned for the scrape orchestrator, YAJ-16).

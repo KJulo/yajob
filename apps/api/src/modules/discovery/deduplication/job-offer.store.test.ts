@@ -308,6 +308,39 @@ describe('JobOfferStore', () => {
     expect(totalLocationRows).toBe(1);
   });
 
+  describe('detail level and unpublishing', () => {
+    it('sets detailFetchedAt for full jobs and never clears it on a listing refresh', async () => {
+      const job = fakeJob('linkedin', { externalId: '42' });
+
+      const listing = await store.upsert(fakeListing(job), T1);
+      expect(listing.jobOffer.detailFetchedAt).toBeNull();
+      expect(await store.findDetailState('linkedin', '42')).toEqual({
+        id: listing.jobOffer.id,
+        detailFetchedAt: null,
+      });
+
+      const full = await store.upsert(job, T2);
+      expect(full.jobOffer.detailFetchedAt).toEqual(T2);
+
+      const refreshed = await store.upsert(fakeListing(job), T3);
+      expect(refreshed.jobOffer.detailFetchedAt).toEqual(T2);
+      expect(refreshed.jobOffer.lastSeenAt).toEqual(T3);
+
+      expect(await store.findDetailState('linkedin', 'missing')).toBeNull();
+    });
+
+    it('marks a stored posting unpublished once and keeps the first date', async () => {
+      await store.upsert(fakeJob('linkedin', { externalId: '42' }), T1);
+
+      expect(await store.markUnpublished('linkedin', '42', T2)).toBe(true);
+      expect(await store.markUnpublished('linkedin', '42', T3)).toBe(false);
+      expect(await store.markUnpublished('linkedin', 'missing', T3)).toBe(false);
+
+      const row = await database.prisma.jobOffer.findFirstOrThrow();
+      expect(row.unpublishedAt).toEqual(T2);
+    });
+  });
+
   describe('cross-source deduplication (duplicateOfId)', () => {
     it('links a matching posting from a second source to the earliest-seen canonical row', async () => {
       const getonbrdJob = fakeJob('getonbrd', {

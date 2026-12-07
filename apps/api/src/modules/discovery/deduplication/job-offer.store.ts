@@ -157,8 +157,8 @@ function sameLocationSet(
  * Persistence semantics:
  * - **Within-source dedup:** upserts by `(source, externalId)`, keeping `firstSeenAt`, advancing
  *   `lastSeenAt` monotonically, and clearing `unpublishedAt` when a previously unpublished posting
- *   is seen again in a scrape. Marking postings as unpublished on `gone` or staleness stays with
- *   the orchestrator (YAJ-16).
+ *   is seen again in a scrape. {@link markUnpublished} records a source's confirmation that a
+ *   posting is gone (`fetchDetail()` → `gone`).
  * - **Null-preserving updates:** mirrors `mergeJobDetail()` — populated fields win, while `null`
  *   scalars, `null` composites (`salary`, `published`), and empty lists (`locations`, `tags`)
  *   preserve existing stored values. Non-null composites replace all of their sub-fields together.
@@ -170,8 +170,12 @@ function sameLocationSet(
  *   retry on unique-constraint races (`P2002`) and SQLite lock/busy contention (`SQLITE_BUSY` /
  *   `SQLITE_LOCKED` / `P2028` / `P2034`).
  *
- * `detailLevel` / `detailFetchedAt`, `JobOfferMatch` persistence and `ScrapeRun` bookkeeping are
- * intentionally left for the scrape orchestrator (YAJ-16).
+ * - **Detail level:** `detailFetchedAt` is set to `seenAt` whenever a `full` job is stored and is
+ *   kept as is when a `listing` refreshes the row, so a listing never hides that the detail was
+ *   already fetched.
+ *
+ * `JobOfferMatch` persistence and `ScrapeRun` bookkeeping belong to the scrape orchestrator
+ * (`ScrapeRunService`).
  */
 @Injectable()
 export class JobOfferStore {
@@ -191,6 +195,35 @@ export class JobOfferStore {
         return this.insertOffer(tx, job, seenAt);
       }
       return this.updateOffer(tx, existing, job, seenAt);
+    });
+  }
+
+  /**
+   * Where a stored posting stands, or `null` when `(source, externalId)` is not stored. The
+   * orchestrator reads it to decide whether a listing still needs a detail fetch.
+   */
+  async findDetailState(
+    source: string,
+    externalId: string,
+  ): Promise<{ readonly id: string; readonly detailFetchedAt: Date | null } | null> {
+    return this.prisma.jobOffer.findUnique({
+      where: { source_externalId: { source, externalId } },
+      select: { id: true, detailFetchedAt: true },
+    });
+  }
+
+  /**
+   * Records that the source confirmed a stored posting is no longer published (for example a
+   * `404` from `fetchDetail()`). Keeps the first `unpublishedAt` when it was already set. Resolves
+   * whether a row was changed.
+   */
+  async markUnpublished(source: string, externalId: string, at: Date): Promise<boolean> {
+    return this.runSerializableTransaction(async (tx) => {
+      const { count } = await tx.jobOffer.updateMany({
+        where: { source, externalId, unpublishedAt: null },
+        data: { unpublishedAt: at },
+      });
+      return count > 0;
     });
   }
 
@@ -321,6 +354,7 @@ export class JobOfferStore {
         firstSeenAt: seenAt,
         lastSeenAt: seenAt,
         unpublishedAt: null,
+        detailFetchedAt: job.detailLevel === 'full' ? seenAt : null,
         ...(locations.length > 0 ? { locations: { create: locations } } : {}),
       },
       include: { locations: true },
@@ -380,6 +414,14 @@ export class JobOfferStore {
       // Re-observing a posting in a scrape confirms it is published again.
       unpublishedAt: null,
     };
+
+    // A listing never downgrades a row already stored at full detail.
+    if (job.detailLevel === 'full') {
+      updateData.detailFetchedAt =
+        existing.detailFetchedAt !== null && existing.detailFetchedAt.getTime() > seenAt.getTime()
+          ? existing.detailFetchedAt
+          : seenAt;
+    }
 
     // Clear any stale link when the posting drops out of its previous fingerprint group.
     if (fingerprint === null || fingerprint !== existing.fingerprint) {

@@ -1,0 +1,469 @@
+import { Injectable, Logger } from '@nestjs/common';
+import {
+  type JobSource,
+  type NormalizedJob,
+  NormalizedJobSchema,
+  type SearchQuery,
+} from '@yajob/shared';
+
+import { PrismaService, type ScrapeRunStatus } from '../../../database/index.js';
+import { JobOfferStore } from '../deduplication/job-offer.store.js';
+import { consumeSearch } from '../providers/consume-search.js';
+import {
+  isTwoPhaseProvider,
+  type JobProvider,
+  type SearchContext,
+  type SearchOutcome,
+  searchStopped,
+  type TwoPhaseJobProvider,
+} from '../providers/job-provider.js';
+import { JobProviderError } from '../providers/job-provider.errors.js';
+import { JobProviderRegistry } from '../providers/job-provider.registry.js';
+import { mergeJobDetail } from '../providers/merge-job-detail.js';
+import { createJobFilter, type JobFilter, type JobRejection } from './job-filter.js';
+import { ScrapeRunStore } from './scrape-run.store.js';
+import {
+  buildSearchQuery,
+  type ParsedSearchProfile,
+  parseSearchProfile,
+  SearchProfileNotFoundError,
+} from './search-profile.js';
+
+export interface ScrapeOptions {
+  /**
+   * Source ids to run, in this order. Defaults to every enabled source (sorted by id). Unknown or
+   * disabled sources are rejected before any run starts (`UnknownJobSourceError`,
+   * `JobSourceDisabledError`), so a restricted source never runs by accident.
+   */
+  readonly sources?: readonly string[];
+  /** Cancels the scrape: the current source stops promptly and later sources do not start. */
+  readonly signal?: AbortSignal;
+}
+
+/** What one source's run did. Mirrors the `ScrapeRun` row, plus counters that are not stored. */
+export interface SourceRunResult {
+  readonly source: JobSource;
+  /** `ScrapeRun.id`, or `null` when the run could not even be recorded (database failure). */
+  readonly runId: string | null;
+  readonly status: ScrapeRunStatus;
+  /** How the provider's search ended. */
+  readonly outcome: SearchOutcome;
+  /** Postings the source returned. */
+  readonly found: number;
+  /** Postings that passed the profile's filters. */
+  readonly matched: number;
+  /** Postings left out, by filter. */
+  readonly rejected: Readonly<Record<JobRejection, number>>;
+  /** Postings stored for the first time. */
+  readonly inserted: number;
+  /** Postings already stored and refreshed. */
+  readonly updated: number;
+  /** `fetchDetail()` calls that answered (found or gone). */
+  readonly detailsFetched: number;
+  /** Stored postings the source confirmed as gone (`JobOffer.unpublishedAt` set). */
+  readonly unpublished: number;
+  /** Requests or postings that failed. */
+  readonly errors: number;
+  readonly errorMessage: string | null;
+}
+
+export interface ScrapeResult {
+  readonly searchProfileId: string;
+  /** The query every provider received. */
+  readonly query: SearchQuery;
+  /** One entry per source that started, in run order. */
+  readonly runs: readonly SourceRunResult[];
+}
+
+/** Error messages kept in `ScrapeRun.errorMessage` before summarizing the rest as a count. */
+const MAX_ERROR_MESSAGES = 5;
+const MAX_ERROR_MESSAGE_LENGTH = 2000;
+
+/**
+ * The scrape orchestrator. Given a search profile and the sources to use, it runs each source in
+ * turn, recording one `ScrapeRun` per source:
+ *
+ * 1. opens the run (`running`);
+ * 2. reads the provider's search with `consumeSearch()`; each normalized job is validated, goes
+ *    through the profile's filters (keywords, work mode, location, age), gets its detail fetched
+ *    when it is a two-phase listing not stored at full detail yet, and is persisted through
+ *    `JobOfferStore` (within- and cross-source dedup) together with its `JobOfferMatch`;
+ * 3. closes the run with its status and metrics (`found`, `inserted`, `updated`, `errors`).
+ *
+ * Failures are isolated: a failing job only counts as an error of its run, and a failing source
+ * only fails its own run, so the other sources still run. A partial search only adds and refreshes
+ * the jobs it yielded; nothing here ends a match or unpublishes a job the search did not return
+ * (see docs/job-providers.md). Sources run one after another, so the cross-source canonical row
+ * (earliest `firstSeenAt`) is deterministic.
+ */
+@Injectable()
+export class ScrapeRunService {
+  private readonly logger = new Logger(ScrapeRunService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly registry: JobProviderRegistry,
+    private readonly jobOffers: JobOfferStore,
+    private readonly runs: ScrapeRunStore,
+  ) {}
+
+  async scrape(searchProfileId: string, options: ScrapeOptions = {}): Promise<ScrapeResult> {
+    const row = await this.prisma.searchProfile.findUnique({ where: { id: searchProfileId } });
+    if (row === null) {
+      throw new SearchProfileNotFoundError(searchProfileId);
+    }
+    const profile = parseSearchProfile(row);
+    const query = buildSearchQuery(profile);
+    const providers =
+      options.sources === undefined
+        ? this.registry.enabledProviders()
+        : [...new Set(options.sources)].map((source) => this.registry.resolve(source));
+    const signal = options.signal ?? new AbortController().signal;
+
+    const results: SourceRunResult[] = [];
+    for (const provider of providers) {
+      if (signal.aborted) {
+        break;
+      }
+      results.push(await this.runSourceSafely(provider, profile, query, signal));
+    }
+    return { searchProfileId: profile.id, query, runs: results };
+  }
+
+  /** Runs one source; anything unexpected (even a database failure) stays within its result. */
+  private async runSourceSafely(
+    provider: JobProvider,
+    profile: ParsedSearchProfile,
+    query: SearchQuery,
+    signal: AbortSignal,
+  ): Promise<SourceRunResult> {
+    const { source } = provider.metadata;
+    let runId: string | null = null;
+    const tally = new RunTally();
+    try {
+      const startedAt = new Date();
+      runId = await this.runs.start(source, profile.id, startedAt);
+      return await this.runSource(provider, profile, query, signal, runId, startedAt, tally);
+    } catch (error) {
+      tally.error(`Run failed: ${messageOf(error)}`);
+      this.logger.error(`Scrape run of "${source}" failed: ${messageOf(error)}`);
+      const outcome = searchStopped('error', toError(error));
+      const result = tally.result(source, runId, outcome, 'failed');
+      if (runId !== null) {
+        await this.finishQuietly(result, new Date());
+      }
+      return result;
+    }
+  }
+
+  private async runSource(
+    provider: JobProvider,
+    profile: ParsedSearchProfile,
+    query: SearchQuery,
+    signal: AbortSignal,
+    runId: string,
+    startedAt: Date,
+    tally: RunTally,
+  ): Promise<SourceRunResult> {
+    const { source, serverFilters } = provider.metadata;
+    const context: SearchContext = { signal };
+    const job = new JobPipeline({
+      source,
+      profileId: profile.id,
+      filter: createJobFilter(profile, query, serverFilters),
+      detailProvider: isTwoPhaseProvider(provider) ? provider : null,
+      context,
+      seenAt: startedAt,
+      jobOffers: this.jobOffers,
+      runs: this.runs,
+      tally,
+    });
+
+    let outcome: SearchOutcome;
+    try {
+      outcome = await consumeSearch(
+        provider.search(query, context),
+        (found) => job.handle(found),
+        signal,
+      );
+    } catch (error) {
+      // `search()` threw before returning its generator, or the pipeline rethrew an abort.
+      outcome = searchStopped(signal.aborted ? 'aborted' : 'error', toError(error));
+    }
+
+    if (!outcome.complete) {
+      if (outcome.reason === 'budget') {
+        tally.note('Stopped early: the source request budget ran out.');
+      } else {
+        tally.error(
+          `Search stopped (${outcome.reason})${outcome.error === null ? '' : `: ${outcome.error.message}`}`,
+        );
+      }
+    }
+
+    const result = tally.result(source, runId, outcome, runStatus(outcome, tally));
+    await this.finishQuietly(result, new Date());
+    this.logger.log(
+      `Scrape run of "${source}" for profile "${profile.name}": ${result.status}, found ${String(result.found)}, matched ${String(result.matched)}, inserted ${String(result.inserted)}, updated ${String(result.updated)}, errors ${String(result.errors)}`,
+    );
+    return result;
+  }
+
+  private async finishQuietly(result: SourceRunResult, finishedAt: Date): Promise<void> {
+    if (result.runId === null) {
+      return;
+    }
+    try {
+      await this.runs.finish(
+        result.runId,
+        {
+          status: result.status,
+          found: result.found,
+          inserted: result.inserted,
+          updated: result.updated,
+          errors: result.errors,
+          errorMessage: result.errorMessage,
+        },
+        finishedAt,
+      );
+    } catch (error) {
+      this.logger.error(
+        `Could not close scrape run ${result.runId} of "${result.source}": ${messageOf(error)}`,
+      );
+    }
+  }
+}
+
+/**
+ * `succeeded` when the search was complete and nothing failed, `failed` when the search failed
+ * before returning any job, `partial` otherwise (cut short, or some jobs or requests failed).
+ */
+function runStatus(outcome: SearchOutcome, tally: RunTally): ScrapeRunStatus {
+  if (outcome.complete) {
+    return tally.errors === 0 ? 'succeeded' : 'partial';
+  }
+  if (outcome.reason !== 'budget' && tally.found === 0) {
+    return 'failed';
+  }
+  return 'partial';
+}
+
+interface JobPipelineOptions {
+  readonly source: JobSource;
+  readonly profileId: string;
+  readonly filter: JobFilter;
+  readonly detailProvider: TwoPhaseJobProvider | null;
+  readonly context: SearchContext;
+  readonly seenAt: Date;
+  readonly jobOffers: JobOfferStore;
+  readonly runs: ScrapeRunStore;
+  readonly tally: RunTally;
+}
+
+/** What happens to each job one source's search yields: validate → filter → detail → persist. */
+class JobPipeline {
+  private detailProvider: TwoPhaseJobProvider | null;
+
+  constructor(private readonly options: JobPipelineOptions) {
+    this.detailProvider = options.detailProvider;
+  }
+
+  async handle(job: NormalizedJob): Promise<void> {
+    const { tally } = this.options;
+    tally.found += 1;
+
+    const listing = this.validate(job, 'search result');
+    if (listing === null) {
+      return;
+    }
+    let current: NormalizedJob = listing;
+    let filtered = this.options.filter(current);
+    if (!filtered.accepted) {
+      tally.rejected[filtered.reason] += 1;
+      return;
+    }
+
+    if (current.detailLevel === 'listing' && this.detailProvider !== null) {
+      const detailed = await this.withDetail(current, this.detailProvider);
+      if (detailed === 'gone') {
+        return;
+      }
+      if (detailed !== current) {
+        current = detailed;
+        // Re-match on the full job: the description adds keywords, and the work mode may be known.
+        filtered = this.options.filter(current);
+        if (!filtered.accepted) {
+          tally.rejected[filtered.reason] += 1;
+          return;
+        }
+      }
+    }
+
+    tally.matched += 1;
+    try {
+      const { status, jobOffer } = await this.options.jobOffers.upsert(
+        current,
+        this.options.seenAt,
+      );
+      tally[status] += 1;
+      await this.options.runs.upsertMatch(
+        jobOffer.id,
+        this.options.profileId,
+        filtered.match,
+        this.options.seenAt,
+      );
+    } catch (error) {
+      tally.error(`Could not store ${describe(current)}: ${messageOf(error)}`);
+    }
+  }
+
+  /**
+   * Fetches the detail of a listing that is not stored at full detail yet (requests are scarce,
+   * so stored full rows are not fetched again) and merges it onto the listing. Resolves the
+   * listing unchanged when the detail cannot be fetched, and `'gone'` when the source confirms the
+   * posting no longer exists. A rate limit or block stops detail fetches for the rest of the run.
+   */
+  private async withDetail(
+    listing: NormalizedJob,
+    provider: TwoPhaseJobProvider,
+  ): Promise<NormalizedJob | 'gone'> {
+    const { tally, context, jobOffers, seenAt } = this.options;
+    try {
+      const stored = await jobOffers.findDetailState(listing.source, listing.externalId);
+      if (stored !== null && stored.detailFetchedAt !== null) {
+        return listing;
+      }
+      const result = await provider.fetchDetail(listing.externalId, context);
+      tally.detailsFetched += 1;
+      if (result.status === 'gone') {
+        if (
+          stored !== null &&
+          (await jobOffers.markUnpublished(listing.source, listing.externalId, seenAt))
+        ) {
+          tally.unpublished += 1;
+        }
+        return 'gone';
+      }
+      const detail = this.validate(result.job, 'detail');
+      if (detail === null) {
+        return listing;
+      }
+      if (detail.detailLevel !== 'full') {
+        tally.error(`Invalid detail ${describe(listing)}: fetchDetail() returned a listing.`);
+        return listing;
+      }
+      return mergeJobDetail(listing, { ...detail, detailLevel: 'full' });
+    } catch (error) {
+      if (context.signal.aborted) {
+        throw error;
+      }
+      tally.error(`Could not fetch the detail of ${describe(listing)}: ${messageOf(error)}`);
+      if (
+        error instanceof JobProviderError &&
+        (error.kind === 'rate_limited' || error.kind === 'blocked')
+      ) {
+        this.detailProvider = null;
+        tally.note(`Detail fetches stopped for the rest of the run (${error.kind}).`);
+      }
+      return listing;
+    }
+  }
+
+  /** A job that breaks the contract counts as an error of the run instead of reaching the database. */
+  private validate(job: NormalizedJob, what: string): NormalizedJob | null {
+    const parsed = NormalizedJobSchema.safeParse(job);
+    if (!parsed.success) {
+      this.options.tally.error(
+        `Invalid ${what} ${describe(job)}: ${parsed.error.issues.map((issue) => `${issue.path.join('.') || '(root)'} ${issue.message}`).join(', ')}`,
+      );
+      return null;
+    }
+    if (parsed.data.source !== this.options.source) {
+      this.options.tally.error(
+        `Invalid ${what} ${describe(job)}: it belongs to another source than "${this.options.source}".`,
+      );
+      return null;
+    }
+    return parsed.data;
+  }
+}
+
+/** Counters of one source's run. */
+class RunTally {
+  found = 0;
+  matched = 0;
+  inserted = 0;
+  updated = 0;
+  detailsFetched = 0;
+  unpublished = 0;
+  errors = 0;
+  readonly rejected: Record<JobRejection, number> = {
+    keywords: 0,
+    work_mode: 0,
+    location: 0,
+    posted_within: 0,
+  };
+  private readonly messages: string[] = [];
+  private omitted = 0;
+
+  /** Counts a failure and keeps its message. */
+  error(message: string): void {
+    this.errors += 1;
+    this.note(message);
+  }
+
+  /** Keeps a message for `errorMessage` without counting a failure (for example a budget stop). */
+  note(message: string): void {
+    if (this.messages.length < MAX_ERROR_MESSAGES) {
+      this.messages.push(message);
+    } else {
+      this.omitted += 1;
+    }
+  }
+
+  result(
+    source: JobSource,
+    runId: string | null,
+    outcome: SearchOutcome,
+    status: ScrapeRunStatus,
+  ): SourceRunResult {
+    return {
+      source,
+      runId,
+      status,
+      outcome,
+      found: this.found,
+      matched: this.matched,
+      rejected: { ...this.rejected },
+      inserted: this.inserted,
+      updated: this.updated,
+      detailsFetched: this.detailsFetched,
+      unpublished: this.unpublished,
+      errors: this.errors,
+      errorMessage: status === 'succeeded' ? null : this.errorMessage(),
+    };
+  }
+
+  private errorMessage(): string | null {
+    if (this.messages.length === 0) {
+      return null;
+    }
+    const more = this.omitted > 0 ? ` (and ${String(this.omitted)} more)` : '';
+    const message = `${this.messages.join('; ')}${more}`;
+    return message.length > MAX_ERROR_MESSAGE_LENGTH
+      ? `${message.slice(0, MAX_ERROR_MESSAGE_LENGTH - 1)}…`
+      : message;
+  }
+}
+
+function describe(job: Pick<NormalizedJob, 'source' | 'externalId'>): string {
+  return `${job.source}:${job.externalId}`;
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function toError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
+}

@@ -29,13 +29,14 @@ function splitStatements(script: string): string[] {
     .filter((statement) => statement !== '');
 }
 
-/** Creates an empty database in a temporary directory and applies the migrations, in order. */
-export async function createTestDatabase(): Promise<TestDatabase> {
-  const dir = await mkdtemp(join(tmpdir(), 'yajob-test-'));
-  // A nested path also checks that the adapter creates missing directories.
-  const url = `file:${join(dir, 'nested', 'test.db')}`;
-  const prisma = new PrismaClient({ adapter: createSqliteAdapter(url) });
-
+/**
+ * Applies every migration, in order, through `prisma`. Use it on a client connected to an empty
+ * database, such as the app's `PrismaService` when `DATABASE_URL=file::memory:` (the test default):
+ * the in-memory database lives as long as that client's connection.
+ */
+export async function applyMigrations(
+  prisma: Pick<PrismaClient, '$executeRawUnsafe'>,
+): Promise<void> {
   const migrations = (await readdir(MIGRATIONS_DIR, { withFileTypes: true }))
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
@@ -46,6 +47,15 @@ export async function createTestDatabase(): Promise<TestDatabase> {
       await prisma.$executeRawUnsafe(statement);
     }
   }
+}
+
+/** Creates an empty database in a temporary directory and applies the migrations, in order. */
+export async function createTestDatabase(): Promise<TestDatabase> {
+  const dir = await mkdtemp(join(tmpdir(), 'yajob-test-'));
+  // A nested path also checks that the adapter creates missing directories.
+  const url = `file:${join(dir, 'nested', 'test.db')}`;
+  const prisma = new PrismaClient({ adapter: createSqliteAdapter(url) });
+  await applyMigrations(prisma);
 
   return {
     url,

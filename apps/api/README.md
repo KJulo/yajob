@@ -187,7 +187,9 @@ The API is a modular monolith: one Nest module per service in `src/modules/<name
   `EventEmitter2`, listen with `@OnEvent`. Export the event names and payload types from the
   emitting module's `index.ts`.
 - Job sources plug into the discovery module as provider modules (see
-  [`docs/job-providers.md`](../../docs/job-providers.md)).
+  [`docs/job-providers.md`](../../docs/job-providers.md)). `ScrapeRunService` runs them for a
+  search profile, one `ScrapeRun` per source (see
+  [Scrape runs](../../docs/job-providers.md#scrape-runs)).
 - HTTP endpoints implement a procedure of the shared contract with `@Implement` from `@orpc/nest`
   (see `src/modules/health`). Contract paths are relative to `/api/v1`.
 
