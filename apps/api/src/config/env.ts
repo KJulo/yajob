@@ -1,6 +1,12 @@
 import { z } from 'zod';
 
 import { DEFAULT_DATABASE_URL, sqliteUrlProblem } from './database-url.js';
+import {
+  HONEST_USER_AGENT,
+  MAX_HTTP_DELAY_MS,
+  SOURCE_KEY,
+  sourcePolicyPresetSchema,
+} from './http-schemas.js';
 
 /** A whole number of milliseconds, read from a string. */
 function milliseconds(defaultValue: number) {
@@ -8,6 +14,7 @@ function milliseconds(defaultValue: number) {
     .number({ error: 'Must be a whole number of milliseconds' })
     .int()
     .min(0)
+    .max(MAX_HTTP_DELAY_MS)
     .default(defaultValue);
 }
 
@@ -44,6 +51,37 @@ const retryStatuses = z
   })
   .default([429, 500, 502, 503, 504]);
 
+/** `HTTP_SOURCE_OVERRIDES`: a JSON object of partial source policies, keyed by source. */
+const sourceOverrides = z
+  .string()
+  .transform((value, context): unknown => {
+    if (value.trim() === '') return {};
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      context.addIssue({ code: 'custom', message: 'Must be a JSON object' });
+      return z.NEVER;
+    }
+    if (typeof parsed === 'object' && parsed !== null && Object.hasOwn(parsed, '__proto__')) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Source keys are lowercase letters, digits and dashes',
+      });
+      return z.NEVER;
+    }
+    return parsed;
+  })
+  .pipe(
+    z.record(
+      z
+        .string()
+        .regex(SOURCE_KEY, { error: 'Source keys are lowercase letters, digits and dashes' }),
+      sourcePolicyPresetSchema,
+    ),
+  )
+  .default({});
+
 /**
  * Environment variables the API reads. Every variable has a default, so the API runs with zero
  * configuration; `.env.example` documents them. Invalid values stop the API at startup.
@@ -76,48 +114,36 @@ export const envSchema = z.object({
   // Outbound HTTP client used by the job source providers (`src/http`, see apps/api/README.md).
   /**
    * `User-Agent` sent with every outbound request. Defaults to
-   * `YaJob/<version> (+https://github.com/KJulo/yajob)`. It must identify YaJob honestly: browser
-   * user agents are rejected (see the provider rules in CONTRIBUTING.md).
+   * `YaJob/<version> (+https://github.com/KJulo/yajob)`. It must identify YaJob honestly (see the
+   * provider rules in CONTRIBUTING.md): the `YaJob/<version>` token and the repository URL, plus
+   * an optional contact, e.g. `YaJob/0.1.0 (+https://github.com/KJulo/yajob; ops@example.org)`.
    */
   HTTP_USER_AGENT: z
     .string()
     .trim()
-    .min(1)
-    .refine((value) => !/^mozilla\//i.test(value), {
-      error: 'Must identify YaJob honestly, not impersonate a browser',
+    .regex(HONEST_USER_AGENT, {
+      error:
+        'Must be "YaJob/<version> (+https://github.com/KJulo/yajob)", optionally with "; <contact>" before the closing parenthesis',
     })
     .optional(),
-  /** Timeout of one attempt, from sending the request to reading the whole body. */
-  HTTP_TIMEOUT_MS: wholeNumber(30_000, 1, 600_000),
-  /** Attempts per request, the first one included. Only `GET` and `HEAD` are ever retried. */
-  HTTP_MAX_ATTEMPTS: wholeNumber(3, 1, 10),
-  /** Base and cap of the exponential backoff (with full jitter) between attempts. */
-  HTTP_RETRY_BASE_DELAY_MS: milliseconds(1000),
-  /** Also the longest wait the client accepts from a `Retry-After` before giving up. */
-  HTTP_RETRY_MAX_DELAY_MS: milliseconds(60_000),
   HTTP_RETRY_STATUSES: retryStatuses,
-  /** How many `429`s one request may retry; the next one fails with `RateLimitedError`. */
+  // Policy of every source, unless a provider registers its own preset or HTTP_SOURCE_OVERRIDES
+  // overrides it (see `SourcePolicy` in `http-schemas.ts` for each field).
+  HTTP_TIMEOUT_MS: wholeNumber(30_000, 1, 600_000),
+  HTTP_MAX_ATTEMPTS: wholeNumber(3, 1, 10),
+  HTTP_RETRY_BASE_DELAY_MS: milliseconds(1000),
+  HTTP_RETRY_MAX_DELAY_MS: milliseconds(60_000),
   HTTP_MAX_RATE_LIMIT_RETRIES: wholeNumber(1, 0, 10),
-
-  // Per-source pacing. A source without its own settings uses the `DEFAULT` ones.
-  // `MIN_INTERVAL_MS`: minimum time between the starts of two requests to the source, plus a
-  // random extra of up to `JITTER_MS`. `MAX_CONCURRENCY`: requests in flight at once.
-  // `RATE_LIMIT_COOLDOWN_MS`: how long to back off after a `429` without `Retry-After`.
-  HTTP_DEFAULT_MIN_INTERVAL_MS: milliseconds(1000),
-  HTTP_DEFAULT_JITTER_MS: milliseconds(0),
-  HTTP_DEFAULT_MAX_CONCURRENCY: wholeNumber(1, 1, 100),
-  HTTP_DEFAULT_RATE_LIMIT_COOLDOWN_MS: milliseconds(30_000),
-  // GetOnBrd allows 20 requests every 5 seconds per IP (docs/sources/getonbrd.md).
-  HTTP_GETONBRD_MIN_INTERVAL_MS: milliseconds(500),
-  HTTP_GETONBRD_JITTER_MS: milliseconds(0),
-  HTTP_GETONBRD_MAX_CONCURRENCY: wholeNumber(1, 1, 100),
-  HTTP_GETONBRD_RATE_LIMIT_COOLDOWN_MS: milliseconds(10_000),
-  // LinkedIn rate limits aggressively: sequential requests, at least 30 s apart plus 0-10 s of
-  // jitter, and a 5 minute back-off after a 429 (docs/sources/linkedin.md).
-  HTTP_LINKEDIN_MIN_INTERVAL_MS: milliseconds(30_000),
-  HTTP_LINKEDIN_JITTER_MS: milliseconds(10_000),
-  HTTP_LINKEDIN_MAX_CONCURRENCY: wholeNumber(1, 1, 100),
-  HTTP_LINKEDIN_RATE_LIMIT_COOLDOWN_MS: milliseconds(300_000),
+  HTTP_MIN_INTERVAL_MS: milliseconds(1000),
+  HTTP_JITTER_MS: milliseconds(0),
+  HTTP_MAX_CONCURRENCY: wholeNumber(1, 1, 100),
+  HTTP_RATE_LIMIT_COOLDOWN_MS: milliseconds(30_000),
+  /**
+   * Per-source overrides, as a JSON object keyed by source, e.g.
+   * `{"linkedin":{"minIntervalMs":60000},"getonbrd":{"maxConcurrency":2}}`. They win over the
+   * defaults above and over the presets that provider modules register.
+   */
+  HTTP_SOURCE_OVERRIDES: sourceOverrides,
 });
 
 export type Env = z.infer<typeof envSchema>;

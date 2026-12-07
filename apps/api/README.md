@@ -120,46 +120,59 @@ const page = await this.http.getText('linkedin', url, { headers: { 'Accept-Langu
 
 - **Honest identity.** Every request sends `User-Agent: YaJob/<version> (+https://github.com/KJulo/yajob)`
   (the version comes from `apps/api/package.json`), or `HTTP_USER_AGENT` if set. Callers cannot set
-  `User-Agent` or `Cookie`, there is no cookie jar, and browser user agents are rejected at startup.
-  See the provider rules in [CONTRIBUTING.md](../../CONTRIBUTING.md#adding-a-new-job-source).
-- **Pacing per source.** Each source key (`getonbrd`, `linkedin`, or any other, which gets the
-  `DEFAULT` settings) has one rate limiter, shared by every request to that source in the process.
-  It spaces the starts of requests by a minimum interval plus random jitter and caps how many run
-  at once. Retries are paced too.
+  `User-Agent` or `Cookie`, there is no cookie jar, and `HTTP_USER_AGENT` must start with
+  `YaJob/<version>` and include the repository URL (with an optional `; <contact>` suffix); browser
+  or unrelated user agents are rejected at startup. See the provider rules in
+  [CONTRIBUTING.md](../../CONTRIBUTING.md#adding-a-new-job-source).
+- **Pacing and per-source policies.** Each source key (a plain string such as `getonbrd` or
+  `linkedin`) gets one rate limiter, kept for the lifetime of the process (sources are a small fixed
+  set, not user input) and shared by every request to that source. It spaces starts by a minimum
+  interval plus random jitter and caps concurrency. Retries are paced too. Unknown sources get the
+  conservative `HTTP_*` defaults. A provider module gives its source its own policy at startup via
+  `http.registerSource(source, preset)` without touching core HTTP config; operator overrides in
+  `HTTP_SOURCE_OVERRIDES` (validated JSON keyed by source) win over both defaults and registered
+  presets.
 - **Retries.** Only `GET` and `HEAD` are retried: on network errors, timeouts and the statuses in
   `HTTP_RETRY_STATUSES` (`429` and `5xx`; other `4xx` never are), up to `HTTP_MAX_ATTEMPTS`, with
-  exponential backoff and full jitter. A `Retry-After` header (seconds or HTTP date) replaces the
-  backoff, but a wait longer than `HTTP_RETRY_MAX_DELAY_MS` is never accepted.
-- **`429 Too Many Requests`.** The client waits for `Retry-After` (or the source's cooldown) and
-  retries, and every other request to the source waits as well. After `HTTP_MAX_RATE_LIMIT_RETRIES`
-  retries, or when the wait would exceed `HTTP_RETRY_MAX_DELAY_MS`, it throws `RateLimitedError`
-  with `retryAt`, the earliest time to try again. It never retries forever: the provider should end
-  its run for that source as partial and not call it again before `retryAt` (backing off further on
-  consecutive rate-limited runs is the scheduler's job).
+  exponential backoff and full jitter. A `Retry-After` header (seconds or HTTP date, clamped to
+  24 hours so oversized values never produce an invalid `Date`) replaces the backoff, and a wait
+  longer than `retryMaxDelayMs` is never accepted by a single request.
+- **`429 Too Many Requests`.** A `429` sets a source-wide cooldown to at least `rateLimitCooldownMs`
+  (or `Retry-After` if longer, clamped to 24 hours) — kept in full, independent of `retryMaxDelayMs`.
+  When `stopOn429` is enabled (as on LinkedIn), the request throws `RateLimitedError` immediately
+  without retrying, even if `Retry-After` is short. Otherwise it retries up to `maxRateLimitRetries`
+  times while the wait fits within `retryMaxDelayMs`. Any queued or later request to a cooling-down
+  source waits for the full cooldown or fails immediately with `RateLimitedError` (`retryAt`) when
+  the remaining cooldown exceeds `retryMaxDelayMs`. The provider should end its run for that source
+  as partial and not call it again before `retryAt` (backing off further on consecutive rate-limited
+  runs is the scheduler's job).
 - **Timeouts and cancellation.** Each attempt has a timeout (`HTTP_TIMEOUT_MS`, or `timeoutMs` per
-  call) that covers the headers and the body. A caller's `signal` cancels the request, its retries
-  and its waits; the call then rejects with the signal's reason (an `AbortError`).
+  call) that covers the headers and the body. A caller's `signal` cancels the request immediately —
+  including while queued behind another request, sleeping for pacing/backoff, or in flight — and
+  rejects with `signal.reason` without leaking listeners or timers.
 - **Errors.** `HttpStatusError` (non-`2xx` answer, with `status`: a provider can treat `404` as a
   removed posting), its subclass `RateLimitedError`, `TimeoutError` and `NetworkError`. All extend
   `HttpClientError`, which carries the `source`, the logged `url` and the number of `attempts`.
 - **Logging.** One line per attempt through pino, with `source`, `method`, `url`, `status` (or
   `error`), `latencyMs` and `attempt`. Successes and non-retried `4xx` are logged at `info`; retries
   (with `retryInMs`), `5xx`, network failures and rate limiting (with `retryAt`) at `warn`. Bodies
-  and headers are never logged, and the values of query parameters that look sensitive (`api_key`,
-  `token`, `signature`…) are redacted.
+  and headers are never logged, and query parameter values are redacted to `[REDACTED]` by default
+  (keys stay) unless the parameter is in a small allowlist of known-safe search and paging names.
 
-Default pacing, derived from the research in [`docs/sources/`](../../docs/sources):
+Exported source presets (`GETONBRD_SOURCE_POLICY`, `LINKEDIN_SOURCE_POLICY` from `src/http/index.ts`,
+derived from [`docs/sources/`](../../docs/sources)) are meant to be registered by their provider
+modules (YAJ-18 / YAJ-20) via `http.registerSource(...)`:
 
-| Source     | Interval | Jitter | Concurrency | Cooldown after a `429` | Why                                                                                                   |
-| ---------- | -------- | ------ | ----------- | ---------------------- | ----------------------------------------------------------------------------------------------------- |
-| `getonbrd` | 500 ms   | 0      | 1           | 10 s, then retry once  | Its documented limit is 20 requests every 5 s per IP ([getonbrd.md](../../docs/sources/getonbrd.md)). |
-| `linkedin` | 30 s     | 0–10 s | 1           | 5 min: ends the run    | `429`s at 7 s and 15 s spacing, none at ≥ 20 s ([linkedin.md](../../docs/sources/linkedin.md)).       |
-| others     | 1 s      | 0      | 1           | 30 s, then retry once  | Conservative default for a source without its own settings.                                           |
+| Source     | Interval | Jitter | Concurrency | Cooldown after a `429`          | Why                                                                                                   |
+| ---------- | -------- | ------ | ----------- | ------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `getonbrd` | 500 ms   | 0      | 1           | ≥ 10 s, then retry once         | Its documented limit is 20 requests every 5 s per IP ([getonbrd.md](../../docs/sources/getonbrd.md)). |
+| `linkedin` | 30 s     | 0–10 s | 1           | ≥ 5 min, `stopOn429` (no retry) | `429`s at 7 s and 15 s spacing, none at ≥ 20 s ([linkedin.md](../../docs/sources/linkedin.md)).       |
+| others     | 1 s      | 0      | 1           | ≥ 30 s, then retry once         | Conservative default for a source without a registered preset.                                        |
 
-Every value can be overridden with the `HTTP_<SOURCE>_*` variables in [`.env.example`](.env.example).
-The client does not depend on Nest: tests construct it with `new HttpClient(config, { clock })`,
-injecting a fake clock so backoff and pacing never really wait (see `test/http.ts`, which also has a
-local mock server).
+Every field can be overridden per source with `HTTP_SOURCE_OVERRIDES` (or globally with the `HTTP_*`
+defaults) in [`.env.example`](.env.example). The client does not depend on Nest: tests construct it
+with `new HttpClient(config, { clock })`, injecting a fake or manual clock so backoff and pacing
+never really wait (see `test/http.ts`, which also has a local mock server).
 
 ## Modules
 

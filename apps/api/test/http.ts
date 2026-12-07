@@ -132,26 +132,98 @@ export class RecordingLogger implements HttpLogger {
 
 export const TEST_USER_AGENT = 'YaJob/0.0.0-test (+https://github.com/KJulo/yajob)';
 
-/** No pacing, so tests that are not about the rate limiter do not wait for it. */
-export const UNPACED: SourcePolicy = {
+/**
+ * The env defaults, without pacing or a minimum cooldown, so tests that are not about the rate
+ * limiter do not wait for it.
+ */
+export const TEST_POLICY: SourcePolicy = {
   minIntervalMs: 0,
   jitterMs: 0,
   maxConcurrency: 1,
-  rateLimitCooldownMs: 30_000,
+  rateLimitCooldownMs: 0,
+  stopOn429: false,
+  timeoutMs: 5000,
+  maxAttempts: 3,
+  retryBaseDelayMs: 1000,
+  retryMaxDelayMs: 60_000,
+  maxRateLimitRetries: 1,
 };
 
-/** A client configuration for tests: the env defaults, without pacing. */
-export function testHttpConfig(overrides: Partial<HttpClientConfig> = {}): HttpClientConfig {
+/** A client configuration for tests, with `policy` on top of {@link TEST_POLICY}. */
+export function testHttpConfig(
+  policy: Partial<SourcePolicy> = {},
+  config: Partial<HttpClientConfig> = {},
+): HttpClientConfig {
   return {
     userAgent: TEST_USER_AGENT,
-    timeoutMs: 5000,
-    maxAttempts: 3,
-    retryBaseDelayMs: 1000,
-    retryMaxDelayMs: 60_000,
     retryStatuses: [429, 500, 502, 503, 504],
-    maxRateLimitRetries: 1,
-    defaultSource: UNPACED,
-    sources: {},
-    ...overrides,
+    defaultPolicy: { ...TEST_POLICY, ...policy },
+    sourceOverrides: {},
+    ...config,
   };
+}
+
+interface PendingSleep {
+  readonly wakeAt: number;
+  readonly wake: () => void;
+}
+
+/**
+ * A clock whose sleeps stay pending until the test moves time forward with `advance`, so tests
+ * can act while a request is mid-wait (unlike {@link FakeClock}, where sleeps end at once).
+ */
+export class ManualClock implements Clock {
+  #pending: PendingSleep[] = [];
+  randomValue = 0;
+
+  constructor(public time = 0) {}
+
+  now(): number {
+    return this.time;
+  }
+
+  sleep(ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(signal.reason as Error);
+        return;
+      }
+      const sleeper: PendingSleep = {
+        wakeAt: this.time + ms,
+        wake: () => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        },
+      };
+      const onAbort = () => {
+        this.#pending = this.#pending.filter((pending) => pending !== sleeper);
+        reject(signal?.reason as Error);
+      };
+      this.#pending.push(sleeper);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  random(): number {
+    return this.randomValue;
+  }
+
+  /** Sleeps still pending. */
+  get pendingSleeps(): number {
+    return this.#pending.length;
+  }
+
+  /** Moves time forward, waking the sleeps that are due and letting their callers run. */
+  async advance(ms: number): Promise<void> {
+    this.time += ms;
+    const due = this.#pending.filter((pending) => pending.wakeAt <= this.time);
+    this.#pending = this.#pending.filter((pending) => pending.wakeAt > this.time);
+    for (const pending of due) pending.wake();
+    await flushPromises();
+  }
+}
+
+/** Lets pending promise callbacks run. */
+export async function flushPromises(): Promise<void> {
+  for (let index = 0; index < 20; index += 1) await Promise.resolve();
 }

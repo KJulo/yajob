@@ -18,8 +18,11 @@ export {
   type HttpRequestOptions,
   type HttpResponse,
   type SourcePolicy,
+  type SourcePolicyPreset,
 } from './http-client.js';
 export { httpClientConfigFromEnv } from './http-config.js';
 export { HttpClientModule } from './http.module.js';
 export type { RateLimit } from './rate-limiter.js';
+export { MAX_RETRY_AFTER_MS } from './retry-after.js';
+export { GETONBRD_SOURCE_POLICY, LINKEDIN_SOURCE_POLICY } from './source-presets.js';
 export { defaultUserAgent } from './user-agent.js';

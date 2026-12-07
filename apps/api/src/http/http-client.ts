@@ -1,36 +1,26 @@
+import {
+  type SourcePolicy,
+  type SourcePolicyPreset,
+  sourcePolicyPresetSchema,
+  sourcePolicySchema,
+} from '../config/http-schemas.js';
 import { type Clock, systemClock } from './clock.js';
 import { HttpStatusError, NetworkError, RateLimitedError, TimeoutError } from './errors.js';
-import { type RateLimit, RateLimiter } from './rate-limiter.js';
+import { RateLimiter, SourceCoolingDownError } from './rate-limiter.js';
 import { redactUrl } from './redact-url.js';
 import { parseRetryAfter } from './retry-after.js';
 
-/** Pacing and back-off for one source. */
-export interface SourcePolicy extends RateLimit {
-  /**
-   * Back-off after a `429` that has no `Retry-After`. When it is longer than `retryMaxDelayMs`,
-   * the client does not wait at all and throws `RateLimitedError` straight away.
-   */
-  readonly rateLimitCooldownMs: number;
-}
+export type { SourcePolicy, SourcePolicyPreset };
 
 export interface HttpClientConfig {
   /** Sent with every request. Callers cannot override it. */
   readonly userAgent: string;
-  /** Timeout of one attempt, from sending the request to reading the whole body. */
-  readonly timeoutMs: number;
-  /** Attempts per request, the first one included. Only `GET` and `HEAD` are retried. */
-  readonly maxAttempts: number;
-  /** Exponential backoff with full jitter: `random() * min(max, base * 2^(attempt - 1))`. */
-  readonly retryBaseDelayMs: number;
-  /** Cap of the backoff, and the longest `Retry-After` the client is willing to wait. */
-  readonly retryMaxDelayMs: number;
   /** Statuses that are retried: `429` and some `5xx`. Other statuses never are. */
   readonly retryStatuses: readonly number[];
-  /** `429`s one request may retry before failing with `RateLimitedError`. */
-  readonly maxRateLimitRetries: number;
-  /** Policy of any source without its own entry in `sources`. */
-  readonly defaultSource: SourcePolicy;
-  readonly sources: Readonly<Record<string, SourcePolicy>>;
+  /** Policy of every source, before its registered preset and its overrides. */
+  readonly defaultPolicy: SourcePolicy;
+  /** Operator overrides per source (`HTTP_SOURCE_OVERRIDES`). They win over registered presets. */
+  readonly sourceOverrides: Readonly<Record<string, SourcePolicyPreset>>;
 }
 
 /** The subset of pino's logger the client uses. */
@@ -55,7 +45,7 @@ export interface HttpRequestOptions {
   readonly body?: string;
   /** Cancels the request, including its retries and waits. It rejects with the signal's reason. */
   readonly signal?: AbortSignal;
-  /** Overrides the configured timeout of each attempt. */
+  /** Overrides the source's timeout of each attempt. */
   readonly timeoutMs?: number;
 }
 
@@ -76,7 +66,11 @@ const FORBIDDEN_HEADERS = new Set(['user-agent', 'cookie']);
 
 const noopLogger: HttpLogger = { info: () => undefined, warn: () => undefined };
 
-type AttemptResult = { readonly latencyMs: number } & (
+type AttemptResult = {
+  readonly latencyMs: number;
+  /** End of the source cooldown this attempt's `429` set, in milliseconds since the epoch. */
+  readonly cooldownUntil?: number;
+} & (
   | { readonly kind: 'response'; readonly response: Response; readonly body: string }
   | { readonly kind: 'timeout' | 'network'; readonly error: unknown }
 );
@@ -84,13 +78,19 @@ type AttemptResult = { readonly latencyMs: number } & (
 /**
  * Outbound HTTP client shared by the job source providers. For each request it:
  *
- * - paces the calls per source (`source` is a key such as `getonbrd`), with one rate limiter per
- *   source shared by every request of that source in the process;
+ * - paces the calls per source (`source` is a plain key such as `getonbrd`), with one rate limiter
+ *   per source shared by every request of that source in the process;
  * - retries `GET` and `HEAD` on network errors, timeouts and the configured statuses (`429`,
  *   `5xx`), with exponential backoff and full jitter, honoring `Retry-After`;
- * - stops after a bounded number of `429`s with a {@link RateLimitedError} that says when to come
- *   back, so the caller ends its run instead of hammering the source;
+ * - after a `429`, holds back the whole source for its cooldown, and fails with a
+ *   {@link RateLimitedError} that says when to come back instead of waiting too long or
+ *   retrying forever, so the caller ends its run;
  * - sends the configured `User-Agent`, never cookies, and logs one line per attempt.
+ *
+ * Each source's policy is the default policy, then the preset its provider registered with
+ * {@link registerSource}, then the operator's overrides. The client keeps one limiter per source
+ * key it has seen, for the life of the process; sources are a handful of fixed keys, not
+ * user input.
  *
  * It does not depend on Nest: `HttpClientModule` provides it, and tests construct it directly.
  */
@@ -98,8 +98,9 @@ export class HttpClient {
   readonly #fetch: typeof fetch;
   readonly #clock: Clock;
   readonly #logger: HttpLogger;
-  readonly #sources: ReadonlyMap<string, SourcePolicy>;
   readonly #retryStatuses: ReadonlySet<number>;
+  readonly #overrides: ReadonlyMap<string, SourcePolicyPreset>;
+  readonly #registered = new Map<string, SourcePolicyPreset>();
   readonly #limiters = new Map<string, RateLimiter>();
 
   constructor(
@@ -109,8 +110,31 @@ export class HttpClient {
     this.#fetch = dependencies.fetch ?? globalThis.fetch;
     this.#clock = dependencies.clock ?? systemClock;
     this.#logger = dependencies.logger ?? noopLogger;
-    this.#sources = new Map(Object.entries(config.sources));
     this.#retryStatuses = new Set(config.retryStatuses);
+    this.#overrides = new Map(Object.entries(config.sourceOverrides));
+  }
+
+  /**
+   * Sets a source's own policy, on top of the defaults: a provider module calls it once at
+   * startup with its preset (see `source-presets.ts`). Fields it leaves out keep the default, and
+   * the operator's `HTTP_SOURCE_OVERRIDES` still win. Registering again replaces the preset.
+   */
+  registerSource(source: string, preset: SourcePolicyPreset): void {
+    if (source.trim() === '') throw new TypeError('A source key must not be empty');
+    this.#registered.set(source, sourcePolicyPresetSchema.parse(preset));
+    const limiter = this.#limiters.get(source);
+    if (limiter) limiter.limit = this.policyFor(source);
+  }
+
+  /** The policy a request to `source` uses. */
+  policyFor(source: string): SourcePolicy {
+    const merged: Record<string, unknown> = { ...this.config.defaultPolicy };
+    for (const preset of [this.#registered.get(source), this.#overrides.get(source)]) {
+      for (const [field, value] of Object.entries(preset ?? {})) {
+        if (value !== undefined) merged[field] = value;
+      }
+    }
+    return sourcePolicySchema.parse(merged);
   }
 
   /** `GET` a URL and return its body as text. */
@@ -140,8 +164,9 @@ export class HttpClient {
 
   /**
    * Send a request and return the response with its body as text. Throws {@link HttpStatusError}
-   * for a non-`2xx` answer, {@link RateLimitedError} for repeated `429`s, {@link TimeoutError} or
-   * {@link NetworkError} when no answer came, and the signal's reason when the caller aborts.
+   * for a non-`2xx` answer, {@link RateLimitedError} when the source is rate limiting,
+   * {@link TimeoutError} or {@link NetworkError} when no answer came, and the signal's reason when
+   * the caller aborts.
    */
   async request(
     source: string,
@@ -152,29 +177,44 @@ export class HttpClient {
     const target = new URL(url);
     const logUrl = redactUrl(target);
     const headers = this.#headers(options.headers);
-    const policy = this.#sources.get(source) ?? this.config.defaultSource;
+    const policy = this.policyFor(source);
     const limiter = this.#limiter(source, policy);
     // Retrying a request that changes state could apply it twice.
     const idempotent = method === 'GET' || method === 'HEAD';
-    const maxAttempts = idempotent ? this.config.maxAttempts : 1;
-    const timeoutMs = options.timeoutMs ?? this.config.timeoutMs;
-    const { retryMaxDelayMs } = this.config;
+    const maxAttempts = idempotent ? policy.maxAttempts : 1;
+    const timeoutMs = options.timeoutMs ?? policy.timeoutMs;
     let rateLimitHits = 0;
 
     for (let attempt = 1; ; attempt += 1) {
-      const result = await limiter.run(async () => {
-        const outcome = await this.#attempt(target, method, headers, options, timeoutMs);
-        if (outcome.kind === 'response' && outcome.response.status === 429) {
-          // Hold back every request to this source, not only this one. Done before giving the
-          // slot back, so a queued request cannot slip in. Capped, so a long cooldown does not
-          // block later requests for minutes: they will meet their own 429 and give up.
-          const waitMs = this.#rateLimitWait(outcome.response, policy, this.#clock.now());
-          limiter.deferUntil(this.#clock.now() + Math.min(waitMs, retryMaxDelayMs));
-        }
-        return outcome;
-      }, options.signal);
+      const base = { source, method, url: logUrl, attempt };
+      let result: AttemptResult;
+      try {
+        result = await limiter.run(
+          async () => {
+            const outcome = await this.#attempt(target, method, headers, options, timeoutMs);
+            if (outcome.kind !== 'response' || outcome.response.status !== 429) return outcome;
+            // Hold back every request to this source, for the full cooldown, before giving the
+            // slot back, so a queued request cannot slip in.
+            const hitAt = this.#clock.now();
+            const cooldownUntil = hitAt + this.#rateLimitWait(outcome.response, policy, hitAt);
+            limiter.deferUntil(cooldownUntil);
+            return { ...outcome, cooldownUntil };
+          },
+          { signal: options.signal, maxCooldownWaitMs: policy.retryMaxDelayMs },
+        );
+      } catch (error) {
+        if (!(error instanceof SourceCoolingDownError)) throw error;
+        // Another request met a 429 and the cooldown is longer than this one may wait.
+        const retryAt = new Date(error.until);
+        this.#logger.warn(
+          { ...base, retryAt: retryAt.toISOString() },
+          'HTTP request not sent; source is cooling down',
+        );
+        throw new RateLimitedError(source, logUrl, attempt - 1, retryAt);
+      }
+
       const now = this.#clock.now();
-      const fields = { source, method, url: logUrl, attempt, latencyMs: result.latencyMs };
+      const fields = { ...base, latencyMs: result.latencyMs };
       const canRetry = idempotent && attempt < maxAttempts;
 
       if (result.kind !== 'response') {
@@ -187,7 +227,7 @@ export class HttpClient {
           this.#logger.warn(failure, 'HTTP request failed');
           throw error;
         }
-        await this.#wait(failure, this.#backoff(attempt), options.signal);
+        await this.#wait(failure, this.#backoff(attempt, policy), options.signal);
         continue;
       }
 
@@ -204,16 +244,17 @@ export class HttpClient {
         };
       }
 
-      if (response.status === 429) {
+      if (result.cooldownUntil !== undefined) {
         rateLimitHits += 1;
-        const waitMs = this.#rateLimitWait(response, policy, now);
+        const waitMs = Math.max(0, result.cooldownUntil - now);
         const retry =
+          !policy.stopOn429 &&
           canRetry &&
           this.#retryStatuses.has(429) &&
-          rateLimitHits <= this.config.maxRateLimitRetries &&
-          waitMs <= retryMaxDelayMs;
+          rateLimitHits <= policy.maxRateLimitRetries &&
+          waitMs <= policy.retryMaxDelayMs;
         if (!retry) {
-          const retryAt = new Date(now + waitMs);
+          const retryAt = new Date(result.cooldownUntil);
           this.#logger.warn(
             { ...answered, retryAt: retryAt.toISOString() },
             'HTTP request rate limited; giving up',
@@ -226,8 +267,8 @@ export class HttpClient {
 
       if (canRetry && this.#retryStatuses.has(response.status)) {
         const retryAfterMs = parseRetryAfter(response.headers.get('retry-after'), now);
-        const waitMs = retryAfterMs ?? this.#backoff(attempt);
-        if (waitMs <= retryMaxDelayMs) {
+        const waitMs = retryAfterMs ?? this.#backoff(attempt, policy);
+        if (waitMs <= policy.retryMaxDelayMs) {
           await this.#wait(answered, waitMs, options.signal);
           continue;
         }
@@ -284,15 +325,18 @@ export class HttpClient {
     await this.#clock.sleep(waitMs, signal);
   }
 
-  /** How long a `429` asks to wait: its `Retry-After`, or else the source's cooldown. */
+  /**
+   * How long a `429` holds back the source: its `Retry-After` (clamped to 24 hours), but never
+   * less than the source's cooldown.
+   */
   #rateLimitWait(response: Response, policy: SourcePolicy, now: number): number {
-    return parseRetryAfter(response.headers.get('retry-after'), now) ?? policy.rateLimitCooldownMs;
+    const retryAfterMs = parseRetryAfter(response.headers.get('retry-after'), now) ?? 0;
+    return Math.max(retryAfterMs, policy.rateLimitCooldownMs);
   }
 
   /** Full jitter: a random wait between 0 and the exponential delay for this attempt. */
-  #backoff(attempt: number): number {
-    const { retryBaseDelayMs, retryMaxDelayMs } = this.config;
-    const ceiling = Math.min(retryMaxDelayMs, retryBaseDelayMs * 2 ** (attempt - 1));
+  #backoff(attempt: number, policy: SourcePolicy): number {
+    const ceiling = Math.min(policy.retryMaxDelayMs, policy.retryBaseDelayMs * 2 ** (attempt - 1));
     return Math.round(this.#clock.random() * ceiling);
   }
 

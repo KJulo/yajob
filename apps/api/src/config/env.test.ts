@@ -10,18 +10,11 @@ const HTTP_DEFAULTS = {
   HTTP_RETRY_MAX_DELAY_MS: 60_000,
   HTTP_RETRY_STATUSES: [429, 500, 502, 503, 504],
   HTTP_MAX_RATE_LIMIT_RETRIES: 1,
-  HTTP_DEFAULT_MIN_INTERVAL_MS: 1000,
-  HTTP_DEFAULT_JITTER_MS: 0,
-  HTTP_DEFAULT_MAX_CONCURRENCY: 1,
-  HTTP_DEFAULT_RATE_LIMIT_COOLDOWN_MS: 30_000,
-  HTTP_GETONBRD_MIN_INTERVAL_MS: 500,
-  HTTP_GETONBRD_JITTER_MS: 0,
-  HTTP_GETONBRD_MAX_CONCURRENCY: 1,
-  HTTP_GETONBRD_RATE_LIMIT_COOLDOWN_MS: 10_000,
-  HTTP_LINKEDIN_MIN_INTERVAL_MS: 30_000,
-  HTTP_LINKEDIN_JITTER_MS: 10_000,
-  HTTP_LINKEDIN_MAX_CONCURRENCY: 1,
-  HTTP_LINKEDIN_RATE_LIMIT_COOLDOWN_MS: 300_000,
+  HTTP_MIN_INTERVAL_MS: 1000,
+  HTTP_JITTER_MS: 0,
+  HTTP_MAX_CONCURRENCY: 1,
+  HTTP_RATE_LIMIT_COOLDOWN_MS: 30_000,
+  HTTP_SOURCE_OVERRIDES: {},
 };
 
 describe('validateEnv', () => {
@@ -68,20 +61,40 @@ describe('validateEnv', () => {
     expect(validateEnv({ DATABASE_URL: url }).DATABASE_URL).toBe(url);
   });
 
-  it('reads the HTTP client settings', () => {
+  it('reads the HTTP client settings and source overrides', () => {
     expect(
       validateEnv({
-        HTTP_USER_AGENT: ' YaJob/1.0 (+https://example.com) ',
+        HTTP_USER_AGENT: ' YaJob/0.1.0 (+https://github.com/KJulo/yajob; contact@example.org) ',
         HTTP_TIMEOUT_MS: '10000',
         HTTP_RETRY_STATUSES: '429,503, 504',
-        HTTP_LINKEDIN_MIN_INTERVAL_MS: '60000',
+        HTTP_MIN_INTERVAL_MS: '2000',
+        HTTP_SOURCE_OVERRIDES: JSON.stringify({
+          linkedin: { minIntervalMs: 60_000, stopOn429: true },
+          getonbrd: { maxConcurrency: 2 },
+        }),
       }),
     ).toMatchObject({
-      HTTP_USER_AGENT: 'YaJob/1.0 (+https://example.com)',
+      HTTP_USER_AGENT: 'YaJob/0.1.0 (+https://github.com/KJulo/yajob; contact@example.org)',
       HTTP_TIMEOUT_MS: 10_000,
       HTTP_RETRY_STATUSES: [429, 503, 504],
-      HTTP_LINKEDIN_MIN_INTERVAL_MS: 60_000,
+      HTTP_MIN_INTERVAL_MS: 2000,
+      HTTP_SOURCE_OVERRIDES: {
+        linkedin: { minIntervalMs: 60_000, stopOn429: true },
+        getonbrd: { maxConcurrency: 2 },
+      },
     });
+  });
+
+  it.each([
+    'YaJob/0.1.0 (+https://github.com/KJulo/yajob)',
+    'YaJob/1.2.3-rc.1 (+https://github.com/KJulo/yajob)',
+    'YaJob/0.1.0 (+https://github.com/KJulo/yajob; ops@example.org)',
+  ])('accepts honest HTTP_USER_AGENT=%s', (ua) => {
+    expect(validateEnv({ HTTP_USER_AGENT: ua }).HTTP_USER_AGENT).toBe(ua);
+  });
+
+  it('treats blank HTTP_SOURCE_OVERRIDES as an empty object', () => {
+    expect(validateEnv({ HTTP_SOURCE_OVERRIDES: '   ' }).HTTP_SOURCE_OVERRIDES).toEqual({});
   });
 
   it('ignores variables it does not know', () => {
@@ -102,14 +115,30 @@ describe('validateEnv', () => {
     ['DATABASE_URL', 'postgresql://localhost/yajob'],
     ['DATABASE_URL', './yajob.db'],
     ['HTTP_USER_AGENT', ''],
+    ['HTTP_USER_AGENT', '   '],
     ['HTTP_USER_AGENT', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0'],
+    ['HTTP_USER_AGENT', 'Chrome/131.0.0.0'],
+    ['HTTP_USER_AGENT', 'curl/8.7.1'],
+    ['HTTP_USER_AGENT', 'YaJob/0.1.0'],
+    ['HTTP_USER_AGENT', 'YaJob/0.1.0 (+https://example.com)'],
+    ['HTTP_USER_AGENT', 'YaJob/0.1.0 (+https://github.com/KJulo/yajob) Chrome/131.0'],
+    ['HTTP_USER_AGENT', 'YaJob/0.1.0 (+https://github.com/KJulo/yajob;   )'],
     ['HTTP_TIMEOUT_MS', '0'],
     ['HTTP_MAX_ATTEMPTS', '0'],
     ['HTTP_RETRY_BASE_DELAY_MS', '-1'],
     ['HTTP_RETRY_STATUSES', '404'],
     ['HTTP_RETRY_STATUSES', '429,abc'],
-    ['HTTP_GETONBRD_MIN_INTERVAL_MS', '1.5'],
-    ['HTTP_LINKEDIN_MAX_CONCURRENCY', '0'],
+    ['HTTP_MIN_INTERVAL_MS', '1.5'],
+    ['HTTP_MAX_CONCURRENCY', '0'],
+    ['HTTP_RATE_LIMIT_COOLDOWN_MS', '86400001'],
+    ['HTTP_SOURCE_OVERRIDES', 'not-json'],
+    ['HTTP_SOURCE_OVERRIDES', '[]'],
+    ['HTTP_SOURCE_OVERRIDES', '{"Bad_Key":{}}'],
+    ['HTTP_SOURCE_OVERRIDES', '{"__proto__":{"minIntervalMs":0}}'],
+    ['HTTP_SOURCE_OVERRIDES', '{"linkedin":{"unknownField":1}}'],
+    ['HTTP_SOURCE_OVERRIDES', '{"getonbrd":{"minIntervalMs":1.5}}'],
+    ['HTTP_SOURCE_OVERRIDES', '{"linkedin":{"maxConcurrency":0}}'],
+    ['HTTP_SOURCE_OVERRIDES', '{"linkedin":{"stopOn429":"yes"}}'],
   ])('rejects %s=%s', (name, value) => {
     expect(() => validateEnv({ [name]: value })).toThrow(
       new RegExp(`^Invalid environment configuration:[\\s\\S]*${name}`),

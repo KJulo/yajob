@@ -3,20 +3,24 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   FakeClock,
   hang,
+  ManualClock,
   type MockServer,
   RecordingLogger,
   respond,
   startMockServer,
   TEST_USER_AGENT,
   testHttpConfig,
-  UNPACED,
 } from '../../test/http.js';
 import {
+  GETONBRD_SOURCE_POLICY,
   HttpClient,
   type HttpClientConfig,
   HttpStatusError,
+  LINKEDIN_SOURCE_POLICY,
+  MAX_RETRY_AFTER_MS,
   NetworkError,
   RateLimitedError,
+  type SourcePolicy,
   TimeoutError,
 } from './index.js';
 
@@ -34,8 +38,19 @@ afterEach(async () => {
   await server.close();
 });
 
-function createClient(overrides: Partial<HttpClientConfig> = {}): HttpClient {
-  return new HttpClient(testHttpConfig(overrides), { clock, logger });
+function createClient(
+  policy: Partial<SourcePolicy> = {},
+  config: Partial<HttpClientConfig> = {},
+): HttpClient {
+  return new HttpClient(testHttpConfig(policy, config), { clock, logger });
+}
+
+/** Waits (on real I/O) until `condition` holds. */
+async function waitFor(condition: () => boolean): Promise<void> {
+  for (let tries = 0; !condition(); tries += 1) {
+    if (tries > 1000) throw new Error('Condition never became true');
+    await new Promise((resolve) => setImmediate(resolve));
+  }
 }
 
 /** The rejection of `promise`, failing the test if it resolves. */
@@ -130,29 +145,148 @@ describe('HttpClient on 429', () => {
 
   it("waits for the source's cooldown when there is no Retry-After", async () => {
     server.reply(respond(429), respond(200, 'ok'));
-    const client = createClient({
-      sources: { getonbrd: { ...UNPACED, rateLimitCooldownMs: 10_000 } },
-    });
+    const client = createClient({ rateLimitCooldownMs: 10_000 });
 
     await client.getText('getonbrd', server.url());
 
     expect(clock.sleeps).toEqual([10_000]);
   });
 
-  it('holds back the other requests of the source, and only of that source', async () => {
-    server.reply(respond(429, '', { 'retry-after': '3' }), respond(200, 'ok'));
+  it('waits for the cooldown even when Retry-After is shorter (minimum cooldown)', async () => {
+    server.reply(respond(429, '', { 'retry-after': '2' }), respond(200, 'ok'));
     const client = createClient();
+    client.registerSource('getonbrd', GETONBRD_SOURCE_POLICY);
+
+    await client.getText('getonbrd', server.url());
+
+    expect(clock.sleeps).toEqual([10_000]);
+  });
+
+  it('stops at once on any 429 for a stopOn429 source, even with a short Retry-After', async () => {
+    server.reply(respond(429, '', { 'retry-after': '2' }), respond(200));
+    const client = createClient();
+    client.registerSource('linkedin', LINKEDIN_SOURCE_POLICY);
+
+    const error = await rejectionOf(client.getText('linkedin', server.url()));
+
+    expect(error).toBeInstanceOf(RateLimitedError);
+    // The 5 minute minimum cooldown wins over the 2 s Retry-After.
+    expect((error as RateLimitedError).retryAt.getTime()).toBe(clock.time + 300_000);
+    expect(server.requests).toHaveLength(1);
+    expect(clock.sleeps).toEqual([]);
+  });
+
+  it('keeps a Retry-After longer than the cooldown', async () => {
+    server.reply(respond(429, '', { 'retry-after': '3600' }));
+    const client = createClient();
+    client.registerSource('linkedin', LINKEDIN_SOURCE_POLICY);
+
+    const error = await rejectionOf(client.getText('linkedin', server.url()));
+
+    expect((error as RateLimitedError).retryAt.getTime()).toBe(clock.time + 3_600_000);
+  });
+
+  it('keeps the full source cooldown for later requests, beyond the per-request maximum wait', async () => {
+    server.reply(respond(429), respond(200, 'ok'));
+    // A 30 s cooldown, but one request accepts to wait 20 s at most.
+    const client = createClient({ rateLimitCooldownMs: 30_000, retryMaxDelayMs: 20_000 });
+    const start = clock.time;
+
+    const first = await rejectionOf(client.getText('getonbrd', server.url('/first')));
+    clock.time += 5000;
+    const second = await rejectionOf(client.getText('getonbrd', server.url('/second')));
+
+    expect(first).toMatchObject({ attempts: 1, retryAt: new Date(start + 30_000) });
+    // Not sent: 25 s of cooldown are left, more than this request may wait for.
+    expect(second).toBeInstanceOf(RateLimitedError);
+    expect(second).toMatchObject({ attempts: 0, retryAt: new Date(start + 30_000) });
+    expect(server.requests).toHaveLength(1);
+
+    // With 15 s left, a request waits for the whole rest of the cooldown, not less.
+    clock.time += 10_000;
+    await client.getText('getonbrd', server.url('/third'));
+    expect(clock.sleeps).toEqual([15_000]);
+    expect(server.requests.at(-1)?.receivedAt).toBe(start + 30_000);
+  });
+
+  it('fails a request queued behind a 429 instead of sending it during the cooldown', async () => {
+    server.reply(respond(429), respond(200));
+    const client = createClient();
+    client.registerSource('linkedin', { ...LINKEDIN_SOURCE_POLICY, minIntervalMs: 0, jitterMs: 0 });
+
+    const [first, second] = await Promise.allSettled([
+      client.getText('linkedin', server.url('/first')),
+      client.getText('linkedin', server.url('/second')),
+    ]);
+
+    expect(first).toMatchObject({ status: 'rejected', reason: { attempts: 1 } });
+    expect(second).toMatchObject({ status: 'rejected', reason: { attempts: 0 } });
+    expect((second as PromiseRejectedResult).reason).toBeInstanceOf(RateLimitedError);
+    expect(server.requests.map((request) => request.path)).toEqual(['/first']);
+  });
+
+  it('clamps a huge Retry-After to 24 hours instead of failing on an invalid date', async () => {
+    server.reply(respond(429, '', { 'retry-after': '9'.repeat(400) }));
+
+    const error = await rejectionOf(createClient().getText('getonbrd', server.url()));
+
+    expect(error).toBeInstanceOf(RateLimitedError);
+    expect((error as RateLimitedError).retryAt.getTime()).toBe(clock.time + MAX_RETRY_AFTER_MS);
+  });
+
+  it('holds back a mid-sleep request when a concurrent request hits 429', async () => {
+    const manual = new ManualClock(clock.time);
+    server.reply(respond(429, '', { 'retry-after': '300' }), respond(200, 'ok'));
+    const client = new HttpClient(
+      testHttpConfig({
+        maxConcurrency: 2,
+        minIntervalMs: 1000,
+        retryMaxDelayMs: 60_000,
+        stopOn429: true,
+      }),
+      { clock: manual },
+    );
+
+    const first = rejectionOf(client.getText('getonbrd', server.url('/first')));
+    const second = rejectionOf(client.getText('getonbrd', server.url('/second')));
+    // `/first` completes with 429 and sets a 300 s cooldown while `/second` is mid-sleep (1 s).
+    const firstError = await first;
+    expect(firstError).toBeInstanceOf(RateLimitedError);
+    expect(manual.pendingSleeps).toBe(1);
+
+    await manual.advance(1000);
+    const secondError = await second;
+    expect(secondError).toBeInstanceOf(RateLimitedError);
+    expect(secondError).toMatchObject({
+      attempts: 0,
+      retryAt: new Date(clock.time + 300_000),
+    });
+    expect(server.requests.map((request) => request.path)).toEqual(['/first']);
+  });
+
+  it('holds back the other requests of the source, and only of that source', async () => {
+    const manual = new ManualClock(clock.time);
+    server.reply(respond(429, '', { 'retry-after': '3' }), respond(200, 'ok'));
+    const client = new HttpClient(testHttpConfig(), { clock: manual });
 
     const first = client.getText('getonbrd', server.url('/first'));
     const second = client.getText('getonbrd', server.url('/second'));
-    await Promise.all([first, second]);
-    await client.getText('linkedin', server.url('/other-source'));
+    // `/first` is waiting to retry and `/second`, queued behind it, waits for the cooldown.
+    await waitFor(() => manual.pendingSleeps === 2);
+    expect(server.requests.map((request) => request.path)).toEqual(['/first']);
 
-    // `/first` waits 3 s before its retry. `/second`, queued behind it, also waits 3 s in the
-    // limiter instead of starting right away. The other source does not wait at all.
-    expect(server.requests[0]?.path).toBe('/first');
-    expect(clock.sleeps).toEqual([3000, 3000]);
-    expect(server.requests).toHaveLength(4);
+    // Another source is not held back.
+    await client.getText('linkedin', server.url('/other-source'));
+    expect(server.requests).toHaveLength(2);
+
+    await manual.advance(3000);
+    await Promise.all([first, second]);
+    expect(server.requests.map((request) => request.path).sort()).toEqual([
+      '/first',
+      '/first',
+      '/other-source',
+      '/second',
+    ]);
   });
 
   it('gives up with RateLimitedError after repeated 429s', async () => {
@@ -174,10 +308,7 @@ describe('HttpClient on 429', () => {
 
   it('does not wait at all when the cooldown is longer than the maximum delay', async () => {
     server.reply(respond(429));
-    const client = createClient({
-      retryMaxDelayMs: 60_000,
-      sources: { linkedin: { ...UNPACED, rateLimitCooldownMs: 300_000 } },
-    });
+    const client = createClient({ retryMaxDelayMs: 60_000, rateLimitCooldownMs: 300_000 });
 
     const error = await rejectionOf(client.getText('linkedin', server.url()));
 
@@ -345,28 +476,27 @@ describe('HttpClient timeouts, network errors and cancellation', () => {
     expect(server.requests).toHaveLength(0);
   });
 
-  it('stops waiting between attempts when the caller aborts', async () => {
+  it('stops waiting between attempts when the caller aborts, preserving signal.reason', async () => {
+    const manual = new ManualClock(0);
     const controller = new AbortController();
+    const reason = new Error('shutdown requested');
     server.reply(respond(503), respond(200));
-    const abortingClock = new FakeClock();
-    abortingClock.sleep = async (_ms, signal) => {
-      controller.abort();
-      signal?.throwIfAborted();
-      await Promise.resolve();
-    };
-    const client = new HttpClient(testHttpConfig(), { clock: abortingClock, logger });
+    const client = new HttpClient(testHttpConfig(), { clock: manual, logger });
 
-    const error = await rejectionOf(
+    const pending = rejectionOf(
       client.getText('getonbrd', server.url(), { signal: controller.signal }),
     );
+    await waitFor(() => manual.pendingSleeps === 1);
+    controller.abort(reason);
 
-    expect((error as DOMException).name).toBe('AbortError');
+    expect(await pending).toBe(reason);
+    expect(manual.pendingSleeps).toBe(0);
     expect(server.requests).toHaveLength(1);
   });
 });
 
 describe('HttpClient rate limiting', () => {
-  const paced = { minIntervalMs: 500, jitterMs: 0, maxConcurrency: 1, rateLimitCooldownMs: 10_000 };
+  const paced = { minIntervalMs: 500, jitterMs: 0, maxConcurrency: 1 };
 
   function arrivals(): number[] {
     const first = server.requests[0]?.receivedAt ?? 0;
@@ -374,7 +504,8 @@ describe('HttpClient rate limiting', () => {
   }
 
   it('spaces sequential requests to a source by its minimum interval', async () => {
-    const client = createClient({ sources: { getonbrd: paced } });
+    const client = createClient();
+    client.registerSource('getonbrd', paced);
 
     for (const path of ['/1', '/2', '/3']) await client.getText('getonbrd', server.url(path));
 
@@ -382,7 +513,8 @@ describe('HttpClient rate limiting', () => {
   });
 
   it('runs concurrent requests to a source one at a time, in order', async () => {
-    const client = createClient({ sources: { getonbrd: paced } });
+    const client = createClient();
+    client.registerSource('getonbrd', paced);
 
     await Promise.all(
       ['/1', '/2', '/3'].map((path) => client.getText('getonbrd', server.url(path))),
@@ -394,9 +526,8 @@ describe('HttpClient rate limiting', () => {
 
   it('adds jitter to the interval', async () => {
     clock.randomValue = 0.25;
-    const client = createClient({
-      sources: { linkedin: { ...paced, minIntervalMs: 30_000, jitterMs: 10_000 } },
-    });
+    const client = createClient();
+    client.registerSource('linkedin', { ...paced, minIntervalMs: 30_000, jitterMs: 10_000 });
 
     await client.getText('linkedin', server.url('/1'));
     await client.getText('linkedin', server.url('/2'));
@@ -405,9 +536,9 @@ describe('HttpClient rate limiting', () => {
   });
 
   it('paces each source independently', async () => {
-    const client = createClient({
-      sources: { getonbrd: paced, linkedin: { ...paced, minIntervalMs: 30_000 } },
-    });
+    const client = createClient();
+    client.registerSource('getonbrd', paced);
+    client.registerSource('linkedin', { ...paced, minIntervalMs: 30_000 });
 
     await client.getText('linkedin', server.url('/linkedin-1'));
     await client.getText('getonbrd', server.url('/getonbrd-1'));
@@ -418,8 +549,8 @@ describe('HttpClient rate limiting', () => {
     expect(arrivals()).toEqual([0, 0, 500, 30_000]);
   });
 
-  it('uses the default policy for a source without its own', async () => {
-    const client = createClient({ defaultSource: { ...paced, minIntervalMs: 1000 } });
+  it('uses the default policy for a source nobody registered', async () => {
+    const client = createClient({ minIntervalMs: 1000 });
 
     await client.getText('unknown', server.url('/1'));
     await client.getText('unknown', server.url('/2'));
@@ -430,11 +561,82 @@ describe('HttpClient rate limiting', () => {
   it('paces retries too', async () => {
     server.reply(respond(503), respond(200));
     clock.randomValue = 0.1; // backoff: 100 ms, shorter than the 500 ms interval.
-    const client = createClient({ sources: { getonbrd: paced } });
+    const client = createClient();
+    client.registerSource('getonbrd', paced);
 
     await client.getText('getonbrd', server.url());
 
     expect(arrivals()).toEqual([0, 500]);
+  });
+
+  it("rejects with the caller's reason while waiting for its turn, without sending", async () => {
+    const manual = new ManualClock(0);
+    const client = new HttpClient(testHttpConfig({ minIntervalMs: 1000 }), { clock: manual });
+    await client.getText('getonbrd', server.url('/first'));
+    const controller = new AbortController();
+    const reason = new Error('run cancelled');
+
+    const second = rejectionOf(
+      client.getText('getonbrd', server.url('/second'), { signal: controller.signal }),
+    );
+    await Promise.resolve();
+    controller.abort(reason);
+
+    expect(await second).toBe(reason);
+    expect(manual.pendingSleeps).toBe(0);
+    expect(server.requests).toHaveLength(1);
+  });
+});
+
+describe('HttpClient source registration', () => {
+  it('merges the default policy, the registered preset and the operator overrides, in that order', () => {
+    const client = createClient(
+      { maxAttempts: 4 },
+      { sourceOverrides: { linkedin: { minIntervalMs: 60_000 } } },
+    );
+    client.registerSource('linkedin', LINKEDIN_SOURCE_POLICY);
+
+    expect(client.policyFor('linkedin')).toEqual({
+      ...testHttpConfig().defaultPolicy,
+      ...LINKEDIN_SOURCE_POLICY,
+      maxAttempts: 4, // Default: the preset does not set it.
+      minIntervalMs: 60_000, // Override: wins over the preset's 30 s.
+    });
+    expect(client.policyFor('other')).toEqual({
+      ...testHttpConfig().defaultPolicy,
+      maxAttempts: 4,
+    });
+  });
+
+  it('applies overrides to sources nobody registered', () => {
+    const client = createClient({}, { sourceOverrides: { custom: { maxConcurrency: 3 } } });
+
+    expect(client.policyFor('custom').maxConcurrency).toBe(3);
+  });
+
+  it('rejects an invalid preset or an empty source key', () => {
+    const client = createClient();
+
+    expect(() => {
+      client.registerSource('getonbrd', { minIntervalMs: -1 });
+    }).toThrow();
+    expect(() => {
+      client.registerSource('getonbrd', { maxConcurrency: 0 });
+    }).toThrow();
+    expect(() => {
+      client.registerSource(' ', {});
+    }).toThrow(TypeError);
+  });
+
+  it('applies a preset registered after the source was first used', async () => {
+    const client = createClient();
+    await client.getText('getonbrd', server.url('/1'));
+    client.registerSource('getonbrd', { minIntervalMs: 2000 });
+
+    await client.getText('getonbrd', server.url('/2'));
+    await client.getText('getonbrd', server.url('/3'));
+
+    expect(clock.sleeps).toEqual([2000]);
   });
 });
 
