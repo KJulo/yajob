@@ -8,20 +8,22 @@ import { AppModule } from '../src/app.module.js';
 // Boots the whole application (every module, the config validation and the logger) and calls it
 // over HTTP on a random local port.
 describe(`GET ${API_BASE_PATH}/health`, () => {
-  let app: INestApplication;
+  let app: INestApplication | undefined;
   let baseUrl: string;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = moduleRef.createNestApplication({ logger: false });
+    const nestApp = moduleRef.createNestApplication({ logger: false });
+    app = nestApp;
     // Same setup as `main.ts`.
-    app.setGlobalPrefix(API_BASE_PATH);
-    await app.listen(0, '127.0.0.1');
-    baseUrl = await app.getUrl();
+    nestApp.setGlobalPrefix(API_BASE_PATH);
+    await nestApp.listen(0, '127.0.0.1');
+    baseUrl = await nestApp.getUrl();
   });
 
+  // `app` is unset when the startup failed; `beforeAll` already reports that error.
   afterAll(async () => {
-    await app.close();
+    await app?.close();
   });
 
   it('reports that the API is up', async () => {

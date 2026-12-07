@@ -44,7 +44,9 @@ pnpm --filter @yajob/api test           # unit tests (src/**/*.test.ts) and API 
 pnpm --filter @yajob/api test:coverage  # coverage report in coverage/
 ```
 
-Tests run with `NODE_ENV=test` and `LOG_LEVEL=silent`, so `.env` is ignored. See
+Tests run in an isolated environment (`test/setup.ts`): the variables above are cleared and
+`NODE_ENV=test` and `LOG_LEVEL=silent` are set, so neither the shell nor `.env` leaks in. Tests
+that need a database must use a dedicated one per test, never the development database. See
 [Testing in CONTRIBUTING.md](../../CONTRIBUTING.md#testing) for the conventions and the fixture
 rules.
 
