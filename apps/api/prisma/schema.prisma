@@ -1,0 +1,192 @@
+// YaJob database schema. Model decisions are documented in docs/data-model.md.
+//
+// The provider is SQLite, but the schema avoids SQLite-only features (no raw SQL, no scalar lists)
+// so that switching `provider` to "postgresql" stays a one-line change plus a fresh migration.
+// String lists are stored as `Json` arrays of strings, which both providers support.
+
+generator client {
+  provider               = "prisma-client"
+  output                 = "../src/generated/prisma"
+  moduleFormat           = "esm"
+  importFileExtension    = "js"
+  generatedFileExtension = "ts"
+  runtime                = "nodejs"
+}
+
+// The connection URL lives in prisma.config.ts (Prisma 7), taken from DATABASE_URL.
+datasource db {
+  provider = "sqlite"
+}
+
+/// How a job is worked. `null` on a job when the source does not say (LinkedIn guests never see it).
+enum WorkMode {
+  onsite
+  hybrid
+  remote
+}
+
+/// Period a published salary amount refers to.
+enum SalaryPeriod {
+  hour
+  month
+  year
+}
+
+/// Precision of a source date: LinkedIn publishes only the day, GetOnBrd an exact timestamp.
+enum DatePrecision {
+  /// Only the calendar day is known. Stored as midnight UTC of that day.
+  day
+  /// The exact instant is known.
+  instant
+}
+
+enum ScrapeRunStatus {
+  running
+  succeeded
+  /// Finished, but some requests or jobs failed (see `errors`).
+  partial
+  failed
+}
+
+/// A job posting collected from a source. One row per posting per source; the same position posted
+/// on two boards is two rows (cross-source dedup links them through `fingerprint`).
+model JobOffer {
+  id         String @id @default(cuid())
+  /// Provider key (`JobSource` in @yajob/shared). A string, not an enum, so a new provider needs no
+  /// migration.
+  source     String
+  /// Stable id of the posting within its source (GetOnBrd slug, LinkedIn numeric job id).
+  externalId String
+  /// Canonical job page on the source. Required for attribution and is where the user applies.
+  url        String
+
+  title      String
+  company    String
+  /// Company page on the source, without tracking parameters.
+  companyUrl String?
+
+  /// Location as published (LinkedIn free text). Parsed parts live in `locations`.
+  locationRaw String?
+  locations   JobOfferLocation[]
+  workMode    WorkMode?
+  /// Seniority label as published by the source. Normalization is left to the provider contract.
+  seniority   String?
+
+  /// Salary as published, e.g. "€100,000.00/yr - €150,000.00/yr". Kept so parsing can improve later.
+  salaryRaw      String?
+  salaryMin      Float?
+  salaryMax      Float?
+  /// ISO 4217 code, `null` when the source does not state it (GetOnBrd's JSON API does not).
+  salaryCurrency String?
+  salaryPeriod   SalaryPeriod?
+
+  /// Job description as provided by the source (HTML). `null` until a detail fetch fills it.
+  description String?
+  /// Tags as published, a JSON array of strings.
+  tags        Json?
+
+  /// When the source published the posting, `null` when unknown. Read it with `publishedAtPrecision`.
+  publishedAt          DateTime?
+  publishedAtPrecision DatePrecision?
+
+  /// Cross-source dedup key, computed by YaJob. `null` until computed.
+  fingerprint String?
+
+  /// First and last time any scrape run saw this posting. Being absent from one run does not mean
+  /// the posting is gone: search results depend on the query.
+  firstSeenAt   DateTime  @default(now())
+  lastSeenAt    DateTime  @default(now())
+  /// Set only when the source confirms the posting is no longer published (e.g. a 404 on its page).
+  unpublishedAt DateTime?
+
+  /// Last change to the row. `firstSeenAt` doubles as the creation date.
+  updatedAt DateTime @updatedAt
+
+  matches JobOfferMatch[]
+
+  @@unique([source, externalId])
+  @@index([fingerprint])
+  @@index([lastSeenAt])
+  // Staleness checks per source (postings not seen for a while).
+  @@index([source, lastSeenAt])
+}
+
+/// One place a job is located in, or one area a remote job is open to. Each row fills one level or
+/// more (a GetOnBrd remote job open to "South America" only has `region`).
+model JobOfferLocation {
+  id         String   @id @default(cuid())
+  jobOfferId String
+  jobOffer   JobOffer @relation(fields: [jobOfferId], references: [id], onDelete: Cascade)
+  city       String?
+  region     String?
+  country    String?
+
+  @@index([jobOfferId])
+}
+
+/// Keywords and filters the user searches with, e.g. "Fullstack / Frontend".
+model SearchProfile {
+  id              String  @id @default(cuid())
+  name            String  @unique
+  /// Search terms, a JSON array of strings. Each one is queried on every enabled source.
+  includeKeywords Json
+  /// Terms that discard a job when they match, a JSON array of strings.
+  excludeKeywords Json
+  /// Free-text location passed to the sources, e.g. "Chile". `null` searches everywhere.
+  location        String?
+  /// Accepted work modes, a JSON array of `WorkMode` values. Empty accepts any, including unknown.
+  workModes       Json
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  matches JobOfferMatch[]
+  runs    ScrapeRun[]
+}
+
+/// A job found by a search profile. Tracks query membership separately from publication state, and
+/// holds the per-profile results of keyword matching.
+model JobOfferMatch {
+  jobOfferId      String
+  jobOffer        JobOffer      @relation(fields: [jobOfferId], references: [id], onDelete: Cascade)
+  searchProfileId String
+  searchProfile   SearchProfile @relation(fields: [searchProfileId], references: [id], onDelete: Cascade)
+
+  /// Profile keywords that matched this job, a JSON array of strings.
+  matchedKeywords Json
+  /// YaJob's own relevance score for this profile (not source data).
+  relevanceScore  Float
+
+  firstMatchedAt DateTime @default(now())
+  lastMatchedAt  DateTime @default(now())
+
+  @@id([jobOfferId, searchProfileId])
+  // A profile's matches ranked by relevance (also serves lookups by profile).
+  @@index([searchProfileId, relevanceScore])
+}
+
+/// One execution of one provider for one search profile.
+model ScrapeRun {
+  id              String          @id @default(cuid())
+  source          String
+  /// Kept as history when the profile is deleted.
+  searchProfileId String?
+  searchProfile   SearchProfile?  @relation(fields: [searchProfileId], references: [id], onDelete: SetNull)
+  status          ScrapeRunStatus @default(running)
+  startedAt       DateTime        @default(now())
+  finishedAt      DateTime?
+
+  /// Postings returned by the source.
+  found        Int     @default(0)
+  /// Postings stored for the first time.
+  inserted     Int     @default(0)
+  /// Postings already stored and refreshed.
+  updated      Int     @default(0)
+  /// Requests or postings that failed.
+  errors       Int     @default(0)
+  /// Summary of the failure when `status` is `failed` or `partial`.
+  errorMessage String?
+
+  @@index([searchProfileId, startedAt])
+  @@index([source, startedAt])
+}

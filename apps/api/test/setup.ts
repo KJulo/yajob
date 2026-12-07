@@ -6,11 +6,13 @@ import { type Env, envSchema } from '../src/config/env.js';
 // Tests never inherit the shell's settings (`PORT=invalid pnpm test` must still pass). Every
 // variable the API reads is removed, so its default applies, and then the values below are set.
 // `NODE_ENV=test` also makes the config module ignore `apps/api/.env` (see `app.module.ts`).
-// A variable whose default would touch real data, such as a future database URL, must get an
-// explicit test value here: tests use their own database, never the development one.
+// A variable whose default would touch real data must get an explicit test value here: tests use
+// their own database, never the development one. `DATABASE_URL` defaults to an empty in-memory
+// database; a test that needs tables creates its own with `test/database.ts`.
 const TEST_ENV = {
   NODE_ENV: 'test',
   LOG_LEVEL: 'silent',
+  DATABASE_URL: 'file::memory:',
 } satisfies Partial<Record<keyof Env, string>>;
 
 for (const name of Object.keys(envSchema.shape)) {

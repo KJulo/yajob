@@ -5,14 +5,18 @@ import { defineConfig, globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  globalIgnores(['**/dist/', '**/.next/', '**/coverage/']),
+  globalIgnores(['**/dist/', '**/.next/', '**/coverage/', 'apps/api/src/generated/']),
   eslint.configs.recommended,
   tseslint.configs.strictTypeChecked,
   tseslint.configs.stylisticTypeChecked,
   {
     languageOptions: {
       parserOptions: {
-        projectService: true,
+        projectService: {
+          // Tooling files outside any package's `src`, typed by a dedicated tsconfig.
+          allowDefaultProject: ['apps/api/prisma.config.ts'],
+          defaultProject: 'apps/api/tsconfig.tools.json',
+        },
         tsconfigRootDir: import.meta.dirname,
       },
     },
@@ -43,6 +47,9 @@ export default defineConfig(
       },
       'boundaries/elements': [
         { type: 'module', pattern: 'apps/api/src/modules/*', capture: ['name'] },
+        // Shared database infrastructure, and the Prisma client generated into src.
+        { type: 'database', pattern: 'apps/api/src/database' },
+        { type: 'generated', pattern: 'apps/api/src/generated' },
         // Everything else in src (bootstrap, root module, config, logging).
         { type: 'core', pattern: 'apps/api/src' },
       ],
@@ -67,6 +74,22 @@ export default defineConfig(
               },
               message:
                 'Modules must not import the composition root (src/app.module.ts, src/main.ts).',
+            },
+            {
+              disallow: { to: { element: { type: 'database', fileInternalPath: '!index.ts' } } },
+              message:
+                'Import the database layer through src/database/index.ts, not its internals.',
+            },
+            {
+              // Only the database layer touches the generated Prisma client; everything else
+              // gets the client, model types and enums from src/database/index.ts.
+              disallow: { to: { element: { type: 'generated' } } },
+              message:
+                'Import Prisma (client, model types, enums) from src/database/index.ts, not from src/generated.',
+            },
+            {
+              from: { element: { type: 'database' } },
+              allow: { to: { element: { type: 'generated' } } },
             },
           ],
         },

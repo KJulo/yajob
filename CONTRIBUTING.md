@@ -77,8 +77,11 @@ git-ignored. CI runs `pnpm test` on every pull request.
   test process and sets `NODE_ENV=test` and `LOG_LEVEL=silent`. With `NODE_ENV=test` the API also
   ignores `apps/api/.env`, so neither your shell nor your local `.env` can change a test's result.
   Set any other variable a test needs inside the test.
-- **Databases.** Tests that use a database must create a dedicated database for the test (for
-  example a temporary SQLite file) and never point at the development database.
+- **Databases.** Tests that use a database must create a dedicated database for the test and never
+  point at the development database. In `apps/api`, `createTestDatabase()` from `test/database.ts`
+  creates a temporary SQLite file with the migrations applied. `test/setup.ts` sets
+  `DATABASE_URL=file::memory:`, so a test that boots the whole app without its own database gets an
+  empty in-memory one.
 - **No network access.** Tests never call a real job board. Providers and parsers are tested
   against fixtures (see below).
 - Tests are type-checked by `pnpm typecheck` and linted with the same type-aware rules as the rest

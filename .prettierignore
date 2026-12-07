@@ -3,3 +3,4 @@ pnpm-lock.yaml
 **/.next/
 **/coverage/
 docs/sources/fixtures/**/*.html
+apps/api/src/generated/

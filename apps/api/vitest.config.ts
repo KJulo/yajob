@@ -28,7 +28,8 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],
-      exclude: ['src/**/*.test.ts'],
+      // The generated Prisma client is not our code.
+      exclude: ['src/**/*.test.ts', 'src/generated/**'],
       reporter: ['text', 'html', 'lcov'],
     },
   },

@@ -9,17 +9,39 @@ describe('validateEnv', () => {
       HOST: '127.0.0.1',
       PORT: 3001,
       LOG_LEVEL: 'info',
+      DATABASE_URL: 'file:./data/yajob.db',
     });
   });
 
   it('accepts valid values and coerces the port', () => {
     expect(
-      validateEnv({ NODE_ENV: 'production', HOST: '0.0.0.0', PORT: '8080', LOG_LEVEL: 'debug' }),
-    ).toEqual({ NODE_ENV: 'production', HOST: '0.0.0.0', PORT: 8080, LOG_LEVEL: 'debug' });
+      validateEnv({
+        NODE_ENV: 'production',
+        HOST: '0.0.0.0',
+        PORT: '8080',
+        LOG_LEVEL: 'debug',
+        DATABASE_URL: 'file:/var/lib/yajob/yajob.db',
+      }),
+    ).toEqual({
+      NODE_ENV: 'production',
+      HOST: '0.0.0.0',
+      PORT: 8080,
+      LOG_LEVEL: 'debug',
+      DATABASE_URL: 'file:/var/lib/yajob/yajob.db',
+    });
   });
 
   it.each(['::1', 'localhost', 'yajob.internal'])('accepts %s as HOST', (host) => {
     expect(validateEnv({ HOST: host }).HOST).toBe(host);
+  });
+
+  it.each([
+    'file:./data/yajob.db',
+    'file:../yajob.db',
+    'file:/var/lib/yajob/yajob.db',
+    'file::memory:',
+  ])('accepts DATABASE_URL=%s', (url) => {
+    expect(validateEnv({ DATABASE_URL: url }).DATABASE_URL).toBe(url);
   });
 
   it('ignores variables it does not know', () => {
@@ -34,6 +56,11 @@ describe('validateEnv', () => {
     ['PORT', '65536'],
     ['PORT', '80.5'],
     ['LOG_LEVEL', 'verbose'],
+    ['DATABASE_URL', 'file:'],
+    ['DATABASE_URL', 'file:   '],
+    ['DATABASE_URL', 'file:./yajob.db?connection_limit=1'],
+    ['DATABASE_URL', 'postgresql://localhost/yajob'],
+    ['DATABASE_URL', './yajob.db'],
   ])('rejects %s=%s', (name, value) => {
     expect(() => validateEnv({ [name]: value })).toThrow(
       new RegExp(`^Invalid environment configuration:[\\s\\S]*${name}`),

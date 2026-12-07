@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { DEFAULT_DATABASE_URL, sqliteUrlProblem } from './database-url.js';
+
 /**
  * Environment variables the API reads. Every variable has a default, so the API runs with zero
  * configuration; `.env.example` documents them. Invalid values stop the API at startup.
@@ -15,6 +17,19 @@ export const envSchema = z.object({
     .default('127.0.0.1'),
   PORT: z.coerce.number({ error: 'Must be a port number' }).int().min(1).max(65_535).default(3001),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  /**
+   * SQLite database, as `file:<path>`. A relative path is resolved against `apps/api`, not the
+   * working directory. The default keeps the data in `apps/api/data/yajob.db`.
+   */
+  DATABASE_URL: z
+    .string()
+    .superRefine((url, context) => {
+      const problem = sqliteUrlProblem(url);
+      if (problem !== null) {
+        context.addIssue({ code: 'custom', message: problem });
+      }
+    })
+    .default(DEFAULT_DATABASE_URL),
 });
 
 export type Env = z.infer<typeof envSchema>;

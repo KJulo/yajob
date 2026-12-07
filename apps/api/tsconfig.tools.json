@@ -1,0 +1,13 @@
+{
+  // Type information for the tooling files outside `src` (prisma.config.ts), used by ESLint.
+  // They are not part of the build.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "noEmit": true,
+    "types": ["node"]
+  },
+  "include": ["prisma.config.ts"]
+}

@@ -1,5 +1,3 @@
-import { join } from 'node:path';
-
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { EventEmitterModule } from '@nestjs/event-emitter';
@@ -7,16 +5,12 @@ import { ORPCModule } from '@orpc/nest';
 import { LoggerModule } from 'nestjs-pino';
 
 import { type Env, validateEnv } from './config/env.js';
+import { ENV_FILE_PATH } from './config/paths.js';
+import { DatabaseModule } from './database/index.js';
 import { createLoggerOptions } from './logging/logger-options.js';
 import { ApplicationsModule } from './modules/applications/index.js';
 import { DiscoveryModule } from './modules/discovery/index.js';
 import { HealthModule } from './modules/health/index.js';
-
-/**
- * `apps/api/.env`, resolved from this file (`dist/app.module.js` at runtime) rather than from the
- * working directory, so it is found however the API is launched (repo root, `apps/api`, Docker).
- */
-const ENV_FILE_PATH = join(import.meta.dirname, '..', '.env');
 
 @Module({
   imports: [
@@ -39,6 +33,7 @@ const ENV_FILE_PATH = join(import.meta.dirname, '..', '.env');
     }),
     // In-process events: modules react to each other's events instead of importing internals.
     EventEmitterModule.forRoot(),
+    DatabaseModule,
     ORPCModule.forRoot({}),
     HealthModule,
     DiscoveryModule,
