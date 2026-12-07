@@ -49,7 +49,8 @@ enum ScrapeRunStatus {
 }
 
 /// A job posting collected from a source. One row per posting per source; the same position posted
-/// on two boards is two rows (cross-source dedup links them through `fingerprint`).
+/// on two boards is two rows (cross-source dedup links them through `fingerprint` and
+/// `duplicateOfId`).
 model JobOffer {
   id         String @id @default(cuid())
   /// Provider key (`JobSource` in @yajob/shared). A string, not an enum, so a new provider needs no
@@ -89,8 +90,13 @@ model JobOffer {
   publishedAt          DateTime?
   publishedAtPrecision DatePrecision?
 
-  /// Cross-source dedup key, computed by YaJob. `null` until computed.
-  fingerprint String?
+  /// Cross-source dedup key, computed by YaJob (SHA-256 of normalized title, company and location).
+  fingerprint   String?
+  /// Points to the canonical (earliest-seen) row from another source with the same fingerprint.
+  /// `null` when this row is canonical or has no cross-source duplicate.
+  duplicateOfId String?
+  duplicateOf   JobOffer?  @relation("JobOfferDuplicates", fields: [duplicateOfId], references: [id], onDelete: SetNull)
+  duplicates    JobOffer[] @relation("JobOfferDuplicates")
 
   /// First and last time any scrape run saw this posting. Being absent from one run does not mean
   /// the posting is gone: search results depend on the query.
@@ -106,6 +112,7 @@ model JobOffer {
 
   @@unique([source, externalId])
   @@index([fingerprint])
+  @@index([duplicateOfId])
   @@index([lastSeenAt])
   // Staleness checks per source (postings not seen for a while).
   @@index([source, lastSeenAt])

@@ -89,6 +89,42 @@ posting missing from one run is therefore **not** evidence that it was removed.
   live here rather than on `JobOffer`. The score is YaJob's own analysis and is kept apart from the
   source data, as GetOnBrd's terms require.
 
+### Deduplication
+
+- **Within a source:** `JobOffer` upserts by `(source, externalId)`, preserving `firstSeenAt`,
+  advancing `lastSeenAt`, and merging nullable/list fields without wiping previously stored data.
+  Re-observing a previously unpublished posting clears `unpublishedAt`.
+- **Across sources:** `JobOffer.fingerprint` is a SHA-256 hash of normalized title, company (with
+  common corporate suffixes stripped) and location (preferring city + country, falling back to
+  `locationRaw`, and `'remote'` for location-less remote postings). When either the normalized
+  company or normalized title is empty, `fingerprint` is left `null` and no cross-source linking is
+  performed. A missing location (`''`) still produces a fingerprint when both title and company are
+  present, kept distinct from `'remote'` and located postings by the NUL-delimited preimage.
+  Distinct seniority levels stay separate in the title to avoid falsely merging concurrent Junior
+  and Senior openings at the same company, while common abbreviations (`Sr.`, `Jr.`, `Ssr.`) are
+  canonicalized.
+- **Location format differences and known false negatives:** LinkedIn serves free-text strings with
+  administrative regions (`"Santiago, Santiago Metropolitan Region, Chile"`,
+  `"Berlin, Berlin, Germany"`), whereas GetOnBrd serves structured city, region or country entries
+  without `locationRaw`. When both city and country are present (in structured `locations` or in a
+  comma-separated `locationRaw`), the normalizer drops the middle administrative region and folds
+  common EN/ES/DE country aliases so the common case matches. Known false negatives remain when
+  sources disagree on geographic granularity (for example LinkedIn's commune-level
+  `"Las Condes, Santiago Metropolitan Region, Chile"` or region-only
+  `"Santiago Metropolitan Region, Chile"` vs GetOnBrd's city `"Santiago", "Chile"`, or GetOnBrd's
+  remote region `"South America"` vs LinkedIn's `"Chile"`). We prefer these false negatives over
+  aggressive location collapsing that would merge genuinely distinct postings.
+- Cross-source matches are linked via `JobOffer.duplicateOfId` (nullable, indexed,
+  `onDelete: SetNull`) instead of being discarded, so each source keeps its own URL and attribution.
+  After every insert or update, `JobOfferStore.reconcileGroup()` recomputes the canonical root for
+  the fingerprint group (`firstSeenAt ASC, id ASC`) and sets `duplicateOfId` on every member:
+  `null` for the canonical root and for any other row from the canonical root's own source
+  (same-source postings are never linked to each other), and `canonical.id` directly for rows from
+  other sources (chains never form). If a posting's fingerprint changes, both its new and previous
+  groups are reconciled. `reconcileGroup()` is also exposed publicly so any future hard-delete path
+  can re-home surviving rows immediately after `onDelete: SetNull` (today postings are only
+  soft-unpublished via `unpublishedAt`).
+
 ### Deliberately not stored (yet)
 
 - Personal data: no recruiter or poster names, profile links or "people you know" blocks.
@@ -97,4 +133,4 @@ posting missing from one run is therefore **not** evidence that it was removed.
 - The employment type and the normalized seniority level. `NormalizedJob` has both
   (`employmentType`, `seniority.level` on a common six-level scale), but `seniority` here keeps the
   source label only. Add columns when a feature filters on them.
-- `fingerprint` (cross-source dedup key) exists and is indexed, but nothing computes it yet.
+- `detailLevel` / `detailFetchedAt` on `JobOffer` (planned for the scrape orchestrator, YAJ-16).

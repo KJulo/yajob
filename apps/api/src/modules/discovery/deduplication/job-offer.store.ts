@@ -1,0 +1,437 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
+import { Injectable } from '@nestjs/common';
+import type { JobLocation, NormalizedJob } from '@yajob/shared';
+
+import {
+  type JobOffer,
+  type JobOfferLocation,
+  Prisma,
+  PrismaService,
+} from '../../../database/index.js';
+import { computeJobFingerprint } from './fingerprint.js';
+
+/** Stored `JobOffer` row with its parsed `JobOfferLocation` rows loaded. */
+export type StoredJobOffer = JobOffer & { locations: JobOfferLocation[] };
+
+export interface UpsertJobOfferResult {
+  /** Whether `(source, externalId)` was inserted for the first time or refreshed. */
+  readonly status: 'inserted' | 'updated';
+  /** Persisted job offer row, including its locations and cross-source `duplicateOfId` link. */
+  readonly jobOffer: StoredJobOffer;
+}
+
+const PEER_SELECT = {
+  id: true,
+  source: true,
+  firstSeenAt: true,
+  duplicateOfId: true,
+} satisfies Prisma.JobOfferSelect;
+
+const PEER_ORDER_BY: Prisma.JobOfferOrderByWithRelationInput[] = [
+  { firstSeenAt: 'asc' },
+  { id: 'asc' },
+];
+
+/** Maximum transaction attempts when retrying transient concurrency conflicts (P2002 / SQLITE_BUSY). */
+const MAX_TRANSACTION_ATTEMPTS = 6;
+const RETRY_BASE_DELAY_MS = 10;
+const RETRY_MAX_DELAY_MS = 200;
+
+const RETRYABLE_PRISMA_CODES = new Set([
+  // SQLite busy / lock-upgrade conflict mapped by `@prisma/adapter-better-sqlite3` ("Operation has timed out").
+  'P1008',
+  // Unique constraint race on concurrent inserts of the same `(source, externalId)`.
+  'P2002',
+  // Interactive transaction API error (e.g. busy/timeout starting or committing a transaction).
+  'P2028',
+  // Transaction failed due to a write conflict or deadlock.
+  'P2034',
+]);
+
+const BUSY_OR_LOCKED_PATTERN =
+  /SQLITE_BUSY|SQLITE_LOCKED|database is locked|database table is locked/i;
+
+function isRetryableTransactionError(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    if (RETRYABLE_PRISMA_CODES.has(error.code)) {
+      return true;
+    }
+  }
+
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current !== null && typeof current === 'object'; depth++) {
+    const record = current as { code?: unknown; message?: unknown; cause?: unknown };
+    if (
+      typeof record.code === 'string' &&
+      (record.code.startsWith('SQLITE_BUSY') || record.code.startsWith('SQLITE_LOCKED'))
+    ) {
+      return true;
+    }
+    if (typeof record.message === 'string' && BUSY_OR_LOCKED_PATTERN.test(record.message)) {
+      return true;
+    }
+    current = record.cause;
+  }
+
+  return false;
+}
+
+function retryDelayMs(attempt: number): number {
+  const exponential = Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS * 2 ** (attempt - 1));
+  const jitter = Math.floor(Math.random() * RETRY_BASE_DELAY_MS);
+  return exponential + jitter;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+/**
+ * Extracts HTML for `JobOffer.description`.
+ *
+ * `docs/job-providers.md` maps `description.html` directly; for a future source that only supplies
+ * plain text (`description.html === null`), escaping `description.text` as HTML is the documented
+ * stopgap until a dedicated plain-text column exists.
+ */
+function extractDescription(description: NormalizedJob['description']): string | null {
+  if (description === null) {
+    return null;
+  }
+  if (description.html !== null) {
+    return description.html;
+  }
+  return description.text === null ? null : escapeHtml(description.text);
+}
+
+function locationRowKey(location: Pick<JobLocation, 'city' | 'region' | 'country'>): string {
+  return JSON.stringify([location.city, location.region, location.country]);
+}
+
+function deduplicateLocations(locations: readonly JobLocation[]): JobLocation[] {
+  const seen = new Set<string>();
+  const unique: JobLocation[] = [];
+  for (const location of locations) {
+    const key = locationRowKey(location);
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push({
+        city: location.city,
+        region: location.region,
+        country: location.country,
+      });
+    }
+  }
+  return unique;
+}
+
+function sameLocationSet(
+  existing: readonly JobOfferLocation[],
+  incoming: readonly JobLocation[],
+): boolean {
+  if (existing.length !== incoming.length) {
+    return false;
+  }
+  const incomingKeys = new Set(incoming.map(locationRowKey));
+  const existingKeys = new Set(existing.map(locationRowKey));
+  if (existingKeys.size !== incomingKeys.size) {
+    return false;
+  }
+  for (const key of existingKeys) {
+    if (!incomingKeys.has(key)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Persists normalized job offers with within-source deduplication (`(source, externalId)` upsert)
+ * and cross-source duplicate linking (`fingerprint` + `duplicateOfId`).
+ *
+ * Persistence semantics:
+ * - **Within-source dedup:** upserts by `(source, externalId)`, keeping `firstSeenAt`, advancing
+ *   `lastSeenAt` monotonically, and clearing `unpublishedAt` when a previously unpublished posting
+ *   is seen again in a scrape. Marking postings as unpublished on `gone` or staleness stays with
+ *   the orchestrator (YAJ-16).
+ * - **Null-preserving updates:** mirrors `mergeJobDetail()` — populated fields win, while `null`
+ *   scalars, `null` composites (`salary`, `published`), and empty lists (`locations`, `tags`)
+ *   preserve existing stored values. Non-null composites replace all of their sub-fields together.
+ * - **Cross-source dedup:** after every insert or update, {@link reconcileGroup} recomputes
+ *   `duplicateOfId` across the fingerprint group (and across the old group if a posting's
+ *   fingerprint changed). When `computeJobFingerprint()` returns `null` (empty normalized company
+ *   or title), the row is stored with `fingerprint: null` and `duplicateOfId: null`.
+ * - **Atomicity & concurrency:** each `upsert()` runs inside a Prisma transaction with bounded
+ *   retry on unique-constraint races (`P2002`) and SQLite lock/busy contention (`SQLITE_BUSY` /
+ *   `SQLITE_LOCKED` / `P2028` / `P2034`).
+ *
+ * `detailLevel` / `detailFetchedAt`, `JobOfferMatch` persistence and `ScrapeRun` bookkeeping are
+ * intentionally left for the scrape orchestrator (YAJ-16).
+ */
+@Injectable()
+export class JobOfferStore {
+  /** Serializes transactions within this store instance so concurrent in-process calls never contend on SQLite's single connection. */
+  private writeQueue: Promise<void> = Promise.resolve();
+
+  constructor(private readonly prisma: PrismaService) {}
+
+  async upsert(job: NormalizedJob, seenAt: Date = new Date()): Promise<UpsertJobOfferResult> {
+    return this.runSerializableTransaction(async (tx) => {
+      const existing = await tx.jobOffer.findUnique({
+        where: { source_externalId: { source: job.source, externalId: job.externalId } },
+        include: { locations: true },
+      });
+
+      if (existing === null) {
+        return this.insertOffer(tx, job, seenAt);
+      }
+      return this.updateOffer(tx, existing, job, seenAt);
+    });
+  }
+
+  /**
+   * Recomputes `duplicateOfId` for every row sharing `fingerprint`.
+   *
+   * Group linking rules:
+   * - The canonical root is the earliest-seen row across all sources, ordered deterministically by
+   *   `(firstSeenAt ASC, id ASC)`.
+   * - The canonical root always has `duplicateOfId = null`.
+   * - Every other row from a **different source** than the canonical root points directly to the
+   *   canonical root (`duplicateOfId = canonical.id`), so chains never form and a row is never
+   *   linked to itself.
+   * - Every other row from the **same source** as the canonical root keeps `duplicateOfId = null`
+   *   (two postings from the same source are never linked to each other, e.g. reposted slugs on
+   *   the same board). Multiple postings from another source each point directly to the canonical
+   *   root, so same-source rows never link to one another there either.
+   *
+   * Exposed publicly so a future hard-delete path (today postings are only soft-unpublished via
+   * `unpublishedAt`) can call `reconcileGroup(fingerprint, tx)` after deleting a canonical row
+   * (`onDelete: SetNull`) to re-home any surviving rows immediately.
+   */
+  async reconcileGroup(fingerprint: string, tx?: Prisma.TransactionClient): Promise<void> {
+    if (tx !== undefined) {
+      await this.reconcileGroupInTx(fingerprint, tx);
+      return;
+    }
+    await this.runSerializableTransaction((innerTx) =>
+      this.reconcileGroupInTx(fingerprint, innerTx),
+    );
+  }
+
+  private runSerializableTransaction<T>(
+    operation: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    const run = async (): Promise<T> => {
+      let lastError: unknown;
+      for (let attempt = 1; attempt <= MAX_TRANSACTION_ATTEMPTS; attempt++) {
+        try {
+          return await this.prisma.$transaction(operation);
+        } catch (error) {
+          lastError = error;
+          if (attempt === MAX_TRANSACTION_ATTEMPTS || !isRetryableTransactionError(error)) {
+            throw error;
+          }
+          await delay(retryDelayMs(attempt));
+        }
+      }
+      throw lastError;
+    };
+
+    const result = this.writeQueue.then(run, run);
+    this.writeQueue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  private async reconcileGroupInTx(
+    fingerprint: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    const members = await tx.jobOffer.findMany({
+      where: { fingerprint },
+      select: PEER_SELECT,
+      orderBy: PEER_ORDER_BY,
+    });
+    const canonical = members[0];
+    if (canonical === undefined) {
+      return;
+    }
+
+    if (canonical.duplicateOfId !== null) {
+      await tx.jobOffer.update({
+        where: { id: canonical.id },
+        data: { duplicateOfId: null },
+      });
+    }
+
+    for (const member of members.slice(1)) {
+      const targetDuplicateOfId = member.source === canonical.source ? null : canonical.id;
+      if (member.duplicateOfId !== targetDuplicateOfId) {
+        await tx.jobOffer.update({
+          where: { id: member.id },
+          data: { duplicateOfId: targetDuplicateOfId },
+        });
+      }
+    }
+  }
+
+  private async insertOffer(
+    tx: Prisma.TransactionClient,
+    job: NormalizedJob,
+    seenAt: Date,
+  ): Promise<UpsertJobOfferResult> {
+    const locations = deduplicateLocations(job.locations);
+    const fingerprint = computeJobFingerprint({
+      title: job.title,
+      company: job.company,
+      locationRaw: job.locationRaw,
+      locations,
+      workMode: job.workMode,
+    });
+
+    const created = await tx.jobOffer.create({
+      data: {
+        source: job.source,
+        externalId: job.externalId,
+        url: job.url,
+        title: job.title,
+        company: job.company.name,
+        companyUrl: job.company.url,
+        locationRaw: job.locationRaw,
+        workMode: job.workMode,
+        seniority: job.seniority?.raw ?? null,
+        salaryRaw: job.salary?.raw ?? null,
+        salaryMin: job.salary?.min ?? null,
+        salaryMax: job.salary?.max ?? null,
+        salaryCurrency: job.salary?.currency ?? null,
+        salaryPeriod: job.salary?.period ?? null,
+        description: extractDescription(job.description),
+        tags: [...job.tags],
+        publishedAt: job.published?.at ?? null,
+        publishedAtPrecision: job.published?.precision ?? null,
+        fingerprint,
+        duplicateOfId: null,
+        firstSeenAt: seenAt,
+        lastSeenAt: seenAt,
+        unpublishedAt: null,
+        ...(locations.length > 0 ? { locations: { create: locations } } : {}),
+      },
+      include: { locations: true },
+    });
+
+    if (fingerprint === null) {
+      return { status: 'inserted', jobOffer: created };
+    }
+
+    await this.reconcileGroupInTx(fingerprint, tx);
+
+    const jobOffer = await tx.jobOffer.findUniqueOrThrow({
+      where: { id: created.id },
+      include: { locations: true },
+    });
+    return { status: 'inserted', jobOffer };
+  }
+
+  private async updateOffer(
+    tx: Prisma.TransactionClient,
+    existing: StoredJobOffer,
+    job: NormalizedJob,
+    seenAt: Date,
+  ): Promise<UpsertJobOfferResult> {
+    const incomingLocations = deduplicateLocations(job.locations);
+    const shouldReplaceLocations =
+      incomingLocations.length > 0 && !sameLocationSet(existing.locations, incomingLocations);
+
+    const effectiveLocations: readonly Pick<JobLocation, 'city' | 'region' | 'country'>[] =
+      incomingLocations.length > 0 ? incomingLocations : existing.locations;
+    const effectiveLocationRaw = job.locationRaw ?? existing.locationRaw;
+    const effectiveWorkMode = job.workMode ?? existing.workMode;
+
+    const fingerprint = computeJobFingerprint({
+      title: job.title,
+      company: job.company,
+      locationRaw: effectiveLocationRaw,
+      locations: effectiveLocations,
+      workMode: effectiveWorkMode,
+    });
+
+    const incomingDescription = extractDescription(job.description);
+    const lastSeenAt =
+      seenAt.getTime() > existing.lastSeenAt.getTime() ? seenAt : existing.lastSeenAt;
+
+    const updateData: Prisma.JobOfferUncheckedUpdateInput = {
+      url: job.url,
+      title: job.title,
+      company: job.company.name,
+      companyUrl: job.company.url ?? existing.companyUrl,
+      locationRaw: effectiveLocationRaw,
+      workMode: effectiveWorkMode,
+      seniority: job.seniority?.raw ?? existing.seniority,
+      description: incomingDescription ?? existing.description,
+      fingerprint,
+      lastSeenAt,
+      // Re-observing a posting in a scrape confirms it is published again.
+      unpublishedAt: null,
+    };
+
+    // Clear any stale link when the posting drops out of its previous fingerprint group.
+    if (fingerprint === null || fingerprint !== existing.fingerprint) {
+      updateData.duplicateOfId = null;
+    }
+
+    if (job.salary !== null) {
+      updateData.salaryRaw = job.salary.raw;
+      updateData.salaryMin = job.salary.min;
+      updateData.salaryMax = job.salary.max;
+      updateData.salaryCurrency = job.salary.currency;
+      updateData.salaryPeriod = job.salary.period;
+    }
+
+    if (job.published !== null) {
+      updateData.publishedAt = job.published.at;
+      updateData.publishedAtPrecision = job.published.precision;
+    }
+
+    if (job.tags.length > 0) {
+      updateData.tags = [...job.tags];
+    }
+
+    if (shouldReplaceLocations) {
+      await tx.jobOfferLocation.deleteMany({ where: { jobOfferId: existing.id } });
+      await tx.jobOfferLocation.createMany({
+        data: incomingLocations.map((location) => ({
+          jobOfferId: existing.id,
+          city: location.city,
+          region: location.region,
+          country: location.country,
+        })),
+      });
+    }
+
+    await tx.jobOffer.update({
+      where: { id: existing.id },
+      data: updateData,
+    });
+
+    if (fingerprint !== null) {
+      await this.reconcileGroupInTx(fingerprint, tx);
+    }
+
+    if (existing.fingerprint !== null && existing.fingerprint !== fingerprint) {
+      await this.reconcileGroupInTx(existing.fingerprint, tx);
+    }
+
+    const jobOffer = await tx.jobOffer.findUniqueOrThrow({
+      where: { id: existing.id },
+      include: { locations: true },
+    });
+    return { status: 'updated', jobOffer };
+  }
+}
