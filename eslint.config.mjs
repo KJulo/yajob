@@ -5,14 +5,18 @@ import { defineConfig, globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  globalIgnores(['**/dist/', '**/.next/', '**/coverage/']),
+  globalIgnores(['**/dist/', '**/.next/', '**/coverage/', 'apps/api/src/generated/']),
   eslint.configs.recommended,
   tseslint.configs.strictTypeChecked,
   tseslint.configs.stylisticTypeChecked,
   {
     languageOptions: {
       parserOptions: {
-        projectService: true,
+        projectService: {
+          // Tooling files outside any package's `src`, typed by a dedicated tsconfig.
+          allowDefaultProject: ['apps/api/prisma.config.ts'],
+          defaultProject: 'apps/api/tsconfig.tools.json',
+        },
         tsconfigRootDir: import.meta.dirname,
       },
     },

@@ -6,12 +6,18 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
-    "build": "tsc -b",
+    "postinstall": "prisma generate",
+    "build": "prisma generate && tsc -b",
     "dev": "tsc -b && concurrently --kill-others --names tsc,api \"tsc -b --watch --preserveWatchOutput\" \"node --watch dist/main.js\"",
     "start": "node dist/main.js",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:seed": "tsc -b && node dist/database/seed.js",
+    "db:studio": "prisma studio"
   },
   "dependencies": {
     "@nestjs/common": "^12.6.3",
@@ -20,6 +26,8 @@
     "@nestjs/event-emitter": "^12.0.3",
     "@nestjs/platform-express": "^12.6.3",
     "@orpc/nest": "^1.17.3",
+    "@prisma/adapter-better-sqlite3": "^7.10.1",
+    "@prisma/client": "^7.10.1",
     "@yajob/shared": "workspace:*",
     "express": "^5.3.0",
     "nestjs-pino": "^5.3.2",
@@ -35,6 +43,7 @@
     "@types/node": "^24.19.4",
     "@vitest/coverage-v8": "^5.1.2",
     "concurrently": "^10.1.0",
+    "prisma": "^7.10.1",
     "vitest": "^5.1.2"
   }
 }
