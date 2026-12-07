@@ -55,6 +55,16 @@ const UNAMBIGUOUS_CURRENCY_PATTERNS: readonly (readonly [RegExp, string])[] = [
   [/\bUYU\b/i, 'UYU'],
 ];
 
+/**
+ * Ambiguous currency symbols shared by multiple currencies. We never infer an ISO code from them,
+ * but still track them as a tag so mixed-currency ranges (e.g. `$50,000/yr - €60,000/yr`) are
+ * rejected instead of inheriting the other side's currency.
+ */
+const AMBIGUOUS_CURRENCY_SYMBOLS: readonly (readonly [RegExp, string])[] = [
+  [/\$/, '$'],
+  [/¥/, '¥'],
+];
+
 const SENIORITY_MAP: Readonly<Record<string, SeniorityLevel | null>> = {
   internship: 'entry',
   'entry level': 'entry',
@@ -217,6 +227,12 @@ export function parseLinkedInDate(datetimeAttr: string | undefined): NormalizedJ
  * Parses LinkedIn's salary text (e.g. `€70,000.00/yr - €90,000.00/yr`). Preserves `raw` verbatim
  * (with whitespace normalized) and only populates `min`, `max`, `currency` and `period` when
  * unambiguous: `€` → `EUR`, `£` → `GBP`, bare `$` stays `null`.
+ *
+ * Ambiguous or conflicting inputs never emit partial/wrong bounds and instead keep `raw` with
+ * `null` bounds, currency and period:
+ * - Dot-grouped European amounts like `€70.000/yr` (a dot followed by 3+ digits) are rejected so
+ *   they can never be misparsed as `70`.
+ * - Ranges whose two sides disagree on currency (including bare `$` vs `€`) or period are rejected.
  */
 export function parseLinkedInSalary(rawText: string | undefined): JobSalary | null {
   const raw = collapseWhitespace(rawText ?? '');
@@ -230,13 +246,19 @@ export function parseLinkedInSalary(rawText: string | undefined): JobSalary | nu
   if (segments.length === 2 && segments[0] !== undefined && segments[1] !== undefined) {
     const left = parseSalaryPart(segments[0]);
     const right = parseSalaryPart(segments[1]);
-    if (left.amount !== null && right.amount !== null && left.amount <= right.amount) {
+    if (
+      left.amount !== null &&
+      right.amount !== null &&
+      left.amount <= right.amount &&
+      !hasConflict(left.currencyTag, right.currencyTag) &&
+      !hasConflict(left.period, right.period)
+    ) {
       return {
         raw,
         min: left.amount,
         max: right.amount,
-        currency: reconcileOptional(left.currency, right.currency),
-        period: reconcileOptional(left.period, right.period),
+        currency: left.currency ?? right.currency,
+        period: left.period ?? right.period,
       };
     }
     return { raw, min: null, max: null, currency: null, period: null };
@@ -483,21 +505,28 @@ function extractCriteria($: CheerioAPI): Map<string, string> {
 interface ParsedSalaryPart {
   readonly amount: number | null;
   readonly currency: string | null;
+  readonly currencyTag: string | null;
   readonly period: SalaryPeriod | null;
 }
 
 function parseSalaryPart(segment: string): ParsedSalaryPart {
-  const currency = detectUnambiguousCurrency(segment);
+  const { code: currency, tag: currencyTag } = detectCurrency(segment);
   const period = detectSalaryPeriod(segment);
   const amount = parseSalaryAmount(segment);
-  return { amount, currency, period };
+  return { amount, currency, currencyTag, period };
 }
 
-function detectUnambiguousCurrency(text: string): string | null {
+function detectCurrency(text: string): {
+  readonly code: string | null;
+  readonly tag: string | null;
+} {
   for (const [pattern, code] of UNAMBIGUOUS_CURRENCY_PATTERNS) {
-    if (pattern.test(text)) return code;
+    if (pattern.test(text)) return { code, tag: code };
   }
-  return null;
+  for (const [pattern, symbol] of AMBIGUOUS_CURRENCY_SYMBOLS) {
+    if (pattern.test(text)) return { code: null, tag: symbol };
+  }
+  return { code: null, tag: null };
 }
 
 function detectSalaryPeriod(text: string): SalaryPeriod | null {
@@ -514,7 +543,12 @@ function detectSalaryPeriod(text: string): SalaryPeriod | null {
 }
 
 const SALARY_NUMBER_TOKEN_PATTERN = /(\d[\d,.]*\d|\d)([kK])?/g;
-const VALID_SALARY_NUMBER_PATTERN = /^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/;
+/**
+ * Accepts comma-grouped integers (`100,000`) or ungrouped integers (`100000`) with at most 2
+ * decimal digits (`.5`, `.00`). Rejects `.ddd` (e.g. European dot-grouped `70.000`) so ambiguous
+ * thousands separators are never misparsed as small decimals.
+ */
+const VALID_SALARY_NUMBER_PATTERN = /^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/;
 
 function parseSalaryAmount(text: string): number | null {
   const matches = [...text.matchAll(SALARY_NUMBER_TOKEN_PATTERN)];
@@ -528,9 +562,8 @@ function parseSalaryAmount(text: string): number | null {
   return numeric * multiplier;
 }
 
-function reconcileOptional<T>(left: T | null, right: T | null): T | null {
-  if (left !== null && right !== null) return left === right ? left : null;
-  return left ?? right;
+function hasConflict<T>(left: T | null, right: T | null): boolean {
+  return left !== null && right !== null && left !== right;
 }
 
 function collapseWhitespace(value: string): string {

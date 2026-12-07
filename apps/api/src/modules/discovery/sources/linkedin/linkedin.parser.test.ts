@@ -321,13 +321,93 @@ describe('LinkedIn normalization helpers', () => {
       },
     ],
     [
+      '€70,000 - 90,000/yr',
+      {
+        raw: '€70,000 - 90,000/yr',
+        min: 70_000,
+        max: 90_000,
+        currency: 'EUR',
+        period: 'year',
+      },
+    ],
+    [
+      '€70.5K/yr',
+      {
+        raw: '€70.5K/yr',
+        min: 70_500,
+        max: 70_500,
+        currency: 'EUR',
+        period: 'year',
+      },
+    ],
+    [
       '€70,000/yr - £90,000/yr',
       {
         raw: '€70,000/yr - £90,000/yr',
-        min: 70_000,
-        max: 90_000,
+        min: null,
+        max: null,
         currency: null,
-        period: 'year',
+        period: null,
+      },
+    ],
+    [
+      '$50,000/yr - €60,000/mo',
+      {
+        raw: '$50,000/yr - €60,000/mo',
+        min: null,
+        max: null,
+        currency: null,
+        period: null,
+      },
+    ],
+    [
+      '$50,000/yr - €60,000/yr',
+      {
+        raw: '$50,000/yr - €60,000/yr',
+        min: null,
+        max: null,
+        currency: null,
+        period: null,
+      },
+    ],
+    [
+      '€50,000/yr - €60,000/mo',
+      {
+        raw: '€50,000/yr - €60,000/mo',
+        min: null,
+        max: null,
+        currency: null,
+        period: null,
+      },
+    ],
+    [
+      '€70.000/yr',
+      {
+        raw: '€70.000/yr',
+        min: null,
+        max: null,
+        currency: null,
+        period: null,
+      },
+    ],
+    [
+      '€70.000/yr - €90.000/yr',
+      {
+        raw: '€70.000/yr - €90.000/yr',
+        min: null,
+        max: null,
+        currency: null,
+        period: null,
+      },
+    ],
+    [
+      '€1.500/mo',
+      {
+        raw: '€1.500/mo',
+        min: null,
+        max: null,
+        currency: null,
+        period: null,
       },
     ],
     [
