@@ -1,49 +1,30 @@
 {
   "data": [
     {
-      "id": "2",
+      "id": "754705284",
       "type": "seniority",
-      "attributes": {
-        "name": "Junior",
-        "locale_key": "junior"
-      }
+      "attributes": { "name": "Sin experiencia", "locale_key": "no_experience" }
     },
     {
-      "id": "1",
+      "id": "688846282",
       "type": "seniority",
-      "attributes": {
-        "name": "Sin experiencia",
-        "locale_key": "no_experience"
-      }
+      "attributes": { "name": "Junior", "locale_key": "junior" }
     },
     {
-      "id": "5",
+      "id": "275357348",
       "type": "seniority",
-      "attributes": {
-        "name": "Expert",
-        "locale_key": "expert"
-      }
+      "attributes": { "name": "Semi Senior", "locale_key": "semi_senior" }
     },
     {
-      "id": "3",
+      "id": "758591768",
       "type": "seniority",
-      "attributes": {
-        "name": "Semi Senior",
-        "locale_key": "semi_senior"
-      }
+      "attributes": { "name": "Senior", "locale_key": "senior" }
     },
     {
-      "id": "4",
+      "id": "253465411",
       "type": "seniority",
-      "attributes": {
-        "name": "Senior",
-        "locale_key": "senior"
-      }
+      "attributes": { "name": "Expert", "locale_key": "expert" }
     }
   ],
-  "meta": {
-    "page": 1,
-    "per_page": 120,
-    "total_pages": 1
-  }
+  "meta": { "page": 1, "per_page": 120, "total_pages": 1 }
 }

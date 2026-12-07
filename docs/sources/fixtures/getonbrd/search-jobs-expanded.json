@@ -1,965 +1,1116 @@
 {
   "data": [
     {
-      "id": "tech-lead-grupo-mariposa-remote-09e1",
+      "id": "react-front-end-developer-parrotbot-remote",
       "type": "job",
       "attributes": {
-        "title": "Tech Lead",
-        "description_headline": "Requisitos del perfil",
-        "description": "<div>Buscamos un profesional con experiencia senior en al menos una de las competencias técnicas (backend o frontend). El candidato deberá contar con experiencia probada en liderar equipos técnicos y habilidades para coordinar con diversas áreas involucradas en el desarrollo de software.</div><div>El stack tecnológico utilizado por la compañía incluye:</div><ul><li>Backend: Java, Golang, Node.js</li><li>Bases de datos: MongoDB, Couchbase</li><li>Frontend: Angular, Flutter</li></ul><div>Además, debe poseer habilidades blandas como liderazgo, comunicación efectiva, capacidad para motivar y facilitar el trabajo en equipo, así como un enfoque hacia la mejora continua y solución proactiva de problemas.</div>",
-        "projects": "<div><strong>Global Mobility Apex, S.A.</strong> es una corporación multinacional de bebidas y alimentos fundada en 1885, con presencia en más de 14 países y más de 15,000 colaboradores. Nuestro portafolio de bebidas es el más amplio de la región, con socios estratégicos como PepsiCo y AB InBev. En los últimos años hemos impulsado una expansión global, estructurándonos en cuatro unidades de negocio: apex (transformación), cbc (distribución), beliv (innovación en bebidas) y bia (alimentos). Buscamos talentos para acompañar nuestra estrategia de crecimiento y liderar iniciativas tecnológicas que soporten nuestra misión de entregar valor y alegría a nuestros clientes y comunidades.</div>",
-        "functions_headline": "Responsabilidades principales",
-        "functions": "<ul><li>Liderar un equipo multidisciplinario que incluye perfiles de backend, frontend y data.</li><li>Coordinar y colaborar con equipos de Cloud, Delivery y QA para asegurar la calidad y la entrega oportuna de los proyectos.</li><li>Servir como guía y puente entre los equipos de producto y desarrollo, facilitando la comunicación y alineación estratégica.</li><li>Participar activamente en el diseño y construcción de soluciones de alto nivel con enfoque en resiliencia y alta disponibilidad.</li><li>Mantener motivado al equipo y actuar como facilitador de procesos para promover un ambiente de trabajo positivo y eficiente.</li></ul>",
-        "benefits_headline": "Condiciones",
-        "benefits": "<ul><li>Ambiente de trabajo colaborativo y dinámico.</li><li>Desarrollo profesional continuo y oportunidades de crecimiento.</li><li>Flexibilidad de horarios y equilibrio entre vida laboral y personal.</li></ul>",
-        "desirable_headline": "Habilidades deseables",
-        "desirable": "<div>Se valorará experiencia adicional en manejo de arquitecturas de microservicios, conocimiento avanzado de prácticas de DevOps, experiencia previa en entornos ágiles, y familiaridad con metodologías de aseguramiento de calidad y testing automatizado. También se considera un plus el conocimiento en herramientas de monitoreo y gestión de la observabilidad para garantizar la alta disponibilidad de los sistemas.</div>",
+        "title": "React Front-end Developer",
+        "description_headline": "Description",
+        "description": "<p>Ability to work well in a team environment and effectively communicate with both technical and non-technical stakeholders. Tech projects often involve collaboration with people from a variety of backgrounds, and the ability to communicate clearly and work well with others is crucial for success.</p><p>Familiarity with operating systems, such as Windows, Linux, or macOS. An understanding of operating systems is essential for many tech jobs, as it allows the candidate to install, configure, and troubleshoot software and hardware on those systems.</p>",
+        "projects": "<p>We empower our users to build amazing and beautiful content that is displayed on large screens in the education, retail, corporate communications, healthcare and hospitality environments.</p><p>We have lots of data pipelines, small machines, bots and apps. All neatly tied together. If you are a hacker at heart who enjoys many lean and clean projects, this could be an exciting opportunity for you.</p>",
+        "functions_headline": "The role",
+        "functions": "<p>We want you to be an integral part of the small clients team. You'll be able to take a leading role in delivering an excellent web experience to our 1,000+ customers and our thousands of users.</p><p>Responsibilities:</p><ul><li>Working with the design and backend engineering team to implement new features on the frontend</li><li>Making sure the web client can scale 7-10x in the next year</li><li>Maintaining security and stability during rapid growth</li><li>Help mitigate and resolve bugs / work with the customer support team to resolve frontend bugs</li></ul>",
+        "benefits_headline": "What we offer to you",
+        "benefits": "<ul><li>Remote work</li><li>Flexible work schedules and good work/life balance</li><li>Competitive pay + equity</li><li>Health &amp; dental insurance</li></ul><ul><li>100% Remote (we believe in trust and autonomy)</li><li>2 x Annual Team Retreats</li><li>Competitive salary</li><li>Medical, Dental with HSA option - 99% premiums paid (<i>US residents</i>)</li></ul>",
+        "desirable_headline": "Desirable skills",
+        "desirable": "<ul><li>Prior history of open source contributions</li><li>Experience working in remote teams</li></ul>",
         "remote": true,
-        "remote_modality": "remote_local",
+        "remote_modality": "fully_remote",
         "remote_zone": null,
         "countries": ["Remote"],
-        "lang": "es",
+        "lang": "en",
         "category_name": "Programming",
-        "perks": ["flexible_hours", "health_coverage"],
-        "min_salary": null,
-        "max_salary": null,
-        "published_at": 1796252811,
-        "response_time_in_days": {
-          "min": 15,
-          "max": 27
-        },
-        "applications_count": 34,
-        "location_regions": {
-          "data": [
-            {
-              "id": "central_america",
-              "type": "region",
-              "attributes": {
-                "name": "Centroamérica"
-              }
-            }
-          ]
-        },
-        "location_tenants": {
-          "data": [
-            {
-              "id": "argentina",
-              "type": "country",
-              "attributes": {
-                "name": "Argentina"
-              }
-            },
-            {
-              "id": "ecuador",
-              "type": "country",
-              "attributes": {
-                "name": "Ecuador"
-              }
-            },
-            {
-              "id": "peru",
-              "type": "country",
-              "attributes": {
-                "name": "Peru"
-              }
-            },
-            {
-              "id": "chile",
-              "type": "country",
-              "attributes": {
-                "name": "Chile"
-              }
-            },
-            {
-              "id": "mexico",
-              "type": "country",
-              "attributes": {
-                "name": "Mexico"
-              }
-            },
-            {
-              "id": "colombia",
-              "type": "country",
-              "attributes": {
-                "name": "Colombia"
-              }
-            }
-          ]
-        },
-        "location_cities": {
-          "data": []
-        },
+        "perks": ["remote_full", "paid_sick_days", "computer_provided", "vacation_on_birthday"],
+        "min_salary": 1500,
+        "max_salary": 1800,
+        "published_at": 1776283239,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 17,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": { "data": [] },
         "modality": {
           "data": {
-            "id": "1",
+            "id": "712213898",
             "type": "modality",
-            "attributes": {
-              "name": "Full time",
-              "locale_key": "full_time"
-            }
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
           }
         },
         "seniority": {
           "data": {
-            "id": "4",
+            "id": "754705284",
             "type": "seniority",
-            "attributes": {
-              "name": "Senior",
-              "locale_key": "senior"
-            }
+            "attributes": { "name": "Sin experiencia", "locale_key": "no_experience" }
           }
         },
         "tags": {
           "data": [
             {
-              "id": "java",
+              "id": "front_end",
               "type": "tag",
-              "attributes": {
-                "name": "Java",
-                "keywords": "RxJava, Kafka, Spring Boot, Mockito, Java (Backend), Java 8+, Java 11, Java 17, Java 21, Java SE"
-              }
+              "attributes": { "name": "Front-End", "keywords": null }
             },
-            {
-              "id": "node-js",
-              "type": "tag",
-              "attributes": {
-                "name": "Node.js",
-                "keywords": "NodeJS, Node, Jade, Express, Sails.js, Koa, Express.js, MERN, Node Frameworks, Node WebKit, NW.js"
-              }
-            },
-            {
-              "id": "go",
-              "type": "tag",
-              "attributes": {
-                "name": "Go",
-                "keywords": "Golang, Go Chi, Echo, Gin, Godep, Go, Go Frameworks, Go Modules, Go High Level, GoInstant"
-              }
-            },
-            {
-              "id": "angularjs",
-              "type": "tag",
-              "attributes": {
-                "name": "Angular",
-                "keywords": "Angular, Angular.js, Angular 1, AngularUI, AngularJS, Angular 11, Angular 12"
-              }
-            },
-            {
-              "id": "mongodb",
-              "type": "tag",
-              "attributes": {
-                "name": "MongoDB",
-                "keywords": "Mongo, MERN, Mongo Atlas, MongoDB Atlas, MongoDB Realm, MongoDB Stitch, Mongo API, Mongo Aggregate, Mongoose ORM, Mongoengine, Mongoose, MongooseOS"
-              }
-            },
-            {
-              "id": "flutter",
-              "type": "tag",
-              "attributes": {
-                "name": "Flutter",
-                "keywords": "Flutter, Fluter, Flute, Fluterr, Flutter Framework, Flutter SDK, Flutter Channels, Flutter Desktop, Flutter Integration Test, Flutter Testing, FlutterFlow"
-              }
-            },
-            {
-              "id": "frontend-development",
-              "type": "tag",
-              "attributes": {
-                "name": "Frontend Development",
-                "keywords": null
-              }
-            },
-            {
-              "id": "backend-development",
-              "type": "tag",
-              "attributes": {
-                "name": "Backend Development",
-                "keywords": null
-              }
-            },
-            {
-              "id": "couchbase",
-              "type": "tag",
-              "attributes": {
-                "name": "Couchbase",
-                "keywords": null
-              }
-            }
+            { "id": "linux", "type": "tag", "attributes": { "name": "Linux", "keywords": null } }
           ]
         },
         "company": {
           "data": {
-            "id": "grupo-mariposa",
+            "id": "parrotbot",
             "type": "company",
             "attributes": {
-              "name": "Grupo Mariposa",
-              "description": "Somos una corporación multinacional de bebidas y alimentos fundada en 1885 con operaciones en más 14 países, con más de 15,000 colaboradores.",
-              "long_description": "<p>Somos una corporación multinacional de bebidas y alimentos fundada en 1885 con operaciones en más 14 países, con más de 15,000 colaboradores. Tenemos el portafolio de bebidas más grande de la región, y contamos con socios estratégicos como PepsiCo y AB InBev. El último año hemos tenido una expansión a nivel global que nos ha llevado a dividirnos en 4 unidades de negocio: apex (transformación), cbc (distribución), beliv (innovación en bebidas) y bia (alimentos); y como parte de nuestra estrategia dinámica de expansión y crecimiento requerimos talentos para unirse a nuestra corporación.</p><p>Queremos que el mejor talento del mundo sea parte de nuestros sueños. Queremos que trabajando con nosotros compartas nuestros anhelos, los hagas tuyos y logres lo que tú también deseas. ¿Te interesa?</p><p><strong>Busca la oportunidad perfecta para ti y acompáñanos a llevar alegría y desarrollo cada vez más lejos.</strong></p>",
-              "projects": "<p><strong>Sobre la empresa<br></strong><br></p><p>Grupo Mariposa es una corporación multinacional de bebidas y alimentos, fundada en 1885, con operaciones en más de 14 países y más de 15,000 colaboradores. Contamos con el portafolio de bebidas más grande de la región y alianzas estratégicas con PepsiCo y AB InBev. Nos organizamos en 4 unidades de negocio: apex (transformación), cbc (distribución), beliv (innovación en bebidas) y bia (alimentos). Buscamos talentos que se sumen a nuestra estrategia de expansión y crecimiento, compartiendo nuestros anhelos y aportando su visión para lograr grandes resultados.</p><p>Buscamos el \"Data Engineering Lead\" que lidere la plataforma de datos corporativa en un entorno multi-cloud, con foco en Azure y soporte en Google Cloud Platform (GCP). Este rol define, lidera y escala la estrategia de ingeniería de datos para la región, garantizando una plataforma robusta, gobernada y escalable para analítica avanzada, BI y productos digitales en múltiples países.</p>",
-              "benefits": "<ul><li>Ambiente de trabajo colaborativo y dinámico.</li><li>Desarrollo profesional continuo y oportunidades de crecimiento.</li><li>Flexibilidad de horarios y equilibrio entre vida laboral y personal.</li></ul>",
-              "web": "https://grupomariposa.com/",
-              "twitter": "",
-              "github": "ApexDigitalM5/dashboard",
-              "facebook": "",
-              "angellist": "",
-              "country": "GT",
-              "response_time_in_days": {
-                "min": 7,
-                "max": 21
-              },
-              "logo": "https://getonbrd-prod.s3.amazonaws.com/uploads/users/logo/12414/logo_grupo_mariposa.png"
+              "name": "ParrotBot",
+              "description": "Software de chatbots e interfaces conversacionales para la industria del turismo.",
+              "long_description": "",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.parrotbot.com",
+              "twitter": null,
+              "github": null,
+              "facebook": null,
+              "angellist": null,
+              "country": "CL",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/915869890/parrotbot.png"
             }
           }
         }
       },
       "links": {
-        "public_url": "https://www.getonbrd.com/jobs/tech-lead-grupo-mariposa-remote-09e1"
+        "public_url": "https://sandbox.getonbrd.dev/jobs/react-front-end-developer-parrotbot-remote"
       }
     },
     {
-      "id": "desarrollador-full-stack-java-net-bc-tecnologia-santiago",
+      "id": "full-stack-rails-react-dev-impetuous-frog-sandbox-remote",
       "type": "job",
       "attributes": {
-        "title": "Desarrollador Full-Stack Java / .NET",
-        "description_headline": "Requisitos excluyentes",
-        "description": "<ul><li>Profesional titulado de Analista Programador, Ingeniería en Informática, Ingeniería Civil Informática o carrera afín.</li><li>Al menos 2 años de experiencia en proyectos de desarrollo de software.</li><li>Experiencia en desarrollo Full Stack con Java y .NET.</li><li>Experiencia con Java/J2EE, JSF, Hibernate, JSP y Apache Camel.</li><li>Experiencia con C#, .NET Framework, .NET Core / .NET moderno y ASP.NET Core.</li><li>Experiencia con servidores de aplicaciones Red Hat JBoss EAP, IBM WebSphere u Oracle WebLogic.</li><li>Experiencia con Angular o AngularJS (desde la versión 1.5.0).</li><li>Experiencia con bases de datos Oracle (PL/SQL) o SQL Server 2008 en adelante.</li><li>Conocimientos de APIs y seguridad de servicios.</li><li>Conocimientos de arquitectura SOA y servicios REST y SOAP.</li><li>Manejo de control de versiones Git.</li><li>Experiencia con Eclipse, JBoss Developer Studio, Visual Studio o Visual Studio Code.</li><li>No encontrarse cursando estudios actualmente.</li></ul><p>Buscamos un profesional con experiencia en desarrollo y mantenimiento de aplicaciones frontend y backend, orientado a la calidad de los entregables, el trabajo colaborativo y la mejora continua.</p><ul><li>Proactividad y orientación a resultados.</li><li>Comunicación efectiva.</li><li>Trabajo en equipo.</li><li>Capacidad de autoaprendizaje.</li><li>Adaptabilidad a nuevos desafíos tecnológicos.</li><li>Orientación a la calidad y mejora continua.</li></ul>",
-        "projects": "<p>En <strong>BC Tecnología</strong> nos encontramos en búsqueda de un <strong>Desarrollador Full Stack Java / .NET Semi Senior</strong> para integrarse a un importante proyecto del sector bancario.</p><p>Buscamos un profesional responsable del desarrollo e implementación de soluciones tecnológicas, participando activamente en la construcción y evolución de componentes de software, bajo la orientación de perfiles senior.</p><p>Su rol estará enfocado en el desarrollo integral de aplicaciones, siguiendo los lineamientos técnicos y metodológicos definidos por el equipo, asegurando la calidad de las entregas, el cumplimiento de los objetivos y la aplicación de buenas prácticas de desarrollo, en un entorno colaborativo y de aprendizaje continuo.</p>",
-        "functions_headline": "Principales funciones",
-        "functions": "<ul><li>Desarrollar e implementar soluciones de software, siguiendo las especificaciones técnicas y funcionales definidas por el equipo.</li><li>Participar en el desarrollo y mantenimiento de aplicaciones frontend y backend.</li><li>Ejecutar pruebas unitarias, revisiones de código y actividades de aseguramiento de calidad.</li><li>Elaborar y mantener documentación técnica.</li><li>Participar en la integración de aplicaciones, APIs y servicios.</li><li>Cumplir con los estándares de desarrollo, seguridad y calidad establecidos por la organización.</li><li>Identificar y comunicar oportunamente riesgos e impedimentos técnicos.</li><li>Colaborar con equipos multidisciplinarios, contribuyendo a la mejora continua y al cumplimiento de los compromisos.</li></ul>",
-        "benefits_headline": "",
-        "benefits": "",
-        "desirable_headline": "Conocimientos deseables",
-        "desirable": "<ul><li>Red Hat JBoss Fuse.</li><li>ASP.NET MVC.</li><li>TypeScript y JavaScript.</li><li>Manejo de estructuras JSON.</li><li>NPM, Bower y Gulp.</li></ul>",
+        "title": "Full-Stack Rails/React Dev",
+        "description_headline": "Description",
+        "description": "<p>Strong problem-solving skills and the ability to think critically. This is a crucial attribute for any tech job, as it allows the candidate to analyze and troubleshoot complex issues, and find innovative solutions to challenges.</p><p>A bachelor's degree in a related field such as computer science, information technology, or engineering. This requirement demonstrates a foundation in technical concepts and principles, as well as an understanding of the software development process.</p>",
+        "projects": "<p>We have deep experience building community from the ground up. We are building the best products to help companies manage and scale their user groups and event communities all over the world. We are a distributed company and strive to be as diverse as the people using our products.</p><p>Several Fortune 500 companies are among our customer list. We earn continously awards for customer satisfaction and environmental ethics. We are on our way to become a carbon-neutral company by next year. Accountability is huge and we strive to “wow” our clients every day.</p>",
+        "functions_headline": "The role",
+        "functions": "<p>We want you to be an integral part of the small clients team. You'll be able to take a leading role in delivering an excellent web experience to our 1,000+ customers and our thousands of users.</p><p>Responsibilities:</p><ul><li>Working with the design and backend engineering team to implement new features on the frontend</li><li>Making sure the web client can scale 7-10x in the next year</li><li>Maintaining security and stability during rapid growth</li><li>Help mitigate and resolve bugs / work with the customer support team to resolve frontend bugs</li></ul>",
+        "benefits_headline": "What we offer to you",
+        "benefits": "<p>We're happy to pay for coworking space near where you live if you like to be able to work from somewhere other than home. We have quarterly in-person team/developer meetings.</p>",
+        "desirable_headline": "Desirable skills",
+        "desirable": "<ul><li>Experience with mobile</li><li>Experience with Objective-C</li><li>Familiarity with agile methodologies is a plus</li><li>Has experience shipping products</li><li>Self-starter with a passion for product development</li></ul><ul><li>Contributed open source code related to our tech stack</li><li>Led small project teams building and launching features</li><li>Built B2B SaaS products</li><li>Experience with sales or sales tools</li></ul>",
+        "remote": true,
+        "remote_modality": "fully_remote",
+        "remote_zone": null,
+        "countries": ["Remote"],
+        "lang": "en",
+        "category_name": "Programming",
+        "perks": ["remote_full"],
+        "min_salary": 3500,
+        "max_salary": 3900,
+        "published_at": 1773777639,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 8,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": { "data": [] },
+        "modality": {
+          "data": {
+            "id": "712213898",
+            "type": "modality",
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "758591768",
+            "type": "seniority",
+            "attributes": { "name": "Senior", "locale_key": "senior" }
+          }
+        },
+        "tags": { "data": [] },
+        "company": {
+          "data": {
+            "id": "impetuous-frog-sandbox",
+            "type": "company",
+            "attributes": {
+              "name": "Impetuous Frog Sandbox",
+              "description": "We deliver the best scalable cloud services with a smile.",
+              "long_description": "We encourage transparency and practicing a mature approach to the work-place. Work/Life harmony is an important part of our organization - we believe you bring your best to work when you practice self care (whatever that looks like for you). We come from 12 countries and 14 states; a collection of talented humans rich in diverse backgrounds, lifestyles and cultures. Twice a year we meet up somewhere around the world to spend time with one another.",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": null,
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/1042398309/goodwaves.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/full-stack-rails-react-dev-impetuous-frog-sandbox-remote"
+      }
+    },
+    {
+      "id": "full-stack-rails-react-dev-purple-duck-sandbox-remote",
+      "type": "job",
+      "attributes": {
+        "title": "Full-Stack Rails/React Dev",
+        "description_headline": "Description",
+        "description": "<p>Strong problem-solving skills and the ability to think critically. This is a crucial attribute for any tech job, as it allows the candidate to analyze and troubleshoot complex issues, and find innovative solutions to challenges.</p><p>A bachelor's degree in a related field such as computer science, information technology, or engineering. This requirement demonstrates a foundation in technical concepts and principles, as well as an understanding of the software development process.</p>",
+        "projects": "<p>We have deep experience building community from the ground up. We are building the best products to help companies manage and scale their user groups and event communities all over the world. We are a distributed company and strive to be as diverse as the people using our products.</p><p>Several Fortune 500 companies are among our customer list. We earn continously awards for customer satisfaction and environmental ethics. We are on our way to become a carbon-neutral company by next year. Accountability is huge and we strive to “wow” our clients every day.</p>",
+        "functions_headline": "The role",
+        "functions": "<p>We want you to be an integral part of the small clients team. You'll be able to take a leading role in delivering an excellent web experience to our 1,000+ customers and our thousands of users.</p><p>Responsibilities:</p><ul><li>Working with the design and backend engineering team to implement new features on the frontend</li><li>Making sure the web client can scale 7-10x in the next year</li><li>Maintaining security and stability during rapid growth</li><li>Help mitigate and resolve bugs / work with the customer support team to resolve frontend bugs</li></ul>",
+        "benefits_headline": "What we offer to you",
+        "benefits": "<p>We're happy to pay for coworking space near where you live if you like to be able to work from somewhere other than home. We have quarterly in-person team/developer meetings.</p>",
+        "desirable_headline": "Desirable skills",
+        "desirable": "<ul><li>Experience with mobile</li><li>Experience with Objective-C</li><li>Familiarity with agile methodologies is a plus</li><li>Has experience shipping products</li><li>Self-starter with a passion for product development</li></ul><ul><li>Contributed open source code related to our tech stack</li><li>Led small project teams building and launching features</li><li>Built B2B SaaS products</li><li>Experience with sales or sales tools</li></ul>",
+        "remote": true,
+        "remote_modality": "fully_remote",
+        "remote_zone": null,
+        "countries": ["Remote"],
+        "lang": "en",
+        "category_name": "Programming",
+        "perks": ["remote_full"],
+        "min_salary": 3500,
+        "max_salary": 3900,
+        "published_at": 1773777639,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 8,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": { "data": [] },
+        "modality": {
+          "data": {
+            "id": "712213898",
+            "type": "modality",
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "758591768",
+            "type": "seniority",
+            "attributes": { "name": "Senior", "locale_key": "senior" }
+          }
+        },
+        "tags": { "data": [] },
+        "company": {
+          "data": {
+            "id": "purple-duck-sandbox",
+            "type": "company",
+            "attributes": {
+              "name": "Purple Duck Sandbox",
+              "description": "We deliver the best scalable cloud services with a smile.",
+              "long_description": "<div>We encourage transparency and practicing a mature approach to the work-place. Work/Life harmony is an important part of our organization - we believe you bring your best to work when you practice self care (whatever that looks like for you). We come from 12 countries and 14 states; a collection of talented humans rich in diverse backgrounds, lifestyles and cultures. Twice a year we meet up somewhere around the world to spend time with one another.</div>",
+              "projects": null,
+              "benefits": "",
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": "",
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/1042398275/goodwaves.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/full-stack-rails-react-dev-purple-duck-sandbox-remote"
+      }
+    },
+    {
+      "id": "full-stack-rails-react-dev-calm-otter-sandbox-remote",
+      "type": "job",
+      "attributes": {
+        "title": "Full-Stack Rails/React Dev",
+        "description_headline": "Description",
+        "description": "<p>Strong problem-solving skills and the ability to think critically. This is a crucial attribute for any tech job, as it allows the candidate to analyze and troubleshoot complex issues, and find innovative solutions to challenges.</p><p>A bachelor's degree in a related field such as computer science, information technology, or engineering. This requirement demonstrates a foundation in technical concepts and principles, as well as an understanding of the software development process.</p>",
+        "projects": "<p>We have deep experience building community from the ground up. We are building the best products to help companies manage and scale their user groups and event communities all over the world. We are a distributed company and strive to be as diverse as the people using our products.</p><p>Several Fortune 500 companies are among our customer list. We earn continously awards for customer satisfaction and environmental ethics. We are on our way to become a carbon-neutral company by next year. Accountability is huge and we strive to “wow” our clients every day.</p>",
+        "functions_headline": "The role",
+        "functions": "<p>We want you to be an integral part of the small clients team. You'll be able to take a leading role in delivering an excellent web experience to our 1,000+ customers and our thousands of users.</p><p>Responsibilities:</p><ul><li>Working with the design and backend engineering team to implement new features on the frontend</li><li>Making sure the web client can scale 7-10x in the next year</li><li>Maintaining security and stability during rapid growth</li><li>Help mitigate and resolve bugs / work with the customer support team to resolve frontend bugs</li></ul>",
+        "benefits_headline": "What we offer to you",
+        "benefits": "<p>We're happy to pay for coworking space near where you live if you like to be able to work from somewhere other than home. We have quarterly in-person team/developer meetings.</p>",
+        "desirable_headline": "Desirable skills",
+        "desirable": "<ul><li>Experience with mobile</li><li>Experience with Objective-C</li><li>Familiarity with agile methodologies is a plus</li><li>Has experience shipping products</li><li>Self-starter with a passion for product development</li></ul><ul><li>Contributed open source code related to our tech stack</li><li>Led small project teams building and launching features</li><li>Built B2B SaaS products</li><li>Experience with sales or sales tools</li></ul>",
+        "remote": true,
+        "remote_modality": "fully_remote",
+        "remote_zone": null,
+        "countries": ["Remote"],
+        "lang": "en",
+        "category_name": "Programming",
+        "perks": ["remote_full"],
+        "min_salary": 3500,
+        "max_salary": 3900,
+        "published_at": 1773777639,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 8,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": { "data": [] },
+        "modality": {
+          "data": {
+            "id": "712213898",
+            "type": "modality",
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "758591768",
+            "type": "seniority",
+            "attributes": { "name": "Senior", "locale_key": "senior" }
+          }
+        },
+        "tags": { "data": [] },
+        "company": {
+          "data": {
+            "id": "calm-otter-sandbox",
+            "type": "company",
+            "attributes": {
+              "name": "Calm Otter Sandbox",
+              "description": "We deliver the best scalable cloud services with a smile.",
+              "long_description": "We encourage transparency and practicing a mature approach to the work-place. Work/Life harmony is an important part of our organization - we believe you bring your best to work when you practice self care (whatever that looks like for you). We come from 12 countries and 14 states; a collection of talented humans rich in diverse backgrounds, lifestyles and cultures. Twice a year we meet up somewhere around the world to spend time with one another.",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": null,
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/1042398206/goodwaves.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/full-stack-rails-react-dev-calm-otter-sandbox-remote"
+      }
+    },
+    {
+      "id": "full-stack-rails-react-dev-acid-labs-sandbox-remote",
+      "type": "job",
+      "attributes": {
+        "title": "Full-Stack Rails/React Dev",
+        "description_headline": "Description",
+        "description": "<p>Strong problem-solving skills and the ability to think critically. This is a crucial attribute for any tech job, as it allows the candidate to analyze and troubleshoot complex issues, and find innovative solutions to challenges.</p><p>A bachelor's degree in a related field such as computer science, information technology, or engineering. This requirement demonstrates a foundation in technical concepts and principles, as well as an understanding of the software development process.</p>",
+        "projects": "<p>We have deep experience building community from the ground up. We are building the best products to help companies manage and scale their user groups and event communities all over the world. We are a distributed company and strive to be as diverse as the people using our products.</p><p>Several Fortune 500 companies are among our customer list. We earn continously awards for customer satisfaction and environmental ethics. We are on our way to become a carbon-neutral company by next year. Accountability is huge and we strive to “wow” our clients every day.</p>",
+        "functions_headline": "The role",
+        "functions": "<p>We want you to be an integral part of the small clients team. You'll be able to take a leading role in delivering an excellent web experience to our 1,000+ customers and our thousands of users.</p><p>Responsibilities:</p><ul><li>Working with the design and backend engineering team to implement new features on the frontend</li><li>Making sure the web client can scale 7-10x in the next year</li><li>Maintaining security and stability during rapid growth</li><li>Help mitigate and resolve bugs / work with the customer support team to resolve frontend bugs</li></ul>",
+        "benefits_headline": "What we offer to you",
+        "benefits": "<p>We're happy to pay for coworking space near where you live if you like to be able to work from somewhere other than home. We have quarterly in-person team/developer meetings.</p>",
+        "desirable_headline": "Desirable skills",
+        "desirable": "<ul><li>Experience with mobile</li><li>Experience with Objective-C</li><li>Familiarity with agile methodologies is a plus</li><li>Has experience shipping products</li><li>Self-starter with a passion for product development</li></ul><ul><li>Contributed open source code related to our tech stack</li><li>Led small project teams building and launching features</li><li>Built B2B SaaS products</li><li>Experience with sales or sales tools</li></ul>",
+        "remote": true,
+        "remote_modality": "fully_remote",
+        "remote_zone": null,
+        "countries": ["Remote"],
+        "lang": "en",
+        "category_name": "Programming",
+        "perks": ["remote_full"],
+        "min_salary": 3500,
+        "max_salary": 3900,
+        "published_at": 1773777639,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 8,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": { "data": [] },
+        "modality": {
+          "data": {
+            "id": "712213898",
+            "type": "modality",
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "758591768",
+            "type": "seniority",
+            "attributes": { "name": "Senior", "locale_key": "senior" }
+          }
+        },
+        "tags": { "data": [] },
+        "company": {
+          "data": {
+            "id": "acid-labs-sandbox",
+            "type": "company",
+            "attributes": {
+              "name": "Acid Labs Sandbox",
+              "description": "Buscamos talento que quiera construir tecnología con impacto. Si compartes nuestra visión y quieres crecer con nosotros, explora nuestras oportunidades.",
+              "long_description": "<p> - En Acid Labs somos consultores que ayudan a mejorar el proceso de tu empresa con asesoramiento claro e integración de soluciones donde más impactan .<br> - Desarrollamos soluciones que acompañan a clientes y equipos en el momento justo: asistentes de IA, personalización y autoservicio integrados a tus canales .<br>- Staff Augmentation TI: el talento especializado que tu equipo necesita .<br>Incorpora profesionales a demanda con dominio técnico y garantiza el control total del delivery, asegurando el encaje operativo y la transferencia de conocimiento.</p>",
+              "projects": null,
+              "benefits": "",
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": "",
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/1042398173/goodwaves.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/full-stack-rails-react-dev-acid-labs-sandbox-remote"
+      }
+    },
+    {
+      "id": "full-stack-rails-react-dev-goodwaves-remote",
+      "type": "job",
+      "attributes": {
+        "title": "Full-Stack Rails/React Dev",
+        "description_headline": "Description",
+        "description": "<p>Strong problem-solving skills and the ability to think critically. This is a crucial attribute for any tech job, as it allows the candidate to analyze and troubleshoot complex issues, and find innovative solutions to challenges.</p><p>A bachelor's degree in a related field such as computer science, information technology, or engineering. This requirement demonstrates a foundation in technical concepts and principles, as well as an understanding of the software development process.</p>",
+        "projects": "<p>We have deep experience building community from the ground up. We are building the best products to help companies manage and scale their user groups and event communities all over the world. We are a distributed company and strive to be as diverse as the people using our products.</p><p>Several Fortune 500 companies are among our customer list. We earn continously awards for customer satisfaction and environmental ethics. We are on our way to become a carbon-neutral company by next year. Accountability is huge and we strive to “wow” our clients every day.</p>",
+        "functions_headline": "The role",
+        "functions": "<p>We want you to be an integral part of the small clients team. You'll be able to take a leading role in delivering an excellent web experience to our 1,000+ customers and our thousands of users.</p><p>Responsibilities:</p><ul><li>Working with the design and backend engineering team to implement new features on the frontend</li><li>Making sure the web client can scale 7-10x in the next year</li><li>Maintaining security and stability during rapid growth</li><li>Help mitigate and resolve bugs / work with the customer support team to resolve frontend bugs</li></ul>",
+        "benefits_headline": "What we offer to you",
+        "benefits": "<p>We're happy to pay for coworking space near where you live if you like to be able to work from somewhere other than home. We have quarterly in-person team/developer meetings.</p>",
+        "desirable_headline": "Desirable skills",
+        "desirable": "<ul><li>Experience with mobile</li><li>Experience with Objective-C</li><li>Familiarity with agile methodologies is a plus</li><li>Has experience shipping products</li><li>Self-starter with a passion for product development</li></ul><ul><li>Contributed open source code related to our tech stack</li><li>Led small project teams building and launching features</li><li>Built B2B SaaS products</li><li>Experience with sales or sales tools</li></ul>",
+        "remote": true,
+        "remote_modality": "fully_remote",
+        "remote_zone": null,
+        "countries": ["Remote"],
+        "lang": "en",
+        "category_name": "Programming",
+        "perks": ["remote_full"],
+        "min_salary": 3500,
+        "max_salary": 3900,
+        "published_at": 1773777639,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 8,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": { "data": [] },
+        "modality": {
+          "data": {
+            "id": "712213898",
+            "type": "modality",
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "758591768",
+            "type": "seniority",
+            "attributes": { "name": "Senior", "locale_key": "senior" }
+          }
+        },
+        "tags": { "data": [] },
+        "company": {
+          "data": {
+            "id": "goodwaves",
+            "type": "company",
+            "attributes": {
+              "name": "Goodwaves",
+              "description": "We deliver the best scalable cloud services with a smile.",
+              "long_description": "We encourage transparency and practicing a mature approach to the work-place. Work/Life harmony is an important part of our organization - we believe you bring your best to work when you practice self care (whatever that looks like for you). We come from 12 countries and 14 states; a collection of talented humans rich in diverse backgrounds, lifestyles and cultures. Twice a year we meet up somewhere around the world to spend time with one another.",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": null,
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/818494636/goodwaves.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/full-stack-rails-react-dev-goodwaves-remote"
+      }
+    },
+    {
+      "id": "desarrollador-a-frontend-react-impetuous-frog-sandbox-bogota",
+      "type": "job",
+      "attributes": {
+        "title": "Desarrollador/a Front-end React",
+        "description_headline": null,
+        "description": "<p><strong>Requisitos:</strong></p><ul><li>Al menos 3 años de experiencia desarrollando frontend con React y TypeScript.</li><li>Experiencia consumiendo APIs REST y manejando estado en aplicaciones web.</li><li>Manejo de Git, revisión de código y trabajo con metodologías ágiles (Scrum o Kanban).</li></ul><p><strong>Deseable:</strong></p><ul><li>Experiencia con Next.js.</li><li>Pruebas de punta a punta con Playwright o Cypress.</li></ul>",
+        "projects": "<p>Imagemaker es una consultora de transformación digital con equipos en Chile, Colombia y Estados Unidos. Diseñamos y construimos plataformas digitales para clientes de banca, seguros y retail, trabajando en células ágiles donde desarrollo, QA, diseño y producto comparten objetivos y se apoyan en el día a día.</p><p>Buscamos un/a Desarrollador/a Frontend React semi senior para sumarse a la célula que construye el comercio electrónico de una cadena de retail, con foco en una experiencia de compra rápida y accesible. Tu desempeño se medirá por la calidad de las interfaces que entregas, su rendimiento y accesibilidad, y el cumplimiento de los compromisos de cada sprint.</p>",
+        "functions_headline": null,
+        "functions": "<ul><li>Desarrollar componentes y vistas en React con TypeScript a partir de los diseños del equipo.</li><li>Integrar las interfaces con APIs REST y manejar estados, errores y tiempos de carga.</li><li>Escribir pruebas con Jest y Testing Library, y participar en las revisiones de código.</li><li>Cuidar el rendimiento y la accesibilidad del sitio junto a QA y diseño.</li></ul>",
+        "benefits_headline": null,
+        "benefits": "<ul><li>Contrato a término indefinido y modalidad híbrida en Bogotá.</li><li>Medicina prepagada.</li><li>Presupuesto anual para capacitaciones y certificaciones.</li></ul>",
+        "desirable_headline": null,
+        "desirable": "",
         "remote": false,
         "remote_modality": "hybrid",
         "remote_zone": null,
-        "countries": ["Chile"],
+        "countries": ["Colombia"],
         "lang": "lang_not_specified",
         "category_name": "Programming",
         "perks": [],
         "min_salary": null,
         "max_salary": null,
-        "published_at": 1796237249,
-        "response_time_in_days": {
-          "min": null,
-          "max": null
-        },
-        "applications_count": 10,
-        "location_regions": {
-          "data": []
-        },
-        "location_tenants": {
-          "data": []
-        },
+        "published_at": 1793732153,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 0,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
         "location_cities": {
           "data": [
             {
-              "id": "1",
+              "id": "989872630",
               "type": "tenant_city",
-              "attributes": {
-                "name": "Santiago",
-                "country": "Chile"
-              }
+              "attributes": { "name": "Bogotá", "country": "Colombia" }
             }
           ]
         },
         "modality": {
           "data": {
-            "id": "1",
+            "id": "712213898",
             "type": "modality",
-            "attributes": {
-              "name": "Full time",
-              "locale_key": "full_time"
-            }
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
           }
         },
         "seniority": {
           "data": {
-            "id": "3",
+            "id": "275357348",
             "type": "seniority",
-            "attributes": {
-              "name": "Semi Senior",
-              "locale_key": "semi_senior"
-            }
+            "attributes": { "name": "Semi Senior", "locale_key": "semi_senior" }
           }
         },
         "tags": {
           "data": [
+            { "id": "git", "type": "tag", "attributes": { "name": "Git", "keywords": null } },
             {
-              "id": "java",
+              "id": "typescript",
               "type": "tag",
-              "attributes": {
-                "name": "Java",
-                "keywords": "RxJava, Kafka, Spring Boot, Mockito, Java (Backend), Java 8+, Java 11, Java 17, Java 21, Java SE"
-              }
-            },
-            {
-              "id": "net",
-              "type": "tag",
-              "attributes": {
-                "name": ".Net",
-                "keywords": ".NET, Dotnet, Microsoft .NET, .NET Framework, .NET Core, ASP.NET, ASP.NET Core, VB.NET"
-              }
-            },
-            {
-              "id": "git",
-              "type": "tag",
-              "attributes": {
-                "name": "Git",
-                "keywords": ""
-              }
-            },
-            {
-              "id": "angularjs",
-              "type": "tag",
-              "attributes": {
-                "name": "Angular",
-                "keywords": "Angular, Angular.js, Angular 1, AngularUI, AngularJS, Angular 11, Angular 12"
-              }
-            },
-            {
-              "id": "soa",
-              "type": "tag",
-              "attributes": {
-                "name": "SOA",
-                "keywords": "Service Oriented Architecture, Arquitectura Orientada a Servicios, Service-Oriented Architectures, Service Orientation, Service-Oriented Architecture"
-              }
-            },
-            {
-              "id": "hibernate",
-              "type": "tag",
-              "attributes": {
-                "name": "Hibernate",
-                "keywords": "Hibernate ORM"
-              }
-            },
-            {
-              "id": "apache-camel",
-              "type": "tag",
-              "attributes": {
-                "name": "Apache Camel",
-                "keywords": null
-              }
-            },
-            {
-              "id": "oracle-scm",
-              "type": "tag",
-              "attributes": {
-                "name": "Oracle SCM",
-                "keywords": "Oracle SCM Cloud, Oracle Queries, Oracle PL-SQL, Oracle PLSQL, Oracle PL/SQL, Oracle SQL Developer, Oracle Stored Procedures, Oracle DML, Oracle DDL, Oracle SQL, Oracle Scheduler"
-              }
+              "attributes": { "name": "typescript", "keywords": null }
             }
           ]
         },
         "company": {
           "data": {
-            "id": "bctecnologia",
+            "id": "impetuous-frog-sandbox",
             "type": "company",
             "attributes": {
-              "name": "BC Tecnología",
-              "description": "Somos una consultora de TI con personal experto en diferentes áreas de tecnología.",
-              "long_description": "<p>Somos una consultora de Servicios IT. Administramos portafolio, desarrollamos proyectos, realizamos outsourcing y selección de profesionales.</p><p>Creamos equipos de trabajos ágiles para áreas de Infraestructura Tecnología, Desarrollo de Software y Unidades de Negocio, en clientes de servicios financieros, seguros, retail y gobierno.</p><p>Desde hace 6 años diseñamos soluciones acorde a las necesidades de nuestros clientes. Nuestras principales áreas de negocio son:</p><p>- Consultoría y diseño de soluciones.<br>- Formación de equipos de trabajo, outsourcing de personal.<br>- Desarrollo de proyectos.<br>- Servicios de soporte y administración IT </p><p>Tenemos un enfoque claro en el cliente, metodologías ágiles, cambio organizacional y desarrollo de productos. </p>",
-              "projects": "<div>En BC Tecnología gestionamos portafolios, desarrollamos proyectos y ofrecemos servicios de outsourcing y selección de profesionales para clientes de sectores como servicios financieros, seguros, retail y gobierno. Participarás en iniciativas estratégicas de transformación digital para LATAM Airlines, una organización líder en la industria aeronáutica, en un entorno que combina trabajo remoto con presencia ocasional en oficina. Serás parte de la Gerencia de Arquitectura, colaborando en la definición de la arquitectura empresarial y su evolución ante cambios tecnológicos y de negocio, asegurando alineación con la estrategia corporativa y con estándares de gobernanza.</div>",
-              "benefits": "<div>En BC Tecnología promovemos un ambiente de trabajo colaborativo que valora el compromiso y el aprendizaje constante. Nuestra cultura se orienta al crecimiento profesional a través de la integración y el intercambio de conocimientos entre equipos.</div><div>La modalidad híbrida que ofrecemos, ubicada en Las Condes, permite combinar la flexibilidad del trabajo remoto con la colaboración presencial, facilitando un mejor equilibrio y dinamismo laboral.</div><div>Participarás en proyectos innovadores con clientes de alto nivel y sectores diversos, en un entorno que fomenta la inclusión, el respeto y el desarrollo técnico y profesional.</div>",
-              "web": "http://www.bctecnologia.com",
-              "twitter": "",
-              "github": "",
-              "facebook": "",
-              "angellist": "",
-              "country": "CL",
-              "response_time_in_days": {
-                "min": 5,
-                "max": 19
-              },
-              "logo": "https://getonbrd-prod.s3.amazonaws.com/uploads/users/logo/9458/Copia_de_logo.png"
+              "name": "Impetuous Frog Sandbox",
+              "description": "We deliver the best scalable cloud services with a smile.",
+              "long_description": "We encourage transparency and practicing a mature approach to the work-place. Work/Life harmony is an important part of our organization - we believe you bring your best to work when you practice self care (whatever that looks like for you). We come from 12 countries and 14 states; a collection of talented humans rich in diverse backgrounds, lifestyles and cultures. Twice a year we meet up somewhere around the world to spend time with one another.",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": null,
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/1042398309/goodwaves.png"
             }
           }
         }
       },
       "links": {
-        "public_url": "https://www.getonbrd.com/jobs/desarrollador-full-stack-java-net-bc-tecnologia-santiago"
+        "public_url": "https://sandbox.getonbrd.dev/jobs/desarrollador-a-frontend-react-impetuous-frog-sandbox-bogota"
       }
     },
     {
-      "id": "desarrollador-full-stack-bc-tecnologia-remote-58ae",
+      "id": "desarrollador-a-full-stack-semi-senior-impetuous-frog-sandbox-santiago-dbdc",
       "type": "job",
       "attributes": {
-        "title": "Desarrollador Full-Stack",
-        "description_headline": "Requisitos",
-        "description": "<ul><li>Formación profesional universitaria en Ingeniería Civil, Ingeniería de Ejecución o carrera relacionada al área TI.</li><li>Al menos 2 años de experiencia en desarrollo de software.</li><li>Experiencia en desarrollo Full Stack.</li><li>Manejo de JavaScript, Node.js y Angular.</li><li>Experiencia con Java y Spring Boot.</li><li>Conocimientos de HTML y CSS.</li><li>Experiencia trabajando con PostgreSQL.</li><li>Conocimiento de APIs REST y su aplicación práctica.</li><li>Experiencia desarrollando microservicios con Node.js / Express.</li><li>Conocimientos de programación orientada a objetos.</li><li>Experiencia realizando pruebas unitarias y de integración.</li><li>Conocimientos de desarrollo web responsive.</li><li>Experiencia con metodologías ágiles, idealmente Scrum.</li></ul>",
-        "projects": "<p>En BC Tecnología nos encontramos en búsqueda de un/a Desarrollador/a Full Stack para integrarse a un proyecto tecnológico orientado al desarrollo, evolución y continuidad operacional de soluciones TI.</p><p>Buscamos un profesional con experiencia tanto en Frontend como Backend, capaz de analizar requerimientos, desarrollar nuevas funcionalidades, mantener sistemas existentes y asegurar la calidad de las soluciones implementadas.</p>",
-        "functions_headline": "Principales funciones",
-        "functions": "<ul><li>Crear y modificar componentes de software asociados a mejoras, automatizaciones y nuevos requerimientos.</li><li>Desarrollar funcionalidades tanto Frontend como Backend.</li><li>Diseñar y desarrollar soluciones eficientes, escalables y mantenibles.</li><li>Desarrollar APIs, BFF y microservicios.</li><li>Realizar y mantener pruebas unitarias e integrales.</li><li>Validar las soluciones desarrolladas en los distintos ambientes.</li><li>Corregir defectos o incidencias detectadas durante las pruebas QA.</li><li>Participar activamente en cada sprint, asegurando entregables con calidad y potencialmente desplegables a producción.</li><li>Aplicar buenas prácticas de programación y estándares definidos por arquitectura y liderazgo técnico.</li><li>Participar en la mejora continua de las soluciones y procesos de desarrollo.</li><li>Colaborar con Product Owner, QA, arquitectura y equipos técnicos.</li></ul>",
-        "benefits_headline": "",
+        "title": "Desarrollador/a Full-Stack Semi Senior",
+        "description_headline": null,
+        "description": "<p dir=\"ltr\">Buscamos un/a Desarrollador/a Full Stack Semi Senior para integrarse a nuestro equipo de ingeniería en Santiago. Participarás en el diseño, desarrollo y mantención de aplicaciones web para clientes del sector financiero y retail, trabajando en células ágiles junto a QA, diseño y product owners.</p><p dir=\"ltr\">El cargo es de jornada completa, modalidad híbrida (3 días presenciales en oficina, 2 remotos), con contrato indefinido tras un período inicial a plazo fijo de 3 meses. La jornada es de 40 horas semanales distribuidas de lunes a viernes, conforme al Código del Trabajo.</p><p dir=\"ltr\">Ofrecemos incorporación a proyectos de alto impacto tecnológico, plan de capacitación continua y acompañamiento de un mentor técnico durante los primeros meses.</p>",
+        "projects": "<p>Desarrollar y mantener funcionalidades de frontend y backend según los requerimientos del producto.<br>Escribir pruebas unitarias e integrarlas al pipeline de CI.<br>Participar en refinamiento, estimaciones y revisiones de código del equipo.<br>Documentar los componentes desarrollados y apoyar los despliegues a ambientes productivos.</p>",
+        "functions_headline": null,
+        "functions": "<p dir=\"ltr\">3 años de experiencia en desarrollo web full stack</p><p dir=\"ltr\">Título técnico o profesional en informática, ejecución en computación, ingeniería civil en informática o carrera afín.<br>Dominio de JavaScript/TypeScript, React y Node.js.<br>Experiencia con bases de datos relacionales (PostgreSQL) y control de versiones con Git.<br>Conocimientos de integración continua y pruebas automatizadas.<br>Deseable: experiencia con Python, Docker o servicios cloud (AWS/GCP).</p>",
+        "benefits_headline": null,
         "benefits": "",
-        "desirable_headline": "Conocimientos adicionales valorados",
-        "desirable": "<ul><li>Experiencia con AWS o Microsoft Azure.</li><li>Manejo de pipelines CI/CD.</li><li>Experiencia técnica en gestión de proyectos o liderazgo de equipos de desarrollo.</li><li>Conocimientos en arquitectura de software.</li><li>Experiencia en ambientes de alta disponibilidad y continuidad operacional.</li><li>Ideal experiencia con Adobe Experience Manager (AEM).</li></ul>",
-        "remote": true,
-        "remote_modality": "remote_local",
-        "remote_zone": null,
-        "countries": ["Remote"],
-        "lang": "lang_not_specified",
-        "category_name": "Programming",
-        "perks": [],
-        "min_salary": 1900,
-        "max_salary": 2000,
-        "published_at": 1796162111,
-        "response_time_in_days": {
-          "min": null,
-          "max": null
-        },
-        "applications_count": 111,
-        "location_regions": {
-          "data": []
-        },
-        "location_tenants": {
-          "data": [
-            {
-              "id": "chile",
-              "type": "country",
-              "attributes": {
-                "name": "Chile"
-              }
-            }
-          ]
-        },
-        "location_cities": {
-          "data": []
-        },
-        "modality": {
-          "data": {
-            "id": "1",
-            "type": "modality",
-            "attributes": {
-              "name": "Full time",
-              "locale_key": "full_time"
-            }
-          }
-        },
-        "seniority": {
-          "data": {
-            "id": "3",
-            "type": "seniority",
-            "attributes": {
-              "name": "Semi Senior",
-              "locale_key": "semi_senior"
-            }
-          }
-        },
-        "tags": {
-          "data": [
-            {
-              "id": "javascript",
-              "type": "tag",
-              "attributes": {
-                "name": "JavaScript",
-                "keywords": "EcmaScript, ES6, ES8, Java Script, React, Vue, Angular, Backbone, Marionette, Ember, Node, Node.js, Nodejs, JS, JavaScript Vanilla, JScript.net"
-              }
-            },
-            {
-              "id": "java",
-              "type": "tag",
-              "attributes": {
-                "name": "Java",
-                "keywords": "RxJava, Kafka, Spring Boot, Mockito, Java (Backend), Java 8+, Java 11, Java 17, Java 21, Java SE"
-              }
-            },
-            {
-              "id": "postgresql",
-              "type": "tag",
-              "attributes": {
-                "name": "PostgreSQL",
-                "keywords": "postgres, psql, postgre, Postgres, Postgres SQL, POSGRESQL, Postgres Extensions, PostgreSQL PL/pgSQL, PostgreSQL Queries, PostgreSQL Optimization, PostGIS, PL/pgSQL, PLpgSQL"
-              }
-            },
-            {
-              "id": "node-js",
-              "type": "tag",
-              "attributes": {
-                "name": "Node.js",
-                "keywords": "NodeJS, Node, Jade, Express, Sails.js, Koa, Express.js, MERN, Node Frameworks, Node WebKit, NW.js"
-              }
-            },
-            {
-              "id": "angularjs",
-              "type": "tag",
-              "attributes": {
-                "name": "Angular",
-                "keywords": "Angular, Angular.js, Angular 1, AngularUI, AngularJS, Angular 11, Angular 12"
-              }
-            },
-            {
-              "id": "microservices",
-              "type": "tag",
-              "attributes": {
-                "name": "Microservices",
-                "keywords": "Microservicios, Microservices APIs, Micro Services, Microservice Architecture, Microservices Architectures, Micro-services Architecture, Microservices Architecture, Microservice"
-              }
-            },
-            {
-              "id": "spring-boot",
-              "type": "tag",
-              "attributes": {
-                "name": "Spring Boot",
-                "keywords": "Springboot, SpringBoot, Spring Boot Test, Java Spring Boot"
-              }
-            },
-            {
-              "id": "integration-testing",
-              "type": "tag",
-              "attributes": {
-                "name": "Integration Testing",
-                "keywords": "Integration Tests, Installation Testing, Integrated Testing, Integrity, Integrity Testing, Interaction Testing, Interface Testing"
-              }
-            },
-            {
-              "id": "unit-testing",
-              "type": "tag",
-              "attributes": {
-                "name": "Unit Testing",
-                "keywords": "Unit Test Automation, Unit Test Scripts, Unit Test"
-              }
-            }
-          ]
-        },
-        "company": {
-          "data": {
-            "id": "bctecnologia",
-            "type": "company",
-            "attributes": {
-              "name": "BC Tecnología",
-              "description": "Somos una consultora de TI con personal experto en diferentes áreas de tecnología.",
-              "long_description": "<p>Somos una consultora de Servicios IT. Administramos portafolio, desarrollamos proyectos, realizamos outsourcing y selección de profesionales.</p><p>Creamos equipos de trabajos ágiles para áreas de Infraestructura Tecnología, Desarrollo de Software y Unidades de Negocio, en clientes de servicios financieros, seguros, retail y gobierno.</p><p>Desde hace 6 años diseñamos soluciones acorde a las necesidades de nuestros clientes. Nuestras principales áreas de negocio son:</p><p>- Consultoría y diseño de soluciones.<br>- Formación de equipos de trabajo, outsourcing de personal.<br>- Desarrollo de proyectos.<br>- Servicios de soporte y administración IT </p><p>Tenemos un enfoque claro en el cliente, metodologías ágiles, cambio organizacional y desarrollo de productos. </p>",
-              "projects": "<div>En BC Tecnología gestionamos portafolios, desarrollamos proyectos y ofrecemos servicios de outsourcing y selección de profesionales para clientes de sectores como servicios financieros, seguros, retail y gobierno. Participarás en iniciativas estratégicas de transformación digital para LATAM Airlines, una organización líder en la industria aeronáutica, en un entorno que combina trabajo remoto con presencia ocasional en oficina. Serás parte de la Gerencia de Arquitectura, colaborando en la definición de la arquitectura empresarial y su evolución ante cambios tecnológicos y de negocio, asegurando alineación con la estrategia corporativa y con estándares de gobernanza.</div>",
-              "benefits": "<div>En BC Tecnología promovemos un ambiente de trabajo colaborativo que valora el compromiso y el aprendizaje constante. Nuestra cultura se orienta al crecimiento profesional a través de la integración y el intercambio de conocimientos entre equipos.</div><div>La modalidad híbrida que ofrecemos, ubicada en Las Condes, permite combinar la flexibilidad del trabajo remoto con la colaboración presencial, facilitando un mejor equilibrio y dinamismo laboral.</div><div>Participarás en proyectos innovadores con clientes de alto nivel y sectores diversos, en un entorno que fomenta la inclusión, el respeto y el desarrollo técnico y profesional.</div>",
-              "web": "http://www.bctecnologia.com",
-              "twitter": "",
-              "github": "",
-              "facebook": "",
-              "angellist": "",
-              "country": "CL",
-              "response_time_in_days": {
-                "min": 5,
-                "max": 19
-              },
-              "logo": "https://getonbrd-prod.s3.amazonaws.com/uploads/users/logo/9458/Copia_de_logo.png"
-            }
-          }
-        }
-      },
-      "links": {
-        "public_url": "https://www.getonbrd.com/jobs/desarrollador-full-stack-bc-tecnologia-remote-58ae"
-      }
-    },
-    {
-      "id": "tech-lead-grupo-mariposa-remote-ff58",
-      "type": "job",
-      "attributes": {
-        "title": "Tech Lead",
-        "description_headline": "Requisitos del perfil",
-        "description": "<div>Buscamos un profesional con experiencia senior en al menos una de las competencias técnicas (backend o frontend). El candidato deberá contar con experiencia probada en liderar equipos técnicos y habilidades para coordinar con diversas áreas involucradas en el desarrollo de software.</div><div>El stack tecnológico utilizado por la compañía incluye:</div><ul><li>Backend: Java, Golang, Node.js</li><li>Bases de datos: MongoDB, Couchbase</li><li>Frontend: Angular, Flutter</li></ul><div>Además, debe poseer habilidades blandas como liderazgo, comunicación efectiva, capacidad para motivar y facilitar el trabajo en equipo, así como un enfoque hacia la mejora continua y solución proactiva de problemas.</div>",
-        "projects": "<div><strong>Global Mobility Apex, S.A.</strong> es una corporación multinacional de bebidas y alimentos fundada en 1885, con presencia en más de 14 países y más de 15,000 colaboradores. Nuestro portafolio de bebidas es el más amplio de la región, con socios estratégicos como PepsiCo y AB InBev. En los últimos años hemos impulsado una expansión global, estructurándonos en cuatro unidades de negocio: apex (transformación), cbc (distribución), beliv (innovación en bebidas) y bia (alimentos). Buscamos talentos para acompañar nuestra estrategia de crecimiento y liderar iniciativas tecnológicas que soporten nuestra misión de entregar valor y alegría a nuestros clientes y comunidades.</div>",
-        "functions_headline": "Responsabilidades principales",
-        "functions": "<ul><li>Liderar un equipo multidisciplinario que incluye perfiles de backend, frontend y data.</li><li>Coordinar y colaborar con equipos de Cloud, Delivery y QA para asegurar la calidad y la entrega oportuna de los proyectos.</li><li>Servir como guía y puente entre los equipos de producto y desarrollo, facilitando la comunicación y alineación estratégica.</li><li>Participar activamente en el diseño y construcción de soluciones de alto nivel con enfoque en resiliencia y alta disponibilidad.</li><li>Mantener motivado al equipo y actuar como facilitador de procesos para promover un ambiente de trabajo positivo y eficiente.</li></ul>",
-        "benefits_headline": "Condiciones",
-        "benefits": "<ul><li>Ambiente de trabajo colaborativo y dinámico.</li><li>Desarrollo profesional continuo y oportunidades de crecimiento.</li><li>Flexibilidad de horarios y equilibrio entre vida laboral y personal.</li></ul>",
-        "desirable_headline": "Habilidades deseables",
-        "desirable": "<div>Se valorará experiencia adicional en manejo de arquitecturas de microservicios, conocimiento avanzado de prácticas de DevOps, experiencia previa en entornos ágiles, y familiaridad con metodologías de aseguramiento de calidad y testing automatizado. También se considera un plus el conocimiento en herramientas de monitoreo y gestión de la observabilidad para garantizar la alta disponibilidad de los sistemas.</div>",
-        "remote": true,
-        "remote_modality": "remote_local",
-        "remote_zone": null,
-        "countries": ["Remote"],
-        "lang": "es",
-        "category_name": "Programming",
-        "perks": ["flexible_hours", "health_coverage"],
-        "min_salary": null,
-        "max_salary": null,
-        "published_at": 1795535105,
-        "response_time_in_days": {
-          "min": 1,
-          "max": 7
-        },
-        "applications_count": 280,
-        "location_regions": {
-          "data": [
-            {
-              "id": "central_america",
-              "type": "region",
-              "attributes": {
-                "name": "Centroamérica"
-              }
-            }
-          ]
-        },
-        "location_tenants": {
-          "data": [
-            {
-              "id": "chile",
-              "type": "country",
-              "attributes": {
-                "name": "Chile"
-              }
-            },
-            {
-              "id": "argentina",
-              "type": "country",
-              "attributes": {
-                "name": "Argentina"
-              }
-            },
-            {
-              "id": "colombia",
-              "type": "country",
-              "attributes": {
-                "name": "Colombia"
-              }
-            },
-            {
-              "id": "ecuador",
-              "type": "country",
-              "attributes": {
-                "name": "Ecuador"
-              }
-            },
-            {
-              "id": "mexico",
-              "type": "country",
-              "attributes": {
-                "name": "Mexico"
-              }
-            }
-          ]
-        },
-        "location_cities": {
-          "data": []
-        },
-        "modality": {
-          "data": {
-            "id": "1",
-            "type": "modality",
-            "attributes": {
-              "name": "Full time",
-              "locale_key": "full_time"
-            }
-          }
-        },
-        "seniority": {
-          "data": {
-            "id": "4",
-            "type": "seniority",
-            "attributes": {
-              "name": "Senior",
-              "locale_key": "senior"
-            }
-          }
-        },
-        "tags": {
-          "data": [
-            {
-              "id": "java",
-              "type": "tag",
-              "attributes": {
-                "name": "Java",
-                "keywords": "RxJava, Kafka, Spring Boot, Mockito, Java (Backend), Java 8+, Java 11, Java 17, Java 21, Java SE"
-              }
-            },
-            {
-              "id": "node-js",
-              "type": "tag",
-              "attributes": {
-                "name": "Node.js",
-                "keywords": "NodeJS, Node, Jade, Express, Sails.js, Koa, Express.js, MERN, Node Frameworks, Node WebKit, NW.js"
-              }
-            },
-            {
-              "id": "go",
-              "type": "tag",
-              "attributes": {
-                "name": "Go",
-                "keywords": "Golang, Go Chi, Echo, Gin, Godep, Go, Go Frameworks, Go Modules, Go High Level, GoInstant"
-              }
-            },
-            {
-              "id": "angularjs",
-              "type": "tag",
-              "attributes": {
-                "name": "Angular",
-                "keywords": "Angular, Angular.js, Angular 1, AngularUI, AngularJS, Angular 11, Angular 12"
-              }
-            },
-            {
-              "id": "mongodb",
-              "type": "tag",
-              "attributes": {
-                "name": "MongoDB",
-                "keywords": "Mongo, MERN, Mongo Atlas, MongoDB Atlas, MongoDB Realm, MongoDB Stitch, Mongo API, Mongo Aggregate, Mongoose ORM, Mongoengine, Mongoose, MongooseOS"
-              }
-            },
-            {
-              "id": "flutter",
-              "type": "tag",
-              "attributes": {
-                "name": "Flutter",
-                "keywords": "Flutter, Fluter, Flute, Fluterr, Flutter Framework, Flutter SDK, Flutter Channels, Flutter Desktop, Flutter Integration Test, Flutter Testing, FlutterFlow"
-              }
-            },
-            {
-              "id": "team-management",
-              "type": "tag",
-              "attributes": {
-                "name": "Team Management",
-                "keywords": "Teams Management, Team Management 3.0"
-              }
-            },
-            {
-              "id": "frontend-development",
-              "type": "tag",
-              "attributes": {
-                "name": "Frontend Development",
-                "keywords": null
-              }
-            },
-            {
-              "id": "backend-development",
-              "type": "tag",
-              "attributes": {
-                "name": "Backend Development",
-                "keywords": null
-              }
-            },
-            {
-              "id": "couchbase",
-              "type": "tag",
-              "attributes": {
-                "name": "Couchbase",
-                "keywords": null
-              }
-            }
-          ]
-        },
-        "company": {
-          "data": {
-            "id": "grupo-mariposa",
-            "type": "company",
-            "attributes": {
-              "name": "Grupo Mariposa",
-              "description": "Somos una corporación multinacional de bebidas y alimentos fundada en 1885 con operaciones en más 14 países, con más de 15,000 colaboradores.",
-              "long_description": "<p>Somos una corporación multinacional de bebidas y alimentos fundada en 1885 con operaciones en más 14 países, con más de 15,000 colaboradores. Tenemos el portafolio de bebidas más grande de la región, y contamos con socios estratégicos como PepsiCo y AB InBev. El último año hemos tenido una expansión a nivel global que nos ha llevado a dividirnos en 4 unidades de negocio: apex (transformación), cbc (distribución), beliv (innovación en bebidas) y bia (alimentos); y como parte de nuestra estrategia dinámica de expansión y crecimiento requerimos talentos para unirse a nuestra corporación.</p><p>Queremos que el mejor talento del mundo sea parte de nuestros sueños. Queremos que trabajando con nosotros compartas nuestros anhelos, los hagas tuyos y logres lo que tú también deseas. ¿Te interesa?</p><p><strong>Busca la oportunidad perfecta para ti y acompáñanos a llevar alegría y desarrollo cada vez más lejos.</strong></p>",
-              "projects": "<p><strong>Sobre la empresa<br></strong><br></p><p>Grupo Mariposa es una corporación multinacional de bebidas y alimentos, fundada en 1885, con operaciones en más de 14 países y más de 15,000 colaboradores. Contamos con el portafolio de bebidas más grande de la región y alianzas estratégicas con PepsiCo y AB InBev. Nos organizamos en 4 unidades de negocio: apex (transformación), cbc (distribución), beliv (innovación en bebidas) y bia (alimentos). Buscamos talentos que se sumen a nuestra estrategia de expansión y crecimiento, compartiendo nuestros anhelos y aportando su visión para lograr grandes resultados.</p><p>Buscamos el \"Data Engineering Lead\" que lidere la plataforma de datos corporativa en un entorno multi-cloud, con foco en Azure y soporte en Google Cloud Platform (GCP). Este rol define, lidera y escala la estrategia de ingeniería de datos para la región, garantizando una plataforma robusta, gobernada y escalable para analítica avanzada, BI y productos digitales en múltiples países.</p>",
-              "benefits": "<ul><li>Ambiente de trabajo colaborativo y dinámico.</li><li>Desarrollo profesional continuo y oportunidades de crecimiento.</li><li>Flexibilidad de horarios y equilibrio entre vida laboral y personal.</li></ul>",
-              "web": "https://grupomariposa.com/",
-              "twitter": "",
-              "github": "ApexDigitalM5/dashboard",
-              "facebook": "",
-              "angellist": "",
-              "country": "GT",
-              "response_time_in_days": {
-                "min": 7,
-                "max": 21
-              },
-              "logo": "https://getonbrd-prod.s3.amazonaws.com/uploads/users/logo/12414/logo_grupo_mariposa.png"
-            }
-          }
-        }
-      },
-      "links": {
-        "public_url": "https://www.getonbrd.com/jobs/tech-lead-grupo-mariposa-remote-ff58"
-      }
-    },
-    {
-      "id": "desarrollador-full-stack-junior-python-django-react-magnet-santiago",
-      "type": "job",
-      "attributes": {
-        "title": "Desarrollador Full-Stack Junior (Python, Django, React)",
-        "description_headline": "Requisitos mínimos",
-        "description": "<ul><li>Entre 0 y 2 años de experiencia en desarrollo web. También consideramos recién egresados/as con proyectos propios, portafolio sólido o prácticas profesionales relevantes.</li><li>Formación en Ingeniería Civil Informática, Ingeniería en Ejecución Informática, Analista Programador o carreras afines.</li><li>Conocimientos de HTML, CSS y JavaScript/TypeScript.</li><li>Conocimientos de lógica de programación y fundamentos de desarrollo web.</li><li>Manejo de Git para control de versiones.</li><li>Experiencia o conocimientos en algún framework de desarrollo web, como Django o NestJS.</li></ul>",
-        "projects": "<p>Magnet es una empresa de ingeniería enfocada en usar software para entregar soluciones de alta calidad a los problemas de nuestros clientes. Nos gusta entender sus procesos y su negocio para así entregarles el máximo valor posible.</p><p>Hace 14 años comenzamos desarrollando pequeñas plataformas de software, pero hoy trabajamos en grandes proyectos, como gestionar las limitaciones operacionales de una aerolínea completa o digitalizar el proceso de migraciones de un país.</p><p>Si bien somos bastante exigentes en términos técnicos, ya que tenemos un gran enfoque en la ingeniería, también nos dedicamos a pasarlo bien cada vez que podemos. En ese sentido, nos esforzamos muchísimo en tener una cultura abierta, que le permita a todas/os crecer profesionalmente y sentirse bien en su trabajo, no solo porque entendemos que entregar productos de calidad está directamente relacionado a un equipo feliz, sino porque ese es el tipo de empresa que decidimos formar.</p>",
-        "functions_headline": "Propósito del cargo",
-        "functions": "<p>¡Estamos en búsqueda de un/a <strong>Desarrollador/a Web Fullstack Junior</strong> para sumarse al equipo de <strong>Innovación y Desarrollo</strong>!</p><p>Buscamos a alguien con ganas de aprender, experimentar y participar en la construcción de soluciones tecnológicas desde cero. Serás parte de un equipo enfocado en desarrollar aplicaciones web que respondan a necesidades del negocio, trabajando tanto en el frontend como en el backend.</p><p>Tu rol será desarrollar, probar y mantener aplicaciones web de extremo a extremo, integrando APIs y servicios en la nube, y contribuyendo a la mejora continua de los procesos de desarrollo, siempre con foco en entregar soluciones de valor.</p><p>Si bien esperamos que siempre tengas una opinión sobre cómo debe ser la solución que implementas, siempre podrás apoyarte en nuestro equipo (y particularmente en devs con más experiencia y seniority) para intercambiar ideas, obtener guía en el aprendizaje y apoyo en el diseño de la arquitectura de la solución.</p><p><strong>Responsabilidades y habilidades</strong></p><ul><li>Desarrollar, probar y mantener aplicaciones web, tanto en el frontend como en el backend.</li><li>Construir e integrar APIs y servicios externos.</li><li>Colaborar con distintas áreas del negocio para comprender sus necesidades y desarrollar soluciones que aporten valor.</li><li>Participar en la mejora continua de los procesos de desarrollo, con foco en la calidad y el delivery.</li><li>Contribuir a la construcción de soluciones tecnológicas desde cero.</li></ul>",
-        "benefits_headline": "Beneficios",
-        "benefits": "<p>Nos esforzamos en crear un ambiente de trabajo y una cultura que potencie a nuestro equipo. Tenemos una organización horizontal en la que hay espacio para el aporte de todos al tomar decisiones. Fomentamos una cultura abierta para tener feedback constante por parte del equipo y así mejorar cuando nos equivocamos.</p><p>Celebramos los cumpleaños y planificamos actividades de encuentro de equipo durante el año. También el equipo ha creado varios \"clubes secretos\" que organizan actividades por su cuenta (after office, salidas al cine, etc).</p><p><strong>Además:</strong></p><ul><li>Seguro complementario de salud, vida, dental y catastrófico.</li><li>Descuentos en farmacias, clínicas dentales y convenios con instituciones.</li><li>Espacios de capacitación, con acceso a cursos y material.</li><li>Inducciones para asumir tus responsabilidades.</li><li>Soporte práctico y teórico, al cual podrás acudir en cualquier momento.</li><li>Actividades anuales, como el aniversario, fiestas patrias y el paseíto de fin de año.</li></ul>",
-        "desirable_headline": "Requisitos opcionales",
-        "desirable": "<ul><li>Back-end: Conocimientos de Python y Django o Django REST Framework.</li><li>Front-end: Conocimientos de React.</li><li>Cloud / Infraestructura: Nociones de Google Cloud Platform (GCP) o experiencia realizando despliegues en la nube.</li><li>Bases de Datos: Manejo de bases de datos SQL (PostgreSQL, MySQL) o NoSQL.</li></ul>",
+        "desirable_headline": null,
+        "desirable": "",
         "remote": false,
         "remote_modality": "no_remote",
         "remote_zone": null,
         "countries": ["Chile"],
-        "lang": "es",
+        "lang": "lang_not_specified",
         "category_name": "Programming",
-        "perks": [
-          "internal_talks",
-          "life_insurance",
-          "paid_sick_days",
-          "digital_library",
-          "health_coverage",
-          "company_retreats",
-          "computer_repairs",
-          "dental_insurance",
-          "computer_provided",
-          "personal_coaching",
-          "shopping_discounts"
-        ],
-        "min_salary": 1600,
-        "max_salary": 1900,
-        "published_at": 1795469057,
-        "response_time_in_days": {
-          "min": 0,
-          "max": 2
-        },
-        "applications_count": 524,
-        "location_regions": {
-          "data": []
-        },
-        "location_tenants": {
-          "data": []
-        },
+        "perks": [],
+        "min_salary": null,
+        "max_salary": null,
+        "published_at": 1789673754,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 0,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
         "location_cities": {
           "data": [
             {
-              "id": "1",
+              "id": "739950171",
               "type": "tenant_city",
-              "attributes": {
-                "name": "Santiago",
-                "country": "Chile"
-              }
+              "attributes": { "name": "Santiago", "country": "Chile" }
             }
           ]
         },
         "modality": {
           "data": {
-            "id": "1",
+            "id": "356312776",
             "type": "modality",
-            "attributes": {
-              "name": "Full time",
-              "locale_key": "full_time"
-            }
+            "attributes": { "name": "Part time", "locale_key": "part_time" }
           }
         },
         "seniority": {
           "data": {
-            "id": "2",
+            "id": "275357348",
             "type": "seniority",
-            "attributes": {
-              "name": "Junior",
-              "locale_key": "junior"
-            }
+            "attributes": { "name": "Semi Senior", "locale_key": "semi_senior" }
           }
         },
         "tags": {
           "data": [
             {
+              "id": "continuous_integration",
+              "type": "tag",
+              "attributes": { "name": "Continuous Integration", "keywords": null }
+            },
+            { "id": "git", "type": "tag", "attributes": { "name": "Git", "keywords": null } },
+            {
+              "id": "node_js",
+              "type": "tag",
+              "attributes": { "name": "Node.js", "keywords": null }
+            },
+            {
               "id": "javascript",
               "type": "tag",
-              "attributes": {
-                "name": "JavaScript",
-                "keywords": "EcmaScript, ES6, ES8, Java Script, React, Vue, Angular, Backbone, Marionette, Ember, Node, Node.js, Nodejs, JS, JavaScript Vanilla, JScript.net"
-              }
+              "attributes": { "name": "JavaScript", "keywords": null }
             },
             {
-              "id": "html5",
+              "id": "postgresql",
               "type": "tag",
-              "attributes": {
-                "name": "HTML",
-                "keywords": "XHTML, HTML5, HTML5 APIs, HTML5 Animation, HTML5 Boilerplate, HTML5 Canvas, HTML4, HTML/CSS, HTML Custom Elements, HTML Parsing"
-              }
-            },
-            {
-              "id": "css",
-              "type": "tag",
-              "attributes": {
-                "name": "CSS",
-                "keywords": "Bootstrap, OOCSS, CSS3, Sass, Bulma, Flexbox, UI Kit, Materialize, Tailwind, CSS 3, CSS2, CSS 2, CSS4, CSS3 Frameworks, CSS SASS, CSS/SCSS, CSS/SASS"
-              }
-            },
-            {
-              "id": "python",
-              "type": "tag",
-              "attributes": {
-                "name": "Python",
-                "keywords": "Django, Jython, Cheetah, Flask, Jinja2, bottle, itty, NumPy, SciPy, phyton, pyton, Pytohn, Python 2.7, Python 2, Python 3.10, Python 3, Pyhton, Python Automation, Python Script, Python Programming, Python Scripting, Python Testing"
-              }
-            },
-            {
-              "id": "git",
-              "type": "tag",
-              "attributes": {
-                "name": "Git",
-                "keywords": ""
-              }
-            },
-            {
-              "id": "sql",
-              "type": "tag",
-              "attributes": {
-                "name": "SQL",
-                "keywords": "PL SQL, SQLServer, SQL server, SPSQL, SP SQL, SQL Coding, SQL DB2, SQL Oracle, SQL RDMS, SQL400"
-              }
-            },
-            {
-              "id": "django",
-              "type": "tag",
-              "attributes": {
-                "name": "Django",
-                "keywords": "Django Framework, Django CMS, Django ORM, Django Grappelli, Django Integration, Django Rest, Django Rest Framework, Django Template Engine, Django Templates, Python Django"
-              }
-            },
-            {
-              "id": "react",
-              "type": "tag",
-              "attributes": {
-                "name": "React",
-                "keywords": "ReactJS, React-Native, GatsbyJS, react.js, React JS, React.ts, React Web, React 18, React ES6, React Community, React Programming, React.js"
-              }
+              "attributes": { "name": "PostgreSQL", "keywords": null }
             },
             {
               "id": "typescript",
               "type": "tag",
-              "attributes": {
-                "name": "TypeScript",
-                "keywords": "Typesafe"
-              }
-            },
-            {
-              "id": "nestjs",
-              "type": "tag",
-              "attributes": {
-                "name": "NestJS",
-                "keywords": "Nest.js, Nest"
-              }
+              "attributes": { "name": "typescript", "keywords": null }
             }
           ]
         },
         "company": {
           "data": {
-            "id": "magnet",
+            "id": "impetuous-frog-sandbox",
             "type": "company",
             "attributes": {
-              "name": "Magnet",
-              "description": "Magnet es una empresa con más de 9 años de experiencia, dedicada a ofrecer soluciones tecnológicas para problemas empresariales complejos mediante software a medida.",
-              "long_description": "<p>En nuestra trayectoria, hemos desarrollado más de 50 soluciones tecnológicas en diversas áreas, incluyendo instituciones gubernamentales, telecomunicaciones, salud y comercio minorista. Hemos establecido alianzas a largo plazo con más de 30 empresas en Chile. Nuestra especialidad es crear, integrar y mejorar los procesos internos con un enfoque innovador a través de la tecnología digital, ayudándoles a alcanzar sus objetivos y transformando profundamente su desarrollo. Basado en la metodología ágil, el equipo de Magnet está conformado por un grupo de consultores, desarrolladores y diseñadores, capaces de ofrecer soluciones de alta calidad. Confiamos en que nuestro capital humano y experiencia pueden ayudarle a alcanzar el éxito de su empresa.</p>",
-              "projects": "<p>Magnet es una empresa de ingeniería enfocada en usar software para entregar soluciones de alta calidad a los problemas de nuestros clientes. Nos gusta entender sus procesos y su negocio para así entregarles el máximo valor posible.</p><p>Hace 13 años comenzamos desarrollando pequeñas plataformas de software, pero hoy trabajamos en grandes proyectos, como gestionar las limitaciones operacionales de una aerolínea completa o digitalizar el proceso de migraciones de un país.</p><p>Si bien somos bastante exigentes en términos técnicos, ya que tenemos un gran enfoque en la ingeniería, también nos dedicamos a pasarlo bien cada vez que podemos. En ese sentido, nos esforzamos muchísimo en tener una cultura abierta, que le permita a todas/os crecer profesionalmente y sentirse bien en su trabajo, no solo porque entendemos que entregar productos de calidad está directamente relacionado a un equipo feliz, sino porque ese es el tipo de empresa que decidimos formar.</p>",
-              "benefits": "<p>Nos esforzamos en crear un ambiente de trabajo y una cultura que potencie a nuestro equipo. Tenemos una organización horizontal en la que hay espacio para el aporte de todos al tomar decisiones. Fomentamos una cultura abierta para tener feedback constante por parte del equipo y así mejorar cuando nos equivocamos.</p><p>Celebramos los cumpleaños y planificamos actividades de encuentro de equipo durante el año. También el equipo ha creado varios \"clubes secretos\" que organizan actividades por su cuenta (after office, salidas al cine, etc).</p><p><strong>Además:</strong></p><ul><li>Seguro complementario de salud, dental y catastrófico.</li><li>Descuentos en farmacias y convenios con instituciones.</li><li>Espacios de capacitación, con acceso a cursos y material.</li><li>Inducciones para asumir tus responsabilidades.</li><li>Soporte práctico y teórico, al cual podrás acudir en cualquier momento.</li><li>Actividades anuales, como el aniversario y el paseíto de fin de año.</li></ul>",
-              "web": "http://www.magnet.cl",
-              "twitter": "",
-              "github": "",
-              "facebook": "",
-              "angellist": "",
-              "country": "CL",
-              "response_time_in_days": {
-                "min": 5,
-                "max": 15
-              },
-              "logo": "https://getonbrd-prod.s3.amazonaws.com/uploads/users/logo/1517/Logo-200px.jpg"
+              "name": "Impetuous Frog Sandbox",
+              "description": "We deliver the best scalable cloud services with a smile.",
+              "long_description": "We encourage transparency and practicing a mature approach to the work-place. Work/Life harmony is an important part of our organization - we believe you bring your best to work when you practice self care (whatever that looks like for you). We come from 12 countries and 14 states; a collection of talented humans rich in diverse backgrounds, lifestyles and cultures. Twice a year we meet up somewhere around the world to spend time with one another.",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": null,
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/1042398309/goodwaves.png"
             }
           }
         }
       },
       "links": {
-        "public_url": "https://www.getonbrd.com/jobs/desarrollador-full-stack-junior-python-django-react-magnet-santiago"
+        "public_url": "https://sandbox.getonbrd.dev/jobs/desarrollador-a-full-stack-semi-senior-impetuous-frog-sandbox-santiago-dbdc"
+      }
+    },
+    {
+      "id": "desarrollador-a-full-stack-semi-senior-impetuous-frog-sandbox-santiago-396d",
+      "type": "job",
+      "attributes": {
+        "title": "Desarrollador/a Full-Stack Semi Senior",
+        "description_headline": null,
+        "description": "<p dir=\"ltr\">Buscamos un/a Desarrollador/a Full Stack Semi Senior para integrarse a nuestro equipo de ingeniería en Santiago. Participarás en el diseño, desarrollo y mantención de aplicaciones web para clientes del sector financiero y retail, trabajando en células ágiles junto a QA, diseño y product owners.</p><p dir=\"ltr\">El cargo es de jornada completa, modalidad híbrida (3 días presenciales en oficina, 2 remotos), con contrato indefinido tras un período inicial a plazo fijo de 3 meses. La jornada es de 40 horas semanales distribuidas de lunes a viernes, conforme al Código del Trabajo.</p><p dir=\"ltr\">Ofrecemos incorporación a proyectos de alto impacto tecnológico, plan de capacitación continua y acompañamiento de un mentor técnico durante los primeros meses.</p>",
+        "projects": "<p>Desarrollar y mantener funcionalidades de frontend y backend según los requerimientos del producto.<br>Escribir pruebas unitarias e integrarlas al pipeline de CI.<br>Participar en refinamiento, estimaciones y revisiones de código del equipo.<br>Documentar los componentes desarrollados y apoyar los despliegues a ambientes productivos.</p>",
+        "functions_headline": null,
+        "functions": "<p dir=\"ltr\">3 años de experiencia en desarrollo web full stack</p><p dir=\"ltr\">Título técnico o profesional en informática, ejecución en computación, ingeniería civil en informática o carrera afín.<br>Dominio de JavaScript/TypeScript, React y Node.js.<br>Experiencia con bases de datos relacionales (PostgreSQL) y control de versiones con Git.<br>Conocimientos de integración continua y pruebas automatizadas.<br>Deseable: experiencia con Python, Docker o servicios cloud (AWS/GCP).</p>",
+        "benefits_headline": null,
+        "benefits": "",
+        "desirable_headline": null,
+        "desirable": "",
+        "remote": false,
+        "remote_modality": "no_remote",
+        "remote_zone": null,
+        "countries": ["Chile"],
+        "lang": "lang_not_specified",
+        "category_name": "Programming",
+        "perks": [],
+        "min_salary": null,
+        "max_salary": null,
+        "published_at": 1789673753,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 0,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": {
+          "data": [
+            {
+              "id": "739950171",
+              "type": "tenant_city",
+              "attributes": { "name": "Santiago", "country": "Chile" }
+            }
+          ]
+        },
+        "modality": {
+          "data": {
+            "id": "356312776",
+            "type": "modality",
+            "attributes": { "name": "Part time", "locale_key": "part_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "275357348",
+            "type": "seniority",
+            "attributes": { "name": "Semi Senior", "locale_key": "semi_senior" }
+          }
+        },
+        "tags": {
+          "data": [
+            {
+              "id": "continuous_integration",
+              "type": "tag",
+              "attributes": { "name": "Continuous Integration", "keywords": null }
+            },
+            { "id": "git", "type": "tag", "attributes": { "name": "Git", "keywords": null } },
+            {
+              "id": "node_js",
+              "type": "tag",
+              "attributes": { "name": "Node.js", "keywords": null }
+            },
+            {
+              "id": "javascript",
+              "type": "tag",
+              "attributes": { "name": "JavaScript", "keywords": null }
+            },
+            {
+              "id": "postgresql",
+              "type": "tag",
+              "attributes": { "name": "PostgreSQL", "keywords": null }
+            },
+            {
+              "id": "typescript",
+              "type": "tag",
+              "attributes": { "name": "typescript", "keywords": null }
+            }
+          ]
+        },
+        "company": {
+          "data": {
+            "id": "impetuous-frog-sandbox",
+            "type": "company",
+            "attributes": {
+              "name": "Impetuous Frog Sandbox",
+              "description": "We deliver the best scalable cloud services with a smile.",
+              "long_description": "We encourage transparency and practicing a mature approach to the work-place. Work/Life harmony is an important part of our organization - we believe you bring your best to work when you practice self care (whatever that looks like for you). We come from 12 countries and 14 states; a collection of talented humans rich in diverse backgrounds, lifestyles and cultures. Twice a year we meet up somewhere around the world to spend time with one another.",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": null,
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/1042398309/goodwaves.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/desarrollador-a-full-stack-semi-senior-impetuous-frog-sandbox-santiago-396d"
+      }
+    },
+    {
+      "id": "desarrollador-a-full-stack-semi-senior-impetuous-frog-sandbox-santiago-d5fd",
+      "type": "job",
+      "attributes": {
+        "title": "Desarrollador/a Full-Stack Semi Senior",
+        "description_headline": null,
+        "description": "<p dir=\"ltr\">Buscamos un/a Desarrollador/a Full Stack Semi Senior para integrarse a nuestro equipo de ingeniería en Santiago. Participarás en el diseño, desarrollo y mantención de aplicaciones web para clientes del sector financiero y retail, trabajando en células ágiles junto a QA, diseño y product owners.</p><p dir=\"ltr\">El cargo es de jornada completa, modalidad híbrida (3 días presenciales en oficina, 2 remotos), con contrato indefinido tras un período inicial a plazo fijo de 3 meses. La jornada es de 40 horas semanales distribuidas de lunes a viernes, conforme al Código del Trabajo.</p><p dir=\"ltr\">Ofrecemos incorporación a proyectos de alto impacto tecnológico, plan de capacitación continua y acompañamiento de un mentor técnico durante los primeros meses.</p>",
+        "projects": "<p>Desarrollar y mantener funcionalidades de frontend y backend según los requerimientos del producto.<br>Escribir pruebas unitarias e integrarlas al pipeline de CI.<br>Participar en refinamiento, estimaciones y revisiones de código del equipo.<br>Documentar los componentes desarrollados y apoyar los despliegues a ambientes productivos.</p>",
+        "functions_headline": null,
+        "functions": "<p dir=\"ltr\">3 años de experiencia en desarrollo web full stack</p><p dir=\"ltr\">Título técnico o profesional en informática, ejecución en computación, ingeniería civil en informática o carrera afín.<br>Dominio de JavaScript/TypeScript, React y Node.js.<br>Experiencia con bases de datos relacionales (PostgreSQL) y control de versiones con Git.<br>Conocimientos de integración continua y pruebas automatizadas.<br>Deseable: experiencia con Python, Docker o servicios cloud (AWS/GCP).</p>",
+        "benefits_headline": null,
+        "benefits": "",
+        "desirable_headline": null,
+        "desirable": "",
+        "remote": false,
+        "remote_modality": "no_remote",
+        "remote_zone": null,
+        "countries": ["Chile"],
+        "lang": "lang_not_specified",
+        "category_name": "Programming",
+        "perks": [],
+        "min_salary": null,
+        "max_salary": null,
+        "published_at": 1789673218,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 0,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": {
+          "data": [
+            {
+              "id": "739950171",
+              "type": "tenant_city",
+              "attributes": { "name": "Santiago", "country": "Chile" }
+            }
+          ]
+        },
+        "modality": {
+          "data": {
+            "id": "356312776",
+            "type": "modality",
+            "attributes": { "name": "Part time", "locale_key": "part_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "275357348",
+            "type": "seniority",
+            "attributes": { "name": "Semi Senior", "locale_key": "semi_senior" }
+          }
+        },
+        "tags": {
+          "data": [
+            { "id": "git", "type": "tag", "attributes": { "name": "Git", "keywords": null } },
+            {
+              "id": "node_js",
+              "type": "tag",
+              "attributes": { "name": "Node.js", "keywords": null }
+            },
+            {
+              "id": "javascript",
+              "type": "tag",
+              "attributes": { "name": "JavaScript", "keywords": null }
+            },
+            {
+              "id": "postgresql",
+              "type": "tag",
+              "attributes": { "name": "PostgreSQL", "keywords": null }
+            },
+            {
+              "id": "typescript",
+              "type": "tag",
+              "attributes": { "name": "typescript", "keywords": null }
+            }
+          ]
+        },
+        "company": {
+          "data": {
+            "id": "impetuous-frog-sandbox",
+            "type": "company",
+            "attributes": {
+              "name": "Impetuous Frog Sandbox",
+              "description": "We deliver the best scalable cloud services with a smile.",
+              "long_description": "We encourage transparency and practicing a mature approach to the work-place. Work/Life harmony is an important part of our organization - we believe you bring your best to work when you practice self care (whatever that looks like for you). We come from 12 countries and 14 states; a collection of talented humans rich in diverse backgrounds, lifestyles and cultures. Twice a year we meet up somewhere around the world to spend time with one another.",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": null,
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/1042398309/goodwaves.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/desarrollador-a-full-stack-semi-senior-impetuous-frog-sandbox-santiago-d5fd"
+      }
+    },
+    {
+      "id": "desarrollador-a-full-stack-semi-senior-impetuous-frog-sandbox-santiago",
+      "type": "job",
+      "attributes": {
+        "title": "Desarrollador/a Full-Stack Semi Senior",
+        "description_headline": null,
+        "description": "<p dir=\"ltr\">Buscamos un/a Desarrollador/a Full Stack Semi Senior para integrarse a nuestro equipo de ingeniería en Santiago. Participarás en el diseño, desarrollo y mantención de aplicaciones web para clientes del sector financiero y retail, trabajando en células ágiles junto a QA, diseño y product owners.</p><p dir=\"ltr\">El cargo es de jornada completa, modalidad híbrida (3 días presenciales en oficina, 2 remotos), con contrato indefinido tras un período inicial a plazo fijo de 3 meses. La jornada es de 40 horas semanales distribuidas de lunes a viernes, conforme al Código del Trabajo.</p><p dir=\"ltr\">Ofrecemos incorporación a proyectos de alto impacto tecnológico, plan de capacitación continua y acompañamiento de un mentor técnico durante los primeros meses.</p>",
+        "projects": "<p>Desarrollar y mantener funcionalidades de frontend y backend según los requerimientos del producto.<br>Escribir pruebas unitarias e integrarlas al pipeline de CI.<br>Participar en refinamiento, estimaciones y revisiones de código del equipo.<br>Documentar los componentes desarrollados y apoyar los despliegues a ambientes productivos.</p>",
+        "functions_headline": null,
+        "functions": "<p dir=\"ltr\">3 años de experiencia en desarrollo web full stack</p><p dir=\"ltr\">Título técnico o profesional en informática, ejecución en computación, ingeniería civil en informática o carrera afín.<br>Dominio de JavaScript/TypeScript, React y Node.js.<br>Experiencia con bases de datos relacionales (PostgreSQL) y control de versiones con Git.<br>Conocimientos de integración continua y pruebas automatizadas.<br>Deseable: experiencia con Python, Docker o servicios cloud (AWS/GCP).</p>",
+        "benefits_headline": null,
+        "benefits": "",
+        "desirable_headline": null,
+        "desirable": "",
+        "remote": false,
+        "remote_modality": "no_remote",
+        "remote_zone": null,
+        "countries": ["Chile"],
+        "lang": "lang_not_specified",
+        "category_name": "Programming",
+        "perks": [],
+        "min_salary": 200,
+        "max_salary": 300,
+        "published_at": 1789670864,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 0,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": {
+          "data": [
+            {
+              "id": "739950171",
+              "type": "tenant_city",
+              "attributes": { "name": "Santiago", "country": "Chile" }
+            }
+          ]
+        },
+        "modality": {
+          "data": {
+            "id": "712213898",
+            "type": "modality",
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "275357348",
+            "type": "seniority",
+            "attributes": { "name": "Semi Senior", "locale_key": "semi_senior" }
+          }
+        },
+        "tags": {
+          "data": [
+            {
+              "id": "continuous_integration",
+              "type": "tag",
+              "attributes": { "name": "Continuous Integration", "keywords": null }
+            },
+            { "id": "git", "type": "tag", "attributes": { "name": "Git", "keywords": null } },
+            {
+              "id": "node_js",
+              "type": "tag",
+              "attributes": { "name": "Node.js", "keywords": null }
+            },
+            {
+              "id": "javascript",
+              "type": "tag",
+              "attributes": { "name": "JavaScript", "keywords": null }
+            },
+            {
+              "id": "postgresql",
+              "type": "tag",
+              "attributes": { "name": "PostgreSQL", "keywords": null }
+            },
+            {
+              "id": "typescript",
+              "type": "tag",
+              "attributes": { "name": "typescript", "keywords": null }
+            }
+          ]
+        },
+        "company": {
+          "data": {
+            "id": "impetuous-frog-sandbox",
+            "type": "company",
+            "attributes": {
+              "name": "Impetuous Frog Sandbox",
+              "description": "We deliver the best scalable cloud services with a smile.",
+              "long_description": "We encourage transparency and practicing a mature approach to the work-place. Work/Life harmony is an important part of our organization - we believe you bring your best to work when you practice self care (whatever that looks like for you). We come from 12 countries and 14 states; a collection of talented humans rich in diverse backgrounds, lifestyles and cultures. Twice a year we meet up somewhere around the world to spend time with one another.",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.goodwaves.com",
+              "twitter": "goodwaves",
+              "github": "goodwaves",
+              "facebook": null,
+              "angellist": null,
+              "country": "US",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/1042398309/goodwaves.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/desarrollador-a-full-stack-semi-senior-impetuous-frog-sandbox-santiago"
+      }
+    },
+    {
+      "id": "react-js-engineer-techcom-remote",
+      "type": "job",
+      "attributes": {
+        "title": "React/JS Engineer",
+        "description_headline": "Description",
+        "description": "<p>Familiarity with operating systems, such as Windows, Linux, or macOS. An understanding of operating systems is essential for many tech jobs, as it allows the candidate to install, configure, and troubleshoot software and hardware on those systems.</p><p>Experience with software development methodologies, such as Agile or Scrum. These methodologies provide frameworks for organizing and completing software development projects, and familiarity with them is important for ensuring the success of those projects.</p>",
+        "projects": "<p>Our mission is to build the world’s best job. We spend our time thinking about how to give a global workforce complete control of their own work life while automating the hundreds of thousands of man hours which would normally be required to manage people on this scale.</p><p>We want people who are passionate, open, multicultural, friendly, humble and smart to join us and help this fast-growing, award-winning company to revolutionize the tech industry.</p>",
+        "functions_headline": "The role",
+        "functions": "<p>We want you to be an integral part of the small clients team. You'll be able to take a leading role in delivering an excellent web experience to our 1,000+ customers and our thousands of users.</p><p>You will be in charge of working closely with the dev team in order to craft useful solutions. Over time, your role will evolve to oversee all of our operations for our mobile products.</p>",
+        "benefits_headline": "What we offer to you",
+        "benefits": "<ul><li>100% Remote (we believe in trust and autonomy)</li><li>2 x Annual Team Retreats</li><li>Competitive salary</li><li>Medical, Dental with HSA option - 99% premiums paid (<i>US residents</i>)</li></ul><ul><li>Remote work</li><li>Flexible work schedules and good work/life balance</li><li>Competitive pay + equity</li><li>Health &amp; dental insurance</li></ul>",
+        "desirable_headline": "Desirable skills",
+        "desirable": "<ul><li>Contributed open source code related to our tech stack</li><li>Led small project teams building and launching features</li><li>Built B2B SaaS products</li><li>Experience with sales or sales tools</li></ul>",
+        "remote": true,
+        "remote_modality": "remote_local",
+        "remote_zone": null,
+        "countries": ["Remote"],
+        "lang": "lang_not_specified",
+        "category_name": "Programming",
+        "perks": [
+          "pet_friendly",
+          "life_insurance",
+          "speaker_travel",
+          "retirement_plan",
+          "dental_insurance",
+          "commuting_stipend",
+          "personal_coaching",
+          "recreational_areas",
+          "shopping_discounts",
+          "time_for_side_projects"
+        ],
+        "min_salary": 2000,
+        "max_salary": 2600,
+        "published_at": 1774209639,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 0,
+        "location_regions": {
+          "data": [
+            { "id": "south_america", "type": "region", "attributes": { "name": "South America" } }
+          ]
+        },
+        "location_tenants": { "data": [] },
+        "location_cities": { "data": [] },
+        "modality": {
+          "data": {
+            "id": "712213898",
+            "type": "modality",
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "758591768",
+            "type": "seniority",
+            "attributes": { "name": "Senior", "locale_key": "senior" }
+          }
+        },
+        "tags": {
+          "data": [
+            { "id": "agile", "type": "tag", "attributes": { "name": "Agile", "keywords": null } },
+            { "id": "linux", "type": "tag", "attributes": { "name": "Linux", "keywords": null } }
+          ]
+        },
+        "company": {
+          "data": {
+            "id": "techcom",
+            "type": "company",
+            "attributes": {
+              "name": "Techcom",
+              "description": "Somos la compañía de servicios IT número 1 en México.",
+              "long_description": "",
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.techcom.com",
+              "twitter": "techcom",
+              "github": null,
+              "facebook": null,
+              "angellist": null,
+              "country": "MX",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/646281259/techcom.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/react-js-engineer-techcom-remote"
+      }
+    },
+    {
+      "id": "frontend-react-developer-grwing-three-lima",
+      "type": "job",
+      "attributes": {
+        "title": "Front-end React Developer",
+        "description_headline": "Description",
+        "description": "<p>Ability to work well in a team environment and effectively communicate with both technical and non-technical stakeholders. Tech projects often involve collaboration with people from a variety of backgrounds, and the ability to communicate clearly and work well with others is crucial for success.</p><p>Experience with software development methodologies, such as Agile or Scrum. These methodologies provide frameworks for organizing and completing software development projects, and familiarity with them is important for ensuring the success of those projects.</p>",
+        "projects": "<p>We empower our users to build amazing and beautiful content that is displayed on large screens in the education, retail, corporate communications, healthcare and hospitality environments.</p><p>We are a fully remote, 13-person team. We are a life- and family-first company that seeks meaningful experiences outside of work and we endeavour to help our customers do the same.</p>",
+        "functions_headline": "The role",
+        "functions": "<p>You will be in charge of working closely with the dev team in order to craft useful solutions. Over time, your role will evolve to oversee all of our operations for our mobile products.</p><p>We want you to be an integral part of the small clients team. You'll be able to take a leading role in delivering an excellent web experience to our 1,000+ customers and our thousands of users.</p>",
+        "benefits_headline": "What we offer to you",
+        "benefits": "<ul><li>Essential hardware provided, including a laptop<br></li><li>Full training, including safeguarding, health and safety and information security <br></li><li>Staff Employee Assistance Program<br></li></ul><ul><li>100% Remote (we believe in trust and autonomy)</li><li>2 x Annual Team Retreats</li><li>Competitive salary</li><li>Medical, Dental with HSA option - 99% premiums paid (<i>US residents</i>)</li></ul>",
+        "desirable_headline": "Desirable skills",
+        "desirable": "<ul><li>Experience with mobile</li><li>Experience with Objective-C</li><li>Familiarity with agile methodologies is a plus</li><li>Has experience shipping products</li><li>Self-starter with a passion for product development</li></ul><ul><li>Prior history of open source contributions</li><li>Experience working in remote teams</li></ul>",
+        "remote": false,
+        "remote_modality": "hybrid",
+        "remote_zone": null,
+        "countries": ["Peru"],
+        "lang": "lang_not_specified",
+        "category_name": "Programming",
+        "perks": ["relocation", "performance_bonus", "beverages_and_snacks"],
+        "min_salary": 3000,
+        "max_salary": 3500,
+        "published_at": 1774209639,
+        "response_time_in_days": { "min": null, "max": null },
+        "applications_count": 0,
+        "location_regions": { "data": [] },
+        "location_tenants": { "data": [] },
+        "location_cities": {
+          "data": [
+            {
+              "id": "1028924207",
+              "type": "tenant_city",
+              "attributes": { "name": "Lima", "country": "Peru" }
+            }
+          ]
+        },
+        "modality": {
+          "data": {
+            "id": "712213898",
+            "type": "modality",
+            "attributes": { "name": "Full time", "locale_key": "full_time" }
+          }
+        },
+        "seniority": {
+          "data": {
+            "id": "758591768",
+            "type": "seniority",
+            "attributes": { "name": "Senior", "locale_key": "senior" }
+          }
+        },
+        "tags": {
+          "data": [
+            { "id": "agile", "type": "tag", "attributes": { "name": "Agile", "keywords": null } }
+          ]
+        },
+        "company": {
+          "data": {
+            "id": "grwing-three",
+            "type": "company",
+            "attributes": {
+              "name": "Grwing Three",
+              "description": "We revolutionize the payments industry in Peru.",
+              "long_description": null,
+              "projects": null,
+              "benefits": null,
+              "web": "https://www.grwingthree.com",
+              "twitter": null,
+              "github": null,
+              "facebook": null,
+              "angellist": null,
+              "country": "PE",
+              "response_time_in_days": { "min": null, "max": null },
+              "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/892163535/grwing_three.png"
+            }
+          }
+        }
+      },
+      "links": {
+        "public_url": "https://sandbox.getonbrd.dev/jobs/frontend-react-developer-grwing-three-lima"
       }
     }
   ],
-  "meta": {
-    "page": 1,
-    "per_page": 5,
-    "total_pages": 9
-  }
+  "meta": { "page": 1, "per_page": 15, "total_pages": 1 }
 }

@@ -1,153 +1,78 @@
 {
   "data": [
     {
-      "id": "other",
+      "id": null,
       "type": "category",
-      "attributes": {
-        "name": "Other",
-        "dimension": "other"
-      }
-    },
-    {
-      "id": "advertising-media",
-      "type": "category",
-      "attributes": {
-        "name": "Advertising & Media",
-        "dimension": "advertising_media"
-      }
-    },
-    {
-      "id": "operations-management",
-      "type": "category",
-      "attributes": {
-        "name": "Operations / Management",
-        "dimension": "operations"
-      }
+      "attributes": { "name": null, "dimension": "education_coaching" }
     },
     {
       "id": "programming",
       "type": "category",
-      "attributes": {
-        "name": "Programming",
-        "dimension": "programming"
-      }
-    },
-    {
-      "id": "customer-support",
-      "type": "category",
-      "attributes": {
-        "name": "Customer Support",
-        "dimension": "customer_support"
-      }
-    },
-    {
-      "id": "hardware-electronics",
-      "type": "category",
-      "attributes": {
-        "name": "Hardware / Electronics",
-        "dimension": "hardware"
-      }
-    },
-    {
-      "id": "sales",
-      "type": "category",
-      "attributes": {
-        "name": "Sales",
-        "dimension": "sales"
-      }
-    },
-    {
-      "id": "technical-support",
-      "type": "category",
-      "attributes": {
-        "name": "Technical Support",
-        "dimension": "technical_support"
-      }
-    },
-    {
-      "id": "machine-learning-ai",
-      "type": "category",
-      "attributes": {
-        "name": "Machine Learning & AI",
-        "dimension": "machine_learning"
-      }
-    },
-    {
-      "id": "data-science-analytics",
-      "type": "category",
-      "attributes": {
-        "name": "Data Science / Analytics",
-        "dimension": "data_analytics"
-      }
-    },
-    {
-      "id": "innovation-agile",
-      "type": "category",
-      "attributes": {
-        "name": "Innovation & Agile",
-        "dimension": "innovation_agile"
-      }
-    },
-    {
-      "id": "sysadmin-devops-qa",
-      "type": "category",
-      "attributes": {
-        "name": "SysAdmin / DevOps / QA",
-        "dimension": "sysadmin"
-      }
-    },
-    {
-      "id": "education-coaching",
-      "type": "category",
-      "attributes": {
-        "name": "Education & Coaching",
-        "dimension": "education_coaching"
-      }
-    },
-    {
-      "id": "mobile-developer",
-      "type": "category",
-      "attributes": {
-        "name": "Mobile Developer",
-        "dimension": "mobile"
-      }
-    },
-    {
-      "id": "digital-marketing",
-      "type": "category",
-      "attributes": {
-        "name": "Digital Marketing",
-        "dimension": "digital_marketing"
-      }
+      "attributes": { "name": "Programming", "dimension": "programming" }
     },
     {
       "id": "design-ux",
       "type": "category",
-      "attributes": {
-        "name": "Design / UX",
-        "dimension": "design"
-      }
+      "attributes": { "name": "Design / UX", "dimension": "design" }
     },
     {
-      "id": "cybersecurity",
+      "id": "innovation-agile",
       "type": "category",
-      "attributes": {
-        "name": "Cybersecurity",
-        "dimension": "cybersecurity"
-      }
+      "attributes": { "name": "Innovation / Agile", "dimension": "innovation_agile" }
     },
     {
-      "id": "hr",
+      "id": "people-hr",
       "type": "category",
-      "attributes": {
-        "name": "People & HR",
-        "dimension": "hr"
-      }
-    }
+      "attributes": { "name": "People / HR", "dimension": "hr" }
+    },
+    { "id": null, "type": "category", "attributes": { "name": null, "dimension": "hardware" } },
+    {
+      "id": "advertising-media",
+      "type": "category",
+      "attributes": { "name": "Advertising / Media", "dimension": "advertising_media" }
+    },
+    {
+      "id": "mobile-developer",
+      "type": "category",
+      "attributes": { "name": "Mobile Developer", "dimension": "mobile" }
+    },
+    {
+      "id": "data-science-analytics",
+      "type": "category",
+      "attributes": { "name": "Data Science / Analytics", "dimension": "data_analytics" }
+    },
+    {
+      "id": null,
+      "type": "category",
+      "attributes": { "name": null, "dimension": "technical_support" }
+    },
+    {
+      "id": "social-media-support",
+      "type": "category",
+      "attributes": { "name": "Social Media / Support", "dimension": "customer_support" }
+    },
+    {
+      "id": "sysadmin-devops-qa",
+      "type": "category",
+      "attributes": { "name": "SysAdmin / DevOps / QA", "dimension": "sysadmin" }
+    },
+    {
+      "id": "operations-management",
+      "type": "category",
+      "attributes": { "name": "Operations / Management", "dimension": "operations" }
+    },
+    { "id": "sales", "type": "category", "attributes": { "name": "Sales", "dimension": "sales" } },
+    {
+      "id": null,
+      "type": "category",
+      "attributes": { "name": null, "dimension": "machine_learning" }
+    },
+    {
+      "id": "digital-marketing",
+      "type": "category",
+      "attributes": { "name": "Digital Marketing", "dimension": "digital_marketing" }
+    },
+    { "id": null, "type": "category", "attributes": { "name": null, "dimension": "cybersecurity" } }
   ],
-  "meta": {
-    "page": 1,
-    "per_page": 120,
-    "total_pages": 1
-  }
+  "meta": { "page": 1, "per_page": 120, "total_pages": 1 }
 }

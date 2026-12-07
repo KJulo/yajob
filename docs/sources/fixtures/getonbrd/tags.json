@@ -1,49 +1,10 @@
 {
   "data": [
-    {
-      "id": "blogger",
-      "type": "tag",
-      "attributes": {
-        "name": "Blogger",
-        "keywords": null
-      }
-    },
-    {
-      "id": "svn",
-      "type": "tag",
-      "attributes": {
-        "name": "SVN",
-        "keywords": "SVC, SVProgressHUD, Subversion"
-      }
-    },
-    {
-      "id": "phonegap",
-      "type": "tag",
-      "attributes": {
-        "name": "PhoneGap",
-        "keywords": null
-      }
-    },
-    {
-      "id": "cake-php",
-      "type": "tag",
-      "attributes": {
-        "name": "Cake PHP",
-        "keywords": null
-      }
-    },
-    {
-      "id": "ruby-on-rails",
-      "type": "tag",
-      "attributes": {
-        "name": "Ruby on Rails",
-        "keywords": "Bundler, HAML, RoR, Rails, RoR 4+, Ruby on Jets, Rails v4, Rails 4, Rails 5, Rails 6, Rails API, Rails Frontend, Rails Architecture, Rails Action Cable, Rails Asset Pipeline, Rake, Railway"
-      }
-    }
+    { "id": "ux", "type": "tag", "attributes": { "name": "UX", "keywords": null } },
+    { "id": "c", "type": "tag", "attributes": { "name": "C", "keywords": null } },
+    { "id": "c++", "type": "tag", "attributes": { "name": "C++", "keywords": null } },
+    { "id": "blogger", "type": "tag", "attributes": { "name": "Blogger", "keywords": null } },
+    { "id": "seo", "type": "tag", "attributes": { "name": "SEO", "keywords": null } }
   ],
-  "meta": {
-    "page": 1,
-    "per_page": 5,
-    "total_pages": 1078
-  }
+  "meta": { "page": 1, "per_page": 5, "total_pages": 25 }
 }

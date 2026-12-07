@@ -1,24 +1,21 @@
 {
   "data": {
-    "id": "xintec",
+    "id": "parrotbot",
     "type": "company",
     "attributes": {
-      "name": "Xintec",
-      "description": "Expertos en Integración e Innovación Tecnológica. Consultora de tecnología desde 2008, creemos en la innovación, en las relaciones a largo plazo, en las personas y su capacidad de conformar equipos de trabajo para alcanzar grandes objetivos.",
-      "long_description": "<p>Implementamos y desarrollamos soluciones tecnológicas de punta en un ambiente de pasión por lo que se hace, respeto, colaboración y felicidad con el equipo, clientes y proveedores.</p><p>En Xintec creemos y estamos convencidos de que las personas son la base de nuestra organización; es por esto que lo tratamos de reflejar desde la primera entrevista hasta el proceso de salida de cada integrante. Esto es un sello entregado por la visión de sus socios fundadores y por la construcción diaria por parte de cada persona integrante de la empresa.</p>",
-      "projects": "<p>Xintec es una empresa dedicada a proveer servicios de TI desde el año 2008, principalmente abarcamos servicios de desarrollo de software a medida, consultorías de TI e integración de software. Somos partners de Oracle ya que la mayoría de nuestros clientes utilizan plataforma Oracle (middleware + base de datos). Sin perjuicio de lo anterior somos neutrales con respecto a la tecnología y hemos utilizado las más diversas herramientas dependiendo del objetivo perseguido.</p><p>Nuestros clientes pertenecen a Gobierno, Banca, Retail, Salud, TI y otros.</p><p>Creemos fuertemente que el talento de los colaboradores hace la diferencia entre las empresas.</p><p>Actualmente buscamos potenciar una de nuestras células de desarrollo mobile, la cual está operando bajo metodología ágil y con un gran ambiente colaborativo.</p>",
-      "benefits": "<p>Te ofrecemos:</p><ul><li>Aguinaldo (bonificación) de fiestas patrias y navidad.</li><li>Seguro de salud complementario, vida y catastrófico.</li><li>Caja de compensación Los Andes.</li><li>Posibilidad de capacitación vinculada a las necesidades de la empresa.</li><li>Bono de colación (almuerzo).</li><li>Bono de vacaciones</li></ul>",
-      "web": "http://www.xintec.cl",
-      "twitter": "",
-      "github": "",
-      "facebook": "",
-      "angellist": "",
+      "name": "ParrotBot",
+      "description": "Software de chatbots e interfaces conversacionales para la industria del turismo.",
+      "long_description": "",
+      "projects": null,
+      "benefits": null,
+      "web": "https://www.parrotbot.com",
+      "twitter": null,
+      "github": null,
+      "facebook": null,
+      "angellist": null,
       "country": "CL",
-      "response_time_in_days": {
-        "min": 8,
-        "max": 18
-      },
-      "logo": "https://getonbrd-prod.s3.amazonaws.com/uploads/users/logo/3916/logo_pq.gif"
+      "response_time_in_days": { "min": null, "max": null },
+      "logo": "https://getonbrd-staging.s3.amazonaws.com/uploads/users/logo/915869890/parrotbot.png"
     }
   }
 }

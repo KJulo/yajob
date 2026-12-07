@@ -1,41 +1,25 @@
 {
   "data": [
     {
-      "id": "1",
+      "id": "712213898",
       "type": "modality",
-      "attributes": {
-        "name": "Full time",
-        "locale_key": "full_time"
-      }
+      "attributes": { "name": "Full time", "locale_key": "full_time" }
     },
     {
-      "id": "2",
+      "id": "356312776",
       "type": "modality",
-      "attributes": {
-        "name": "Part time",
-        "locale_key": "part_time"
-      }
+      "attributes": { "name": "Part time", "locale_key": "part_time" }
     },
     {
-      "id": "3",
+      "id": "145475190",
       "type": "modality",
-      "attributes": {
-        "name": "Freelance",
-        "locale_key": "freelance"
-      }
+      "attributes": { "name": "Freelance", "locale_key": "freelance" }
     },
     {
-      "id": "4",
+      "id": "282177548",
       "type": "modality",
-      "attributes": {
-        "name": "Práctica/Internship",
-        "locale_key": "internship"
-      }
+      "attributes": { "name": "Internship", "locale_key": "internship" }
     }
   ],
-  "meta": {
-    "page": 1,
-    "per_page": 120,
-    "total_pages": 1
-  }
+  "meta": { "page": 1, "per_page": 120, "total_pages": 1 }
 }
