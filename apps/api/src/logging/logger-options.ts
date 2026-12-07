@@ -15,11 +15,12 @@ export function createLoggerOptions(env: Pick<Env, 'NODE_ENV' | 'LOG_LEVEL'>): P
     pinoHttp: {
       level: env.LOG_LEVEL,
       redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
-      // Failed requests are logged at error and the rest at info, except successful health checks:
-      // container healthchecks poll them, so they go to debug instead of flooding the logs.
+      // Failed requests are logged at error and the rest at info, except successful (2xx) health
+      // checks: container healthchecks poll them, so they go to debug instead of flooding the logs.
       customLogLevel: (req, res, error) => {
         if (error !== undefined || res.statusCode >= 500) return 'error';
-        if (req.method === 'GET' && req.url?.split('?')[0] === HEALTH_PATH) return 'debug';
+        const isHealthCheck = req.method === 'GET' && req.url?.split('?')[0] === HEALTH_PATH;
+        if (isHealthCheck && res.statusCode >= 200 && res.statusCode < 300) return 'debug';
         return 'info';
       },
       ...(pretty && {
