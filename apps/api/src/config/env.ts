@@ -2,6 +2,103 @@ import { type JobSource, JobSourceSchema } from '@yajob/shared';
 import { z } from 'zod';
 
 import { DEFAULT_DATABASE_URL, sqliteUrlProblem } from './database-url.js';
+import {
+  HONEST_USER_AGENT,
+  MAX_HTTP_DELAY_MS,
+  SOURCE_KEY,
+  sourcePolicyPresetSchema,
+} from './http-schemas.js';
+
+/**
+ * Parses a non-empty numeric string so blank or whitespace-only env vars (such as
+ * `HTTP_MIN_INTERVAL_MS=""`) are rejected instead of coercing to `0` via `Number("")`.
+ */
+function parseEnvNumber(value: unknown): unknown {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed === '') return Number.NaN;
+    return Number(trimmed);
+  }
+  return value;
+}
+
+/** A whole number of milliseconds, read from a non-empty string. */
+function milliseconds(defaultValue: number) {
+  return z
+    .preprocess(
+      parseEnvNumber,
+      z
+        .number({ error: 'Must be a whole number of milliseconds' })
+        .int()
+        .min(0)
+        .max(MAX_HTTP_DELAY_MS),
+    )
+    .default(defaultValue);
+}
+
+/** A whole number within `[min, max]`, read from a non-empty string. */
+function wholeNumber(defaultValue: number, min: number, max: number) {
+  return z
+    .preprocess(
+      parseEnvNumber,
+      z.number({ error: 'Must be a whole number' }).int().min(min).max(max),
+    )
+    .default(defaultValue);
+}
+
+/** HTTP statuses the client may retry: `429` and `5xx`. Other `4xx` are never retried. */
+const retryStatuses = z
+  .string()
+  .transform((value, context) => {
+    const statuses = value
+      .split(',')
+      .map((part) => part.trim())
+      .filter((part) => part !== '')
+      .map(Number);
+    const invalid = statuses.filter(
+      (status) => !Number.isInteger(status) || (status !== 429 && (status < 500 || status > 599)),
+    );
+    if (invalid.length > 0) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Must be a comma-separated list of 429 and 5xx statuses',
+      });
+      return z.NEVER;
+    }
+    return statuses;
+  })
+  .default([429, 500, 502, 503, 504]);
+
+/** `HTTP_SOURCE_OVERRIDES`: a JSON object of partial source policies, keyed by source. */
+const sourceOverrides = z
+  .string()
+  .transform((value, context): unknown => {
+    if (value.trim() === '') return {};
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      context.addIssue({ code: 'custom', message: 'Must be a JSON object' });
+      return z.NEVER;
+    }
+    if (typeof parsed === 'object' && parsed !== null && Object.hasOwn(parsed, '__proto__')) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Source keys are lowercase letters, digits and dashes',
+      });
+      return z.NEVER;
+    }
+    return parsed;
+  })
+  .pipe(
+    z.record(
+      z
+        .string()
+        .regex(SOURCE_KEY, { error: 'Source keys are lowercase letters, digits and dashes' }),
+      sourcePolicyPresetSchema,
+    ),
+  )
+  .default({});
 
 /**
  * Environment variables the API reads. Every variable has a default, so the API runs with zero
@@ -60,6 +157,40 @@ export const envSchema = z.object({
       }
       return [...sources];
     }),
+
+  // Outbound HTTP client used by the job source providers (`src/http`, see apps/api/README.md).
+  /**
+   * `User-Agent` sent with every outbound request. Defaults to
+   * `YaJob/<version> (+https://github.com/KJulo/yajob)`. It must identify YaJob honestly (see the
+   * provider rules in CONTRIBUTING.md): the `YaJob/<version>` token and the repository URL, plus
+   * an optional contact, e.g. `YaJob/0.1.0 (+https://github.com/KJulo/yajob; ops@example.org)`.
+   */
+  HTTP_USER_AGENT: z
+    .string()
+    .trim()
+    .regex(HONEST_USER_AGENT, {
+      error:
+        'Must be "YaJob/<version> (+https://github.com/KJulo/yajob)", optionally with an ASCII "; <contact>" before the closing parenthesis',
+    })
+    .optional(),
+  HTTP_RETRY_STATUSES: retryStatuses,
+  // Policy of every source, unless a provider registers its own preset or HTTP_SOURCE_OVERRIDES
+  // overrides it (see `SourcePolicy` in `http-schemas.ts` for each field).
+  HTTP_TIMEOUT_MS: wholeNumber(30_000, 1, 600_000),
+  HTTP_MAX_ATTEMPTS: wholeNumber(3, 1, 10),
+  HTTP_RETRY_BASE_DELAY_MS: milliseconds(1000),
+  HTTP_RETRY_MAX_DELAY_MS: milliseconds(60_000),
+  HTTP_MAX_RATE_LIMIT_RETRIES: wholeNumber(1, 0, 10),
+  HTTP_MIN_INTERVAL_MS: milliseconds(1000),
+  HTTP_JITTER_MS: milliseconds(0),
+  HTTP_MAX_CONCURRENCY: wholeNumber(1, 1, 100),
+  HTTP_RATE_LIMIT_COOLDOWN_MS: milliseconds(30_000),
+  /**
+   * Per-source overrides, as a JSON object keyed by source, e.g.
+   * `{"linkedin":{"minIntervalMs":60000},"getonbrd":{"maxConcurrency":2}}`. They win over the
+   * defaults above and over the presets that provider modules register.
+   */
+  HTTP_SOURCE_OVERRIDES: sourceOverrides,
 });
 
 export type Env = z.infer<typeof envSchema>;

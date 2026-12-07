@@ -2,6 +2,21 @@ import { describe, expect, it } from 'vitest';
 
 import { validateEnv } from './env.js';
 
+/** Defaults of the outbound HTTP client's variables. */
+const HTTP_DEFAULTS = {
+  HTTP_TIMEOUT_MS: 30_000,
+  HTTP_MAX_ATTEMPTS: 3,
+  HTTP_RETRY_BASE_DELAY_MS: 1000,
+  HTTP_RETRY_MAX_DELAY_MS: 60_000,
+  HTTP_RETRY_STATUSES: [429, 500, 502, 503, 504],
+  HTTP_MAX_RATE_LIMIT_RETRIES: 1,
+  HTTP_MIN_INTERVAL_MS: 1000,
+  HTTP_JITTER_MS: 0,
+  HTTP_MAX_CONCURRENCY: 1,
+  HTTP_RATE_LIMIT_COOLDOWN_MS: 30_000,
+  HTTP_SOURCE_OVERRIDES: {},
+};
+
 describe('validateEnv', () => {
   it('applies the defaults when nothing is set', () => {
     expect(validateEnv({})).toEqual({
@@ -11,6 +26,7 @@ describe('validateEnv', () => {
       LOG_LEVEL: 'info',
       DATABASE_URL: 'file:./data/yajob.db',
       ENABLED_JOB_SOURCES: null,
+      ...HTTP_DEFAULTS,
     });
   });
 
@@ -31,6 +47,7 @@ describe('validateEnv', () => {
       LOG_LEVEL: 'debug',
       DATABASE_URL: 'file:/var/lib/yajob/yajob.db',
       ENABLED_JOB_SOURCES: ['getonbrd'],
+      ...HTTP_DEFAULTS,
     });
   });
 
@@ -45,6 +62,45 @@ describe('validateEnv', () => {
     'file::memory:',
   ])('accepts DATABASE_URL=%s', (url) => {
     expect(validateEnv({ DATABASE_URL: url }).DATABASE_URL).toBe(url);
+  });
+
+  it('reads the HTTP client settings and source overrides', () => {
+    expect(
+      validateEnv({
+        HTTP_USER_AGENT: ' YaJob/0.1.0 (+https://github.com/KJulo/yajob; contact@example.org) ',
+        HTTP_TIMEOUT_MS: '10000',
+        HTTP_RETRY_STATUSES: '429,503, 504',
+        HTTP_MIN_INTERVAL_MS: '2000',
+        HTTP_SOURCE_OVERRIDES: JSON.stringify({
+          linkedin: { minIntervalMs: 60_000, stopOn429: true },
+          getonbrd: { maxConcurrency: 2 },
+        }),
+      }),
+    ).toMatchObject({
+      HTTP_USER_AGENT: 'YaJob/0.1.0 (+https://github.com/KJulo/yajob; contact@example.org)',
+      HTTP_TIMEOUT_MS: 10_000,
+      HTTP_RETRY_STATUSES: [429, 503, 504],
+      HTTP_MIN_INTERVAL_MS: 2000,
+      HTTP_SOURCE_OVERRIDES: {
+        linkedin: { minIntervalMs: 60_000, stopOn429: true },
+        getonbrd: { maxConcurrency: 2 },
+      },
+    });
+  });
+
+  it.each([
+    'YaJob/0.1.0 (+https://github.com/KJulo/yajob)',
+    'YaJob/1.2.3-rc.1 (+https://github.com/KJulo/yajob)',
+    'YaJob/0.1.0 (+https://github.com/KJulo/yajob; ops@example.org)',
+    'YaJob/0.1.0 (+https://github.com/KJulo/yajob; https://ops.example.org/bot)',
+  ])('accepts honest HTTP_USER_AGENT=%s and Node Headers can encode it', (ua) => {
+    const parsed = validateEnv({ HTTP_USER_AGENT: ua }).HTTP_USER_AGENT;
+    expect(parsed).toBe(ua);
+    expect(new Headers({ 'user-agent': parsed ?? '' }).get('user-agent')).toBe(ua);
+  });
+
+  it('treats blank HTTP_SOURCE_OVERRIDES as an empty object', () => {
+    expect(validateEnv({ HTTP_SOURCE_OVERRIDES: '   ' }).HTTP_SOURCE_OVERRIDES).toEqual({});
   });
 
   it.each([
@@ -76,6 +132,48 @@ describe('validateEnv', () => {
     ['DATABASE_URL', './yajob.db'],
     ['ENABLED_JOB_SOURCES', 'GetOnBrd'],
     ['ENABLED_JOB_SOURCES', 'getonbrd,*'],
+    ['HTTP_USER_AGENT', ''],
+    ['HTTP_USER_AGENT', '   '],
+    ['HTTP_USER_AGENT', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0'],
+    ['HTTP_USER_AGENT', 'Chrome/131.0.0.0'],
+    ['HTTP_USER_AGENT', 'curl/8.7.1'],
+    ['HTTP_USER_AGENT', 'YaJob/0.1.0'],
+    ['HTTP_USER_AGENT', 'YaJob/0.1.0 (+https://example.com)'],
+    ['HTTP_USER_AGENT', 'YaJob/0.1.0 (+https://github.com/KJulo/yajob) Chrome/131.0'],
+    ['HTTP_USER_AGENT', 'YaJob/0.1.0 (+https://github.com/KJulo/yajob;   )'],
+    ['HTTP_USER_AGENT', 'YaJob/0.1.0 (+https://github.com/KJulo/yajob; ops@example.org 🚀)'],
+    ['HTTP_USER_AGENT', 'YaJob/0.1.0 (+https://github.com/KJulo/yajob; €)'],
+    ['HTTP_USER_AGENT', 'YaJob/0.1.0 (+https://github.com/KJulo/yajob; a\u2028b)'],
+    ['HTTP_USER_AGENT', 'YaJob/0.1.0 (+https://github.com/KJulo/yajob; café@example.org)'],
+    ['HTTP_TIMEOUT_MS', ''],
+    ['HTTP_TIMEOUT_MS', '0'],
+    ['HTTP_MAX_ATTEMPTS', ''],
+    ['HTTP_MAX_ATTEMPTS', '0'],
+    ['HTTP_RETRY_BASE_DELAY_MS', ''],
+    ['HTTP_RETRY_BASE_DELAY_MS', '-1'],
+    ['HTTP_RETRY_MAX_DELAY_MS', ''],
+    ['HTTP_RETRY_MAX_DELAY_MS', '   '],
+    ['HTTP_MAX_RATE_LIMIT_RETRIES', ''],
+    ['HTTP_MAX_RATE_LIMIT_RETRIES', '   '],
+    ['HTTP_RETRY_STATUSES', '404'],
+    ['HTTP_RETRY_STATUSES', '429,abc'],
+    ['HTTP_MIN_INTERVAL_MS', ''],
+    ['HTTP_MIN_INTERVAL_MS', '   '],
+    ['HTTP_MIN_INTERVAL_MS', '1.5'],
+    ['HTTP_JITTER_MS', ''],
+    ['HTTP_MAX_CONCURRENCY', ''],
+    ['HTTP_MAX_CONCURRENCY', '0'],
+    ['HTTP_RATE_LIMIT_COOLDOWN_MS', ''],
+    ['HTTP_RATE_LIMIT_COOLDOWN_MS', '   '],
+    ['HTTP_RATE_LIMIT_COOLDOWN_MS', '86400001'],
+    ['HTTP_SOURCE_OVERRIDES', 'not-json'],
+    ['HTTP_SOURCE_OVERRIDES', '[]'],
+    ['HTTP_SOURCE_OVERRIDES', '{"Bad_Key":{}}'],
+    ['HTTP_SOURCE_OVERRIDES', '{"__proto__":{"minIntervalMs":0}}'],
+    ['HTTP_SOURCE_OVERRIDES', '{"linkedin":{"unknownField":1}}'],
+    ['HTTP_SOURCE_OVERRIDES', '{"getonbrd":{"minIntervalMs":1.5}}'],
+    ['HTTP_SOURCE_OVERRIDES', '{"linkedin":{"maxConcurrency":0}}'],
+    ['HTTP_SOURCE_OVERRIDES', '{"linkedin":{"stopOn429":"yes"}}'],
   ])('rejects %s=%s', (name, value) => {
     expect(() => validateEnv({ [name]: value })).toThrow(
       new RegExp(`^Invalid environment configuration:[\\s\\S]*${name}`),

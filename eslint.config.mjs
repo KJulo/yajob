@@ -50,6 +50,8 @@ export default defineConfig(
         // Shared database infrastructure, and the Prisma client generated into src.
         { type: 'database', pattern: 'apps/api/src/database' },
         { type: 'generated', pattern: 'apps/api/src/generated' },
+        // Shared outbound HTTP client used by the job source providers.
+        { type: 'http', pattern: 'apps/api/src/http' },
         // Everything else in src (bootstrap, root module, config, logging).
         { type: 'core', pattern: 'apps/api/src' },
       ],
@@ -79,6 +81,10 @@ export default defineConfig(
               disallow: { to: { element: { type: 'database', fileInternalPath: '!index.ts' } } },
               message:
                 'Import the database layer through src/database/index.ts, not its internals.',
+            },
+            {
+              disallow: { to: { element: { type: 'http', fileInternalPath: '!index.ts' } } },
+              message: 'Import the HTTP client through src/http/index.ts, not its internals.',
             },
             {
               // Only the database layer touches the generated Prisma client; everything else
