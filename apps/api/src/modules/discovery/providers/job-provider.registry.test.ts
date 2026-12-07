@@ -9,6 +9,10 @@ import {
   testConfigModule,
 } from '../../../../test/fake-job-provider.js';
 import { DiscoveryModule } from '../discovery.module.js';
+import { GetOnBrdSourceModule } from '../sources/getonbrd/index.js';
+
+@Module({})
+class EmptySourceModule {}
 import { SEARCH_COMPLETE } from './job-provider.js';
 import { JobSourceDisabledError, UnknownJobSourceError } from './job-provider.errors.js';
 import { JobProviderRegistry } from './job-provider.registry.js';
@@ -29,7 +33,10 @@ async function bootRegistry(
 ): Promise<JobProviderRegistry> {
   const moduleRef = await Test.createTestingModule({
     imports: [testConfigModule(env), DiscoveryModule, ...sourceModules],
-  }).compile();
+  })
+    .overrideModule(GetOnBrdSourceModule)
+    .useModule(EmptySourceModule)
+    .compile();
   // Runs `onModuleInit`, where the registry collects the providers.
   await moduleRef.init();
   return moduleRef.get(JobProviderRegistry);
