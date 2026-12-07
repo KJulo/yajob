@@ -99,6 +99,31 @@ describe('consumeSearch', () => {
     expect(outcome).toMatchObject({ complete: false, reason: 'aborted' });
   });
 
+  it('classifies custom abort reasons and AbortSignal.timeout() as aborted when signal is passed', async () => {
+    const customReason = new Error('run stopped by user');
+    const controller = new AbortController();
+    const { search: customSearch } = search(SEARCH_COMPLETE, JOBS, controller.signal);
+
+    const customOutcome = await consumeSearch(
+      customSearch,
+      () => {
+        controller.abort(customReason);
+      },
+      controller.signal,
+    );
+    expect(customOutcome).toEqual({ complete: false, reason: 'aborted', error: customReason });
+
+    const timeoutSignal = AbortSignal.timeout(1);
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    const { search: timedOutSearch } = search(SEARCH_COMPLETE, JOBS, timeoutSignal);
+
+    const timeoutOutcome = await consumeSearch(timedOutSearch, () => undefined, timeoutSignal);
+    expect(timeoutOutcome).toMatchObject({ complete: false, reason: 'aborted' });
+    if (!timeoutOutcome.complete) {
+      expect(timeoutOutcome.error?.name).toBe('TimeoutError');
+    }
+  });
+
   it('never reports a search that returned no outcome as complete', async () => {
     // A buggy provider: TypeScript requires the outcome, but a cast or plain JavaScript can skip it.
     async function* noOutcome() {
@@ -131,5 +156,30 @@ describe('consumeSearch', () => {
       }),
     ).rejects.toBe(failure);
     expect(closed).toBe(true);
+  });
+
+  it('rethrows the caller error even if search.return() throws synchronously', async () => {
+    const job = JOBS[0];
+    expect(job).toBeDefined();
+    if (job === undefined) {
+      return;
+    }
+    const mockSearch = {
+      next: () => Promise.resolve({ done: false as const, value: job }),
+      return: () => {
+        throw new Error('return exploded synchronously');
+      },
+      throw: () => Promise.reject(new Error('not used')),
+      [Symbol.asyncIterator]() {
+        return this;
+      },
+    } as unknown as JobSearch;
+    const failure = new Error('caller failed');
+
+    await expect(
+      consumeSearch(mockSearch, () => {
+        throw failure;
+      }),
+    ).rejects.toBe(failure);
   });
 });
