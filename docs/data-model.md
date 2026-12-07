@@ -89,6 +89,21 @@ posting missing from one run is therefore **not** evidence that it was removed.
   live here rather than on `JobOffer`. The score is YaJob's own analysis and is kept apart from the
   source data, as GetOnBrd's terms require.
 
+### Deduplication
+
+- **Within a source:** `JobOffer` upserts by `(source, externalId)`, preserving `firstSeenAt`,
+  advancing `lastSeenAt`, and merging nullable/list fields without wiping previously stored data.
+  Re-observing a previously unpublished posting clears `unpublishedAt`.
+- **Across sources:** `JobOffer.fingerprint` is a SHA-256 hash of normalized title, company (with
+  common corporate suffixes stripped) and location (preferring city + country, falling back to
+  `locationRaw`, and `'remote'` for location-less remote postings). Distinct seniority levels stay
+  separate in the title to avoid falsely merging concurrent Junior and Senior openings at the same
+  company, while common abbreviations (`Sr.`, `Jr.`, `Ssr.`) are canonicalized.
+- Cross-source matches are linked via `JobOffer.duplicateOfId` (nullable, indexed, `onDelete:
+SetNull`) instead of being discarded, so each source keeps its own URL and attribution.
+  `duplicateOfId` always points directly to the canonical (earliest `firstSeenAt`) row from a
+  **different** source — never to a row of the same source and never forming chains.
+
 ### Deliberately not stored (yet)
 
 - Personal data: no recruiter or poster names, profile links or "people you know" blocks.
@@ -97,4 +112,4 @@ posting missing from one run is therefore **not** evidence that it was removed.
 - The employment type and the normalized seniority level. `NormalizedJob` has both
   (`employmentType`, `seniority.level` on a common six-level scale), but `seniority` here keeps the
   source label only. Add columns when a feature filters on them.
-- `fingerprint` (cross-source dedup key) exists and is indexed, but nothing computes it yet.
+- `detailLevel` / `detailFetchedAt` on `JobOffer` (planned for the scrape orchestrator, YAJ-16).
