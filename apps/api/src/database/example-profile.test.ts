@@ -1,3 +1,4 @@
+import { compileKeywordMatcher } from '@yajob/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createTestDatabase, type TestDatabase } from '../../test/database.js';
@@ -36,5 +37,18 @@ describe('seedExampleSearchProfile', () => {
     expect(await database.prisma.searchProfile.findUniqueOrThrow({ where: { id } })).toMatchObject(
       edits,
     );
+  });
+});
+
+describe('example search profile matching', () => {
+  it('matches English and Spanish titles', () => {
+    const match = compileKeywordMatcher(EXAMPLE_SEARCH_PROFILE);
+    for (const title of [
+      'Front-End Developer',
+      'Desarrollador Frontend',
+      'Desarrolladora Fullstack',
+    ]) {
+      expect(match({ title, tags: [], description: null }).matches).toBe(true);
+    }
   });
 });

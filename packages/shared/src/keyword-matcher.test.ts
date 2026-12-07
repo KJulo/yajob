@@ -1,43 +1,88 @@
 import { describe, expect, it } from 'vitest';
-import { compileKeywordMatcher, normalizeKeywords } from './keyword-matcher.js';
+import { compileKeywordMatcher, expandKeywords, normalizeKeywords } from './keyword-matcher.js';
+
+const job = (title: string, html: string | null = null, tags: string[] = []) => ({
+  title,
+  tags,
+  description: html === null ? null : { html, text: null },
+});
+const matcher = (includeKeywords: string[], excludeKeywords: string[] = []) =>
+  compileKeywordMatcher({ includeKeywords, excludeKeywords });
 
 describe('keyword matcher', () => {
-  it('normalizes accents and hyphens', () => {
-    expect(normalizeKeywords('Desarrollador Front-End')).toBe('desarrollador front end');
-  });
-  it('matches EN/ES synonyms and rejects exclusions on title only', () => {
-    const match = compileKeywordMatcher({
-      includeKeywords: ['frontend'],
-      excludeKeywords: ['senior'],
-    });
-    expect(
-      match({
-        title: 'Desarrollador Front-End',
-        tags: [],
-        description: { text: 'Senior colleagues', html: null },
-      }),
-    ).toEqual({ matches: true, matchedKeywords: ['frontend'], relevanceScore: 1, excludedBy: [] });
-    expect(
-      match({ title: 'Senior React Developer', tags: [], description: null }).excludedBy,
-    ).toEqual(['senior']);
-  });
-  it('uses whole words and lower weighted HTML and tag signals', () => {
-    const match = compileKeywordMatcher(
-      { includeKeywords: ['java', 'react'], excludeKeywords: [] },
-      [],
+  it('normalizes Spanish accents and hyphens', () => {
+    expect(normalizeKeywords('Práctica Diseño Programación ñ Desarrollador Front-End')).toBe(
+      'practica diseno programacion n desarrollador front end',
     );
+  });
+  it('preserves technology punctuation and word boundaries', () => {
+    for (const [term, yes, no] of [
+      ['C#', 'C# developer', 'C++ developer'],
+      ['C++', 'C++ developer', 'C developer'],
+      ['C', 'C developer', 'C# developer'],
+      ['.NET', '.NET developer', 'net salary'],
+      ['Node.js', 'Node.js developer', 'Node developer'],
+      ['java', 'java developer', 'javascript developer'],
+      ['F#', 'F# developer', 'F developer'],
+    ] as const) {
+      expect(matcher([term])(job(yes)).matches).toBe(true);
+      expect(matcher([term])(job(no)).matches).toBe(false);
+    }
+    expect(normalizeKeywords('React.')).toBe('react');
+  });
+  it('matches role and frontend/fullstack synonyms in both languages', () => {
+    const profile = [
+      'Fullstack Developer',
+      'Full Stack Developer',
+      'Frontend Developer',
+      'Front-end Developer',
+      'Desarrollador Fullstack',
+      'Desarrollador Frontend',
+    ];
+    for (const title of [
+      'Front-End Developer',
+      'Desarrolladora Frontend',
+      'Ingeniero Full Stack',
+      'Frontend',
+      'Fullstack Engineer',
+    ])
+      expect(matcher(profile)(job(title)).matches).toBe(true);
+    expect(matcher(['Desarrollador Front-End'])(job('Frontend')).matches).toBe(true);
+    expect(matcher(['react developer'])(job('Angular Frontend Engineer')).matches).toBe(false);
+    expect(expandKeywords(['Frontend Developer'])).toContain('front end ingeniera');
+  });
+  it('decodes HTML entities and ignores script and style content', () => {
+    for (const [term, html] of [
+      ['programación', 'Programaci&oacute;n'],
+      ['front end', 'front&nbsp;end'],
+      ['C#', 'C&#35;'],
+      ['diseño', 'dise&#xF1;o'],
+    ] as const)
+      expect(matcher([term])(job('Other', html)).matches).toBe(true);
     expect(
-      match({
-        title: 'JavaScript engineer',
-        tags: ['React'],
-        description: { text: null, html: '<p>Java developer</p>' },
-      }),
-    ).toEqual({
-      matches: true,
-      matchedKeywords: ['java', 'react'],
-      relevanceScore: 0.45,
-      excludedBy: [],
+      matcher(['secret'])(job('Other', '<script>secret</script><style>secret</style>visible'))
+        .matches,
+    ).toBe(false);
+    expect(
+      matcher(['react developer'])(job('Other', '<p>React.</p><p>Developer</p>')).matches,
+    ).toBe(false);
+    expect(matcher(['react developer'])(job('Other', '<p>React Developer</p>')).matches).toBe(true);
+  });
+  it('handles empty includes, title exclusions, deduplication and best signals', () => {
+    expect(matcher([])(job('Frontend')).matches).toBe(false);
+    expect(matcher(['frontend'], ['senior'])(job('Senior Frontend'))).toMatchObject({
+      matches: false,
+      relevanceScore: 0,
+      excludedBy: ['senior'],
     });
-    expect(match({ title: 'JavaScript', tags: [], description: null }).matches).toBe(false);
+    expect(
+      matcher(['react', 'React', 'java'])(job('Other', '<p>React Java</p>', ['React'])),
+    ).toMatchObject({ matches: true, matchedKeywords: ['react', 'java'], relevanceScore: 0.65 });
+    expect(matcher(['react'])(job('React', '<p>React</p>', ['React'])).relevanceScore).toBe(1);
+  });
+  it('handles long malformed descriptions promptly', () => {
+    const start = performance.now();
+    expect(matcher(['react'])(job('Other', '<'.repeat(200_000) + ' react')).matches).toBe(true);
+    expect(performance.now() - start).toBeLessThan(3000);
   });
 });
