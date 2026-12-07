@@ -153,12 +153,6 @@ export function compileKeywordMatcher(
       for (const phrase of [...group].sort((a, b) => b.length - a.length))
         value = replacePhrase(value, phrase, first);
     }
-    if (groups === DEFAULT_SYNONYMS && /(?:^| )(?:frontend|fullstack|backend)(?: |$)/.test(value)) {
-      value = value
-        .replace(/(?:^| )developer(?= |$)/g, ' ')
-        .trim()
-        .replace(/\s+/g, ' ');
-    }
     return value;
   };
   const compile = (keywords: readonly string[]) => {
@@ -167,7 +161,17 @@ export function compileKeywordMatcher(
       const normalized = normalizeKeywords(keyword);
       if (!normalized || seen.has(normalized)) return [];
       seen.add(normalized);
-      return [{ keyword, phrase: ` ${canonical(keyword)} ` }];
+      let value = canonical(keyword);
+      if (
+        groups === DEFAULT_SYNONYMS &&
+        /(?:^| )(?:frontend|fullstack|backend)(?: |$)/.test(value)
+      ) {
+        value = value
+          .replace(/(?:^| )developer(?= |$)/g, ' ')
+          .trim()
+          .replace(/\s+/g, ' ');
+      }
+      return [{ keyword, phrase: ` ${value} ` }];
     });
   };
   const includes = compile(profile.includeKeywords);

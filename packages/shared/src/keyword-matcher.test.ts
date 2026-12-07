@@ -51,6 +51,22 @@ describe('keyword matcher', () => {
     expect(matcher(['react developer'])(job('Angular Frontend Engineer')).matches).toBe(false);
     expect(expandKeywords(['Frontend Developer'])).toContain('front end ingeniera');
   });
+  it('keeps role words in job text when a technology term is present', () => {
+    for (const title of ['Backend Software Engineer', 'Frontend Software Engineer']) {
+      expect(matcher(['Software Engineer'])(job(title)).matches).toBe(true);
+    }
+    expect(matcher(['React Developer'])(job('Frontend / React Developer')).matches).toBe(true);
+    expect(
+      matcher(['Java Developer'])(
+        job('Other', '<p>Java Developer working with our frontend team</p>'),
+      ).matches,
+    ).toBe(true);
+    expect(matcher(['Backend'], ['Lead Engineer'])(job('Backend Lead Engineer'))).toMatchObject({
+      matches: false,
+      excludedBy: ['Lead Engineer'],
+      relevanceScore: 0,
+    });
+  });
   it('decodes HTML entities and ignores script and style content', () => {
     for (const [term, html] of [
       ['programación', 'Programaci&oacute;n'],
