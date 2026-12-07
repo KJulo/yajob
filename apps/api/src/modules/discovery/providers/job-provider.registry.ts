@@ -112,6 +112,7 @@ export class JobProviderRegistry implements OnModuleInit {
       throw new JobSourceDisabledError(
         provider.metadata.source,
         provider.metadata.restriction !== null,
+        provider.metadata.restriction?.notice ?? null,
       );
     }
     return provider;
@@ -133,7 +134,12 @@ export class JobProviderRegistry implements OnModuleInit {
     return this.discovery.getProviders({ metadataKey: RegisterJobProvider.KEY }).map((wrapper) => {
       const name = String(wrapper.name as unknown);
       const instance: unknown = wrapper.instance;
-      if (!wrapper.isDependencyTreeStatic() || instance === null || instance === undefined) {
+      if (
+        !wrapper.isDependencyTreeStatic() ||
+        wrapper.isTransient ||
+        typeof instance !== 'object' ||
+        instance === null
+      ) {
         throw new Error(
           `Job provider ${name} must be a singleton class provider (no request or transient scope).`,
         );

@@ -55,6 +55,8 @@ export class JobSourceDisabledError extends Error {
     readonly source: JobSource,
     /** Whether the source is an opt-in restricted source (its notice is in its metadata). */
     readonly restricted: boolean,
+    /** The restricted source's warning notice, or `null` when the source is not restricted. */
+    readonly notice: string | null = null,
   ) {
     super(
       restricted

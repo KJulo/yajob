@@ -1,5 +1,6 @@
 import { type DynamicModule, Injectable, Module, Scope, type Type } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { jobSource, type JobSourceMetadata } from '@yajob/shared';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -8,6 +9,7 @@ import {
   testConfigModule,
 } from '../../../../test/fake-job-provider.js';
 import { DiscoveryModule } from '../discovery.module.js';
+import { SEARCH_COMPLETE } from './job-provider.js';
 import { JobSourceDisabledError, UnknownJobSourceError } from './job-provider.errors.js';
 import { JobProviderRegistry } from './job-provider.registry.js';
 import { RegisterJobProvider } from './register-job-provider.js';
@@ -78,6 +80,13 @@ describe('JobProviderRegistry', () => {
       expect(registry.enabledProviders().map((p) => p.metadata.source)).toEqual(['fake-open']);
       expect(() => registry.resolve('fake-restricted')).toThrow(JobSourceDisabledError);
       expect(() => registry.resolve('fake-restricted')).toThrow(/opt-in restricted source/);
+      try {
+        registry.resolve('fake-restricted');
+        expect.unreachable();
+      } catch (error) {
+        expect(error).toBeInstanceOf(JobSourceDisabledError);
+        expect((error as JobSourceDisabledError).notice).toBe(NOTICE);
+      }
     });
 
     it('enables one when ENABLED_JOB_SOURCES names it', async () => {
@@ -101,6 +110,13 @@ describe('JobProviderRegistry', () => {
     expect(registry.enabledProviders().map((p) => p.metadata.source)).toEqual(['fake-other']);
     expect(() => registry.resolve('fake-open')).toThrow(JobSourceDisabledError);
     expect(() => registry.resolve('fake-open')).not.toThrow(/restricted/);
+    try {
+      registry.resolve('fake-open');
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(JobSourceDisabledError);
+      expect((error as JobSourceDisabledError).notice).toBeNull();
+    }
   });
 
   describe('refuses to start', () => {
@@ -136,7 +152,7 @@ describe('JobProviderRegistry', () => {
       );
     });
 
-    it('when a provider is not a singleton', async () => {
+    it('when a provider is request-scoped', async () => {
       @RegisterJobProvider()
       @Injectable({ scope: Scope.REQUEST })
       class RequestScopedProvider {}
@@ -144,6 +160,60 @@ describe('JobProviderRegistry', () => {
       class RequestScopedSourceModule {}
 
       await expect(bootRegistry([RequestScopedSourceModule])).rejects.toThrow(
+        /must be a singleton class provider/,
+      );
+    });
+
+    it('when a provider is transient-scoped (class-field metadata)', async () => {
+      @RegisterJobProvider()
+      @Injectable({ scope: Scope.TRANSIENT })
+      class TransientFieldProvider {
+        readonly metadata: JobSourceMetadata = {
+          source: jobSource('fake-transient-field'),
+          displayName: 'Fake Transient',
+          url: 'https://fake-transient.example',
+          restriction: null,
+          serverFilters: [],
+          staleAfterHours: null,
+        };
+        // eslint-disable-next-line require-yield -- A search with no results.
+        async *search() {
+          await Promise.resolve();
+          return SEARCH_COMPLETE;
+        }
+      }
+      @Module({ providers: [TransientFieldProvider] })
+      class TransientFieldSourceModule {}
+
+      await expect(bootRegistry([TransientFieldSourceModule])).rejects.toThrow(
+        /must be a singleton class provider/,
+      );
+    });
+
+    it('when a provider is transient-scoped (prototype getter metadata)', async () => {
+      @RegisterJobProvider()
+      @Injectable({ scope: Scope.TRANSIENT })
+      class TransientGetterProvider {
+        get metadata(): JobSourceMetadata {
+          return {
+            source: jobSource('fake-transient-getter'),
+            displayName: 'Fake Transient Getter',
+            url: 'https://fake-transient-getter.example',
+            restriction: null,
+            serverFilters: [],
+            staleAfterHours: null,
+          };
+        }
+        // eslint-disable-next-line require-yield -- A search with no results.
+        async *search() {
+          await Promise.resolve();
+          return SEARCH_COMPLETE;
+        }
+      }
+      @Module({ providers: [TransientGetterProvider] })
+      class TransientGetterSourceModule {}
+
+      await expect(bootRegistry([TransientGetterSourceModule])).rejects.toThrow(
         /must be a singleton class provider/,
       );
     });
