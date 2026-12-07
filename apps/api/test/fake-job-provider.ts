@@ -131,16 +131,24 @@ export class FakeJobSourceModule {
 
 /**
  * A global `ConfigService` built from `env` (validated like the real one), for tests that import a
- * feature module without the whole app. It never reads or writes `process.env`.
+ * feature module without the whole app. It never reads or writes `process.env`, and defaults to
+ * an isolated in-memory SQLite database so tests never open the development database.
  */
 export function testConfigModule(env: Record<string, string> = {}): DynamicModule {
   @Global()
   @Module({})
   class TestConfigModule {}
 
+  const testEnv: Record<string, string> = {
+    NODE_ENV: 'test',
+    LOG_LEVEL: 'silent',
+    DATABASE_URL: 'file::memory:',
+    ...env,
+  };
+
   return {
     module: TestConfigModule,
-    providers: [{ provide: ConfigService, useValue: new ConfigService<Env>(validateEnv(env)) }],
+    providers: [{ provide: ConfigService, useValue: new ConfigService<Env>(validateEnv(testEnv)) }],
     exports: [ConfigService],
   };
 }
