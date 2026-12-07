@@ -2,8 +2,8 @@
 
 The schema lives in [`apps/api/prisma/schema.prisma`](../apps/api/prisma/schema.prisma). This note
 records why it looks the way it does. It covers Job Discovery only (YAJ-10). The Application Tracker
-and CV models come with their own epics, and the `JobProvider` contract and `NormalizedJob` (YAJ-12)
-may refine the job fields.
+and CV models come with their own epics. How a provider's `NormalizedJob` maps onto these tables is
+in [`job-providers.md`](job-providers.md#mapping-to-the-database).
 
 The field choices follow the source research in [`sources/getonbrd.md`](sources/getonbrd.md) and
 [`sources/linkedin.md`](sources/linkedin.md).
@@ -50,8 +50,8 @@ enabling WAL mode (`PRAGMA journal_mode = WAL`) is worth considering. Nothing ne
 
 - `source` + `externalId` identify a posting (`@@unique([source, externalId])`). `externalId` is the
   GetOnBrd slug or the LinkedIn numeric job id.
-- `source` is a string, not an enum, so a new provider needs no migration. Valid values are the
-  `JobSource` keys from `@yajob/shared`.
+- `source` is a string, not an enum, so a new provider needs no migration. Valid values are the ids
+  of the registered providers (`JobSource` in `@yajob/shared`, a branded string).
 - `url` is the canonical job page (LinkedIn URLs rebuilt as `https://www.linkedin.com/jobs/view/{id}`).
   Both sources require it: it is where the user applies and how YaJob credits the source.
 
@@ -92,8 +92,9 @@ posting missing from one run is therefore **not** evidence that it was removed.
 ### Deliberately not stored (yet)
 
 - Personal data: no recruiter or poster names, profile links or "people you know" blocks.
-- The raw source payload, the applicant count, the expiry date (only in GetOnBrd's XML feed) and the
-  employment type. YAJ-12 can add them if the `NormalizedJob` contract needs them.
-- Normalized seniority: `seniority` keeps the source label; the two sources use different scales
-  and the contract will decide the common one.
+- The raw source payload, the applicant count and the expiry date (only in GetOnBrd's XML feed).
+  The `NormalizedJob` contract (YAJ-12) dropped them too.
+- The employment type and the normalized seniority level. `NormalizedJob` has both
+  (`employmentType`, `seniority.level` on a common six-level scale), but `seniority` here keeps the
+  source label only. Add columns when a feature filters on them.
 - `fingerprint` (cross-source dedup key) exists and is indexed, but nothing computes it yet.

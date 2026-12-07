@@ -143,13 +143,70 @@ calling the network.
 ## Adding a new job source
 
 Job Discovery is built around a `JobProvider` contract: each job board is one provider that fetches
-offers and maps them to YaJob's common job offer format. Adding a source means implementing one
-provider inside the discovery module, without touching the core.
+offers and maps them to YaJob's common format, `NormalizedJob`. Adding a source means adding one
+module; the contract, the registry and the rest of the core stay untouched. Open a
+[new job source issue](https://github.com/KJulo/yajob/issues/new?template=new_job_source.yml) first,
+and read [docs/job-providers.md](docs/job-providers.md) for the contract in detail.
 
-The contract is still being built as part of the Job Discovery milestone, and this section will be
-expanded with a step-by-step guide once it lands. Until then, open a
-[new job source issue](https://github.com/KJulo/yajob/issues/new?template=new_job_source.yml) to
-discuss it.
+1. **Research the source.** Write `docs/sources/<source>.md` like the existing notes: endpoints,
+   terms of service and `robots.txt`, rate limits, and how its fields map to `NormalizedJob`. If its
+   terms or `robots.txt` restrict automated access, it can only ship as an
+   [opt-in restricted source](#opt-in-restricted-sources).
+2. **Add fixtures** in `docs/sources/fixtures/<source>/`, following the [fixture rules](#fixtures).
+3. **Write the parser** in `apps/api/src/modules/discovery/sources/<source>/`: a pure function that
+   turns one source record into a `NormalizedJob`, tested against the fixtures. Fill every field;
+   use `null` (or `[]`) for what the source does not give, never a guess. Keep text as published,
+   and leave out personal data (recruiter names, profile links) and tracking parameters.
+4. **Write the provider**, a class that implements one of the two provider kinds:
+   - `SinglePhaseJobProvider` when the search results already hold every detail. `search()` yields
+     jobs with `detailLevel: 'full'`.
+   - `TwoPhaseJobProvider` when they are listing cards. `search()` yields `detailLevel: 'listing'`
+     jobs and `fetchDetail(externalId)` returns the full job, or `{ status: 'gone' }` when the
+     source confirms the posting no longer exists.
+
+   Declare the source's `metadata`: a `jobSource('<source>')` id, display name, attribution URL,
+   `restriction` (`null`, or `{ notice }` for a restricted source), the query filters it applies
+   on its side, and a staleness TTL if its terms require one. `search()` must **return**
+   `SEARCH_COMPLETE` only after the last result page, return `searchStopped('budget')` when it stops
+   early on purpose, and throw a `JobProviderError` (`rate_limited`, `blocked`, `transient` or
+   `fatal`) when a request fails. YaJob never treats jobs as removed after a partial search.
+
+5. **Register it**: mark the class with `@RegisterJobProvider()`, list it in a Nest module, and add
+   that module to `JOB_SOURCE_MODULES` in `apps/api/src/modules/discovery/sources/index.ts`:
+
+   ```ts
+   // apps/api/src/modules/discovery/sources/example/example.provider.ts
+   @RegisterJobProvider()
+   @Injectable()
+   export class ExampleProvider implements SinglePhaseJobProvider {
+     readonly metadata: JobSourceMetadata = {
+       source: jobSource('example'),
+       displayName: 'Example Jobs',
+       url: 'https://jobs.example.com',
+       restriction: null,
+       serverFilters: ['location'],
+       staleAfterHours: null,
+     };
+
+     async *search(query: SearchQuery, context: SearchContext): JobSearch<FullJob> {
+       for (const keyword of query.keywords) {
+         // Fetch every result page for `keyword` and yield each job once...
+       }
+       return SEARCH_COMPLETE;
+     }
+   }
+
+   // apps/api/src/modules/discovery/sources/example/example.module.ts
+   @Module({ providers: [ExampleProvider] })
+   export class ExampleSourceModule {}
+   ```
+
+   The registry finds it at startup. Unless it is restricted, it is enabled by default; users can
+   pick sources with `ENABLED_JOB_SOURCES` (see [`apps/api/README.md`](apps/api/README.md)).
+
+6. **Test it** without network access: the parser against the fixtures, and the provider's paging,
+   stop conditions and errors. The fake provider in `apps/api/test/fake-job-provider.ts` shows the
+   expected behavior, and `consumeSearch()` reads a search the way the core does.
 
 Every provider must follow these rules:
 
@@ -176,6 +233,10 @@ a site may exist only as an **opt-in restricted source**, which must also follow
 - It makes no attempt to evade blocking: no user agent or IP rotation, no proxies, no CAPTCHA or
   challenge solving, no fingerprint spoofing.
 - It uses conservative rate limits and backs off on `429`.
+
+In code, a restricted provider sets `metadata.restriction` to `{ notice }`, the warning text. The
+provider registry keeps it disabled unless the user names it in `ENABLED_JOB_SOURCES` (there is no
+wildcard), and the CLI and dashboard show the notice before it runs.
 
 Providers that are enabled by default must respect the site's terms of service and `robots.txt`.
 LinkedIn is the first restricted source; see [docs/sources/linkedin.md](docs/sources/linkedin.md).

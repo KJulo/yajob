@@ -259,7 +259,11 @@ Attributes of a job from `/search/jobs` (and the other job lists):
 
 ## Proposed `NormalizedJob` and mapping
 
-`NormalizedJob` does not exist yet (YAJ-12). This is a proposal based on what GetOnBrd offers,
+> [!NOTE]
+> The contract has landed (YAJ-12): see [`../job-providers.md`](../job-providers.md) for the final
+> `NormalizedJob` and how GetOnBrd maps to it. The draft below is kept as research history.
+
+`NormalizedJob` did not exist yet when this was written (YAJ-12). This is a proposal based on what GetOnBrd offers,
 written so that LinkedIn and later sources can fill the same shape. Optional fields are `null` when
 a source cannot fill them.
 

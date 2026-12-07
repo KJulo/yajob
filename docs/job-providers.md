@@ -1,0 +1,190 @@
+# Job providers
+
+Job Discovery collects postings through **providers**, one per job source. This note describes
+the contract every provider implements (YAJ-12) and how it maps onto the database. The
+step-by-step guide to writing one is
+[Adding a new job source](../CONTRIBUTING.md#adding-a-new-job-source) in CONTRIBUTING.md.
+
+| Piece                                                 | Where                                                                                                        |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `JobSource`, `NormalizedJob`, `SearchQuery`, metadata | [`packages/shared/src/discovery/`](../packages/shared/src/discovery) (zod schemas plus inferred types)       |
+| `JobProvider`, outcomes, errors, `consumeSearch`      | [`apps/api/src/modules/discovery/providers/`](../apps/api/src/modules/discovery/providers)                   |
+| `JobProviderRegistry`, `@RegisterJobProvider()`       | same folder, exported from the discovery module's `index.ts`                                                 |
+| Source modules (one per source)                       | [`apps/api/src/modules/discovery/sources/`](../apps/api/src/modules/discovery/sources), `JOB_SOURCE_MODULES` |
+| Fake provider for tests                               | [`apps/api/test/fake-job-provider.ts`](../apps/api/test/fake-job-provider.ts)                                |
+| Research behind the choices (GetOnBrd, LinkedIn)      | [`sources/getonbrd.md`](sources/getonbrd.md), [`sources/linkedin.md`](sources/linkedin.md)                   |
+
+## The contract
+
+```ts
+type JobProvider = SinglePhaseJobProvider | TwoPhaseJobProvider;
+
+interface SinglePhaseJobProvider {
+  readonly metadata: JobSourceMetadata;
+  search(query: SearchQuery, context: SearchContext): JobSearch<FullJob>;
+}
+
+interface TwoPhaseJobProvider {
+  readonly metadata: JobSourceMetadata;
+  search(query: SearchQuery, context: SearchContext): JobSearch; // may yield `listing` jobs
+  fetchDetail(externalId: string, context: SearchContext): Promise<JobDetailResult>;
+}
+
+type JobSearch<TJob> = AsyncGenerator<TJob, SearchOutcome, undefined>;
+type JobDetailResult = { status: 'found'; job: FullJob } | { status: 'gone' };
+```
+
+- **Normalized output only.** A provider yields `NormalizedJob`s; the core never sees a source's
+  raw payload. Parsing is a provider-internal pure function, tested against fixtures. (The ticket
+  sketched a public `normalize(raw)`; keeping it internal means the core needs no generic raw type
+  and nothing source-specific crosses the boundary.)
+- **Listing vs full.** `NormalizedJob.detailLevel` says whether a job is a `listing` (a search
+  card; `fetchDetail` can add more, so a `null` may mean "not fetched yet") or `full` (every field
+  the source has; a `null` means the source does not give it). The types tie this to the provider
+  kind: a single-phase provider can only yield `FullJob`s and has no `fetchDetail`; a two-phase
+  provider must implement `fetchDetail`. `isTwoPhaseProvider()` tells them apart at runtime.
+- **Detail fetches are for new postings.** The orchestrator calls `fetchDetail` only for postings
+  it has not stored yet, after dedup, because requests are the scarce resource (LinkedIn needs ≥ 30
+  s between requests). `{ status: 'gone' }` is an authoritative "unpublished" signal (LinkedIn's
+  `404`).
+- **Errors.** Providers throw `JobProviderError` with a `kind`: `rate_limited`, `blocked`,
+  `transient` or `fatal`, plus `retryAfterMs` when the source said. They never retry in a tight
+  loop and never try to get around a block.
+
+### Run completeness
+
+A search is an async generator that **returns** a `SearchOutcome` when it stops:
+
+```ts
+type SearchOutcome =
+  | { complete: true }
+  | {
+      complete: false;
+      reason: 'budget' | 'rate_limited' | 'blocked' | 'aborted' | 'error';
+      error: Error | null;
+    };
+```
+
+The provider returns `SEARCH_COMPLETE` only after going through every result page, returns
+`searchStopped('budget')` when its own request budget runs out, and throws on failures. Callers read
+searches with `consumeSearch(search, onJob)`: it hands each job to `onJob` as it arrives and turns a
+thrown error, an abort, or a missing outcome into a partial outcome, so the jobs seen before a
+failure are kept and a buggy provider can never look complete.
+
+The rule for the orchestrator (YAJ-16): **only a complete search may change anything about jobs it
+did not yield.** A partial search may add and refresh the jobs it saw (`lastSeenAt`,
+`lastMatchedAt`), but never ends a match or marks a job unpublished. `ScrapeRun.status` follows the
+outcome: `succeeded` when every search was complete, `partial` when some were cut short, `failed`
+when nothing could be fetched.
+
+### Search query
+
+`SearchQuery` is built from a search profile after the keyword engine (YAJ-13) expanded the
+synonyms: `keywords` (one or more), `location` (free text or `null`), `workModes` (empty accepts
+any) and `postedWithinDays`. Each provider declares in `metadata.serverFilters` which filters its
+source applies on its side (`location`, `workMode`, `postedWithin`). The rest may be ignored: the
+core filters the normalized jobs again anyway. For example LinkedIn's guest search ignores its
+remote and seniority filters, so its provider declares `['location', 'postedWithin']`.
+
+### Source metadata
+
+| Field             | Purpose                                                                                                                                                   |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `source`          | Source id (see below).                                                                                                                                    |
+| `displayName`     | Name shown to the user and used for attribution ("Get on Board").                                                                                         |
+| `url`             | Home page of the source, linked next to its jobs to credit it (GetOnBrd ToS 7.1(a)). Each job's own `url` is the per-job credit and apply link.           |
+| `restriction`     | `null`, or `{ notice }` for an [opt-in restricted source](../CONTRIBUTING.md#opt-in-restricted-sources). The CLI and dashboard show `notice` first.       |
+| `serverFilters`   | Query filters the source applies on its side.                                                                                                             |
+| `staleAfterHours` | Hide a job no run has seen for this long (GetOnBrd: `24`, from ToS 7.1(d)), or `null`. Applied by the orchestrator and the job queries, not the provider. |
+
+### Source ids
+
+`JobSource` is a **branded string** (`/^[a-z][a-z0-9-]{0,31}$/`), not a closed union of the
+known sources. With a union, every new source would need an edit in `packages/shared`, which breaks
+the "a new source is a new module, no core change" rule; `JobOffer.source` is already a plain string
+for the same reason. The brand keeps arbitrary strings out (`jobSource('getonbrd')` or
+`JobSourceSchema` create one). The list of sources that exist is the registry's content at runtime.
+
+## Registry and enabling sources
+
+Providers are Nest providers marked with `@RegisterJobProvider()` and listed in their source
+module's `providers`. Nest has no multi-provider tokens, so the decorator is a discoverable one
+(`DiscoveryService.createDecorator()`): when the app starts, `JobProviderRegistry` collects every
+marked provider from every module. It lives in the discovery module, next to its future consumers
+(the orchestrator, YAJ-16) and is exported from the module's `index.ts` for the CLI (YAJ-21/22).
+
+`ENABLED_JOB_SOURCES` (comma-separated ids) decides which sources run:
+
+- **Unset or empty:** every registered source except the opt-in restricted ones.
+- **Set:** exactly the listed sources. Naming a restricted source is how the user opts in; there is
+  no wildcard, so a restricted source is never enabled by accident.
+
+`registry.sources()` lists every source with its metadata and `enabled` flag (what the CLI needs to
+show restricted notices and how to enable a source), `registry.enabledProviders()` returns the
+providers runs use, and `registry.resolve(id)` returns one provider or throws
+`UnknownJobSourceError` / `JobSourceDisabledError`. The app refuses to start when two providers
+claim one source, when a provider's metadata is invalid, or when `ENABLED_JOB_SOURCES` names a
+source nobody registered. Enabling a restricted source also logs its notice as a warning at startup;
+showing the warning before a run is the CLI's job.
+
+## Mapping to the database
+
+How the orchestrator stores a `NormalizedJob` (schema in
+[`apps/api/prisma/schema.prisma`](../apps/api/prisma/schema.prisma), decisions in
+[`data-model.md`](data-model.md)):
+
+| `NormalizedJob`                      | Database                                                                         |
+| ------------------------------------ | -------------------------------------------------------------------------------- |
+| `source`, `externalId`, `url`        | `JobOffer.source`, `externalId`, `url` (unique on `source` + `externalId`)       |
+| `title`, `company.name/url`          | `JobOffer.title`, `company`, `companyUrl`                                        |
+| `locationRaw`, `locations[]`         | `JobOffer.locationRaw`, one `JobOfferLocation` row per entry                     |
+| `workMode`                           | `JobOffer.workMode` (same enum values)                                           |
+| `seniority.raw`                      | `JobOffer.seniority`                                                             |
+| `salary.raw/min/max/currency/period` | `JobOffer.salaryRaw`, `salaryMin`, `salaryMax`, `salaryCurrency`, `salaryPeriod` |
+| `description.html`                   | `JobOffer.description`                                                           |
+| `tags`                               | `JobOffer.tags` (JSON array)                                                     |
+| `published.at/precision`             | `JobOffer.publishedAt`, `publishedAtPrecision` (same enum values)                |
+| `detailLevel`                        | not stored: a stored job without a description is a listing                      |
+| the run's clock                      | `firstSeenAt`, `lastSeenAt`; `JobOfferMatch.firstMatchedAt/lastMatchedAt`        |
+| `fetchDetail` → `gone`               | `JobOffer.unpublishedAt`                                                         |
+
+No migration was needed. Not stored yet, as follow-ups when a feature needs them:
+`seniority.level`, `employmentType` and `description.text`. A source that only gives plain text has
+no description column yet; storing it escaped as HTML is the simplest stopgap.
+
+## How each source maps
+
+Proposals for the provider tickets (GetOnBrd YAJ-18, LinkedIn YAJ-20), reconciling the two
+`NormalizedJob` drafts in the research notes:
+
+| Field            | GetOnBrd (single-phase)                                                                                                   | LinkedIn guest pages (two-phase, restricted)                                                                                                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `externalId`     | job slug `id`                                                                                                             | numeric job id, as a string                                                                                                                                                                                   |
+| `url`            | `links.public_url`                                                                                                        | rebuilt as `https://www.linkedin.com/jobs/view/{id}`                                                                                                                                                          |
+| `detailLevel`    | `full` from search (expanded search has every field)                                                                      | `listing` from search, `full` after `fetchDetail`                                                                                                                                                             |
+| `locationRaw`    | `null`                                                                                                                    | card location text                                                                                                                                                                                            |
+| `locations`      | `location_cities` / `_regions` / `_tenants` → city / region / country entries (fallback `countries`, skipping `"Remote"`) | best effort from the text (country = last segment), or `[]`                                                                                                                                                   |
+| `workMode`       | `remote_modality`: `no_remote` → `onsite`, `hybrid` → `hybrid`, `*_remote` → `remote`                                     | `null` (guests never see it; no guessing from titles)                                                                                                                                                         |
+| `seniority`      | `raw` = seniority name; `no_experience` → `entry`, `junior`, `semi_senior` → `mid`, `senior`, `expert` → `lead`           | `raw` = "Seniority level" criterion; Internship / Entry level → `entry`, Associate → `junior`, Mid-Senior level → `senior`, Director → `lead`, Executive → `executive`, Not Applicable → `null` (detail only) |
+| `employmentType` | `modality`: `full_time`, `part_time`, `freelance` → `contract`, `internship`                                              | "Employment type" criterion; Other / Volunteer → `null` (detail only)                                                                                                                                         |
+| `salary`         | `raw: null`, `min_salary` / `max_salary`, `currency: null`, `period: null` (not in the JSON)                              | `raw` = salary text; amounts, currency and period only when unambiguous (`€` → `EUR`; `$` stays `null`)                                                                                                       |
+| `description`    | `{ html: sections joined in page order, text: null }`                                                                     | `{ html, text }` from the description markup (detail only)                                                                                                                                                    |
+| `tags`           | tag names                                                                                                                 | `[]`                                                                                                                                                                                                          |
+| `published`      | `published_at` → `{ at, precision: 'instant' }`                                                                           | card `time[datetime]` → `{ at: midnight UTC, precision: 'day' }`                                                                                                                                              |
+| `fetchDetail`    | none (no public single-job endpoint)                                                                                      | `/jobs-guest/jobs/api/jobPosting/{id}`; `404` → `gone`                                                                                                                                                        |
+| metadata         | `restriction: null`, `serverFilters: ['location']` (country code), `staleAfterHours: 24`                                  | `restriction: { notice }`, `serverFilters: ['location', 'postedWithin']`, `staleAfterHours: null`                                                                                                             |
+
+What the research drafts proposed and the contract dropped or changed:
+
+- `workMode` + `remoteScope` (GetOnBrd) vs `workplaceType` with `unknown` (LinkedIn): one nullable
+  `workMode`; `null` is "unknown". A remote job's `locations` hold the areas it is open to. Whether
+  a remote job is open worldwide is not modeled yet (GetOnBrd `fully_remote` gives `[]`).
+- Seniority scales (five vs six levels): one six-level scale plus the label in `raw`.
+- `locations[]` vs `location.raw`: both, as `locations` and `locationRaw`.
+- `descriptionHtml` vs `{ html, text }`: `description: { html, text } | null`, each part nullable.
+- `postedAt: Date` vs a day-precision string: `published: { at: Date, precision } | null`, with
+  the database's `instant` / `day` values.
+- `raw` / `extra` payloads: dropped. Nothing source-specific is stored (see data-model.md), and a raw
+  payload could carry personal data. Company website, logo and source id, `applicantCount`,
+  `expiresAt`, `category`, `language` and `applyType` are dropped too, until a feature needs them.
+- `fetchedAt`: the orchestrator owns the clock (`lastSeenAt`).
