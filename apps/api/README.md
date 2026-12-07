@@ -26,12 +26,13 @@ them with zod at startup and refuses to start if one is invalid.
 Any startup failure (an invalid variable, a port already in use, a failing module hook) is logged
 once and the process exits with code 1.
 
-| Variable    | Default       | Description                                                       |
-| ----------- | ------------- | ----------------------------------------------------------------- |
-| `NODE_ENV`  | `development` | `development` logs human-readable lines; anything else logs JSON. |
-| `HOST`      | `127.0.0.1`   | Interface to listen on. Use `0.0.0.0` to opt in to your network.  |
-| `PORT`      | `3001`        | TCP port.                                                         |
-| `LOG_LEVEL` | `info`        | Minimum pino log level.                                           |
+| Variable       | Default                | Description                                                       |
+| -------------- | ---------------------- | ----------------------------------------------------------------- |
+| `NODE_ENV`     | `development`          | `development` logs human-readable lines; anything else logs JSON. |
+| `HOST`         | `127.0.0.1`            | Interface to listen on. Use `0.0.0.0` to opt in to your network.  |
+| `PORT`         | `3001`                 | TCP port.                                                         |
+| `LOG_LEVEL`    | `info`                 | Minimum pino log level.                                           |
+| `DATABASE_URL` | `file:./data/yajob.db` | SQLite file. Relative paths resolve from `apps/api`.              |
 
 Each HTTP request is logged at `info` (failures at `error`), except successful
 `GET /api/v1/health` checks, which are logged at `debug` so container healthchecks do not flood
@@ -49,6 +50,45 @@ Tests run in an isolated environment (`test/setup.ts`): the variables above are 
 that need a database must use a dedicated one per test, never the development database. See
 [Testing in CONTRIBUTING.md](../../CONTRIBUTING.md#testing) for the conventions and the fixture
 rules.
+
+## Database
+
+Data is stored in SQLite through [Prisma](https://www.prisma.io/) 7 with the
+`@prisma/adapter-better-sqlite3` driver adapter. By default the database is
+`apps/api/data/yajob.db`, which Git ignores. Relative `DATABASE_URL` paths are resolved from
+`apps/api`, not from the working directory, so the API, the seed and the Prisma CLI always open the
+same file, and the directory is created when missing.
+
+- Schema: [`prisma/schema.prisma`](prisma/schema.prisma). Model decisions:
+  [`docs/data-model.md`](../../docs/data-model.md).
+- Migrations: [`prisma/migrations/`](prisma/migrations), committed.
+- CLI configuration: [`prisma.config.ts`](prisma.config.ts). It reads `DATABASE_URL` the same way
+  as the API (process environment first, then `apps/api/.env`).
+- The client is generated into `src/generated/prisma/` (ignored by Git, ESLint and Prettier).
+  `pnpm install` and `pnpm build` generate it, so neither needs an existing database.
+
+Code uses the injectable `PrismaService` from `src/database` (`DatabaseModule` is global). It
+connects during `app.init()`, so a database that cannot be opened stops the bootstrap, and it
+disconnects on `app.close()`. Import the model types and enums from `src/database` too.
+
+Commands, from `apps/api` (or with `pnpm --filter @yajob/api <script>` from the root):
+
+| Command            | What it does                                                                         |
+| ------------------ | ------------------------------------------------------------------------------------ |
+| `pnpm db:migrate`  | Apply pending migrations; after a schema change, create one (`prisma migrate dev`).  |
+| `pnpm db:deploy`   | Apply pending migrations only, never create one (`prisma migrate deploy`).           |
+| `pnpm db:seed`     | Build, then create the example search profile "Fullstack / Frontend". Safe to rerun. |
+| `pnpm db:generate` | Regenerate the Prisma client after editing the schema.                               |
+| `pnpm db:studio`   | Browse the data in Prisma Studio.                                                    |
+
+A fresh setup is `pnpm db:deploy && pnpm db:seed`.
+
+### Postgres
+
+The schema avoids SQLite-only features, so Postgres stays an option. Switching means setting
+`provider = "postgresql"` in the schema, replacing the driver adapter in
+`src/database/sqlite-adapter.ts` (for example `@prisma/adapter-pg`), relaxing the `file:` check on
+`DATABASE_URL`, and generating a new initial migration for Postgres.
 
 ## Modules
 
