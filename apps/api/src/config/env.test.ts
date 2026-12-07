@@ -92,8 +92,11 @@ describe('validateEnv', () => {
     'YaJob/0.1.0 (+https://github.com/KJulo/yajob)',
     'YaJob/1.2.3-rc.1 (+https://github.com/KJulo/yajob)',
     'YaJob/0.1.0 (+https://github.com/KJulo/yajob; ops@example.org)',
-  ])('accepts honest HTTP_USER_AGENT=%s', (ua) => {
-    expect(validateEnv({ HTTP_USER_AGENT: ua }).HTTP_USER_AGENT).toBe(ua);
+    'YaJob/0.1.0 (+https://github.com/KJulo/yajob; https://ops.example.org/bot)',
+  ])('accepts honest HTTP_USER_AGENT=%s and Node Headers can encode it', (ua) => {
+    const parsed = validateEnv({ HTTP_USER_AGENT: ua }).HTTP_USER_AGENT;
+    expect(parsed).toBe(ua);
+    expect(new Headers({ 'user-agent': parsed ?? '' }).get('user-agent')).toBe(ua);
   });
 
   it('treats blank HTTP_SOURCE_OVERRIDES as an empty object', () => {
@@ -138,13 +141,30 @@ describe('validateEnv', () => {
     ['HTTP_USER_AGENT', 'YaJob/0.1.0 (+https://example.com)'],
     ['HTTP_USER_AGENT', 'YaJob/0.1.0 (+https://github.com/KJulo/yajob) Chrome/131.0'],
     ['HTTP_USER_AGENT', 'YaJob/0.1.0 (+https://github.com/KJulo/yajob;   )'],
+    ['HTTP_USER_AGENT', 'YaJob/0.1.0 (+https://github.com/KJulo/yajob; ops@example.org 🚀)'],
+    ['HTTP_USER_AGENT', 'YaJob/0.1.0 (+https://github.com/KJulo/yajob; €)'],
+    ['HTTP_USER_AGENT', 'YaJob/0.1.0 (+https://github.com/KJulo/yajob; a\u2028b)'],
+    ['HTTP_USER_AGENT', 'YaJob/0.1.0 (+https://github.com/KJulo/yajob; café@example.org)'],
+    ['HTTP_TIMEOUT_MS', ''],
     ['HTTP_TIMEOUT_MS', '0'],
+    ['HTTP_MAX_ATTEMPTS', ''],
     ['HTTP_MAX_ATTEMPTS', '0'],
+    ['HTTP_RETRY_BASE_DELAY_MS', ''],
     ['HTTP_RETRY_BASE_DELAY_MS', '-1'],
+    ['HTTP_RETRY_MAX_DELAY_MS', ''],
+    ['HTTP_RETRY_MAX_DELAY_MS', '   '],
+    ['HTTP_MAX_RATE_LIMIT_RETRIES', ''],
+    ['HTTP_MAX_RATE_LIMIT_RETRIES', '   '],
     ['HTTP_RETRY_STATUSES', '404'],
     ['HTTP_RETRY_STATUSES', '429,abc'],
+    ['HTTP_MIN_INTERVAL_MS', ''],
+    ['HTTP_MIN_INTERVAL_MS', '   '],
     ['HTTP_MIN_INTERVAL_MS', '1.5'],
+    ['HTTP_JITTER_MS', ''],
+    ['HTTP_MAX_CONCURRENCY', ''],
     ['HTTP_MAX_CONCURRENCY', '0'],
+    ['HTTP_RATE_LIMIT_COOLDOWN_MS', ''],
+    ['HTTP_RATE_LIMIT_COOLDOWN_MS', '   '],
     ['HTTP_RATE_LIMIT_COOLDOWN_MS', '86400001'],
     ['HTTP_SOURCE_OVERRIDES', 'not-json'],
     ['HTTP_SOURCE_OVERRIDES', '[]'],

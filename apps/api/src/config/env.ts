@@ -9,23 +9,40 @@ import {
   sourcePolicyPresetSchema,
 } from './http-schemas.js';
 
-/** A whole number of milliseconds, read from a string. */
+/**
+ * Parses a non-empty numeric string so blank or whitespace-only env vars (such as
+ * `HTTP_MIN_INTERVAL_MS=""`) are rejected instead of coercing to `0` via `Number("")`.
+ */
+function parseEnvNumber(value: unknown): unknown {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed === '') return Number.NaN;
+    return Number(trimmed);
+  }
+  return value;
+}
+
+/** A whole number of milliseconds, read from a non-empty string. */
 function milliseconds(defaultValue: number) {
-  return z.coerce
-    .number({ error: 'Must be a whole number of milliseconds' })
-    .int()
-    .min(0)
-    .max(MAX_HTTP_DELAY_MS)
+  return z
+    .preprocess(
+      parseEnvNumber,
+      z
+        .number({ error: 'Must be a whole number of milliseconds' })
+        .int()
+        .min(0)
+        .max(MAX_HTTP_DELAY_MS),
+    )
     .default(defaultValue);
 }
 
-/** A whole number within `[min, max]`, read from a string. */
+/** A whole number within `[min, max]`, read from a non-empty string. */
 function wholeNumber(defaultValue: number, min: number, max: number) {
-  return z.coerce
-    .number({ error: 'Must be a whole number' })
-    .int()
-    .min(min)
-    .max(max)
+  return z
+    .preprocess(
+      parseEnvNumber,
+      z.number({ error: 'Must be a whole number' }).int().min(min).max(max),
+    )
     .default(defaultValue);
 }
 
@@ -153,7 +170,7 @@ export const envSchema = z.object({
     .trim()
     .regex(HONEST_USER_AGENT, {
       error:
-        'Must be "YaJob/<version> (+https://github.com/KJulo/yajob)", optionally with "; <contact>" before the closing parenthesis',
+        'Must be "YaJob/<version> (+https://github.com/KJulo/yajob)", optionally with an ASCII "; <contact>" before the closing parenthesis',
     })
     .optional(),
   HTTP_RETRY_STATUSES: retryStatuses,

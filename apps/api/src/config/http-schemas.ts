@@ -53,7 +53,9 @@ export const SOURCE_KEY = /^[a-z0-9][a-z0-9-]*$/;
 
 /**
  * An honest User-Agent: the `YaJob/<version>` product token, then the repository URL, optionally
- * followed by an operator contact, e.g. `YaJob/0.1.0 (+https://github.com/KJulo/yajob; ops@example.org)`.
+ * followed by a printable-ASCII operator contact (RFC 9110 `ctext`, no parentheses, backslash or
+ * non-ASCII so Node's `Headers` ByteString encoding always accepts it), e.g.
+ * `YaJob/0.1.0 (+https://github.com/KJulo/yajob; ops@example.org)`.
  */
 export const HONEST_USER_AGENT =
-  /^YaJob\/\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)? \(\+https:\/\/github\.com\/KJulo\/yajob(?:; [^()\\\p{Cc}\s](?:[^()\\\p{Cc}]*[^()\\\p{Cc}\s])?)?\)$/u;
+  /^YaJob\/\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)? \(\+https:\/\/github\.com\/KJulo\/yajob(?:; [\x21-\x27\x2A-\x5B\x5D-\x7E](?:[\x20-\x27\x2A-\x5B\x5D-\x7E]*[\x21-\x27\x2A-\x5B\x5D-\x7E])?)?\)$/;
