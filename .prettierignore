@@ -2,4 +2,4 @@ pnpm-lock.yaml
 **/dist/
 **/.next/
 **/coverage/
-docs/sources/fixtures/
+docs/sources/fixtures/**/*.html
