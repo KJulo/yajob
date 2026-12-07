@@ -46,8 +46,10 @@ pnpm --filter @yajob/api test:coverage  # coverage report in coverage/
 ```
 
 Tests run in an isolated environment (`test/setup.ts`): the variables above are cleared and
-`NODE_ENV=test` and `LOG_LEVEL=silent` are set, so neither the shell nor `.env` leaks in. Tests
-that need a database must use a dedicated one per test, never the development database. See
+`NODE_ENV=test`, `LOG_LEVEL=silent` and `DATABASE_URL=file::memory:` are set, so neither the shell
+nor `.env` leaks in. Tests that need tables create a dedicated database per test with
+`createTestDatabase()` from `test/database.ts` (a temporary SQLite file with the migrations
+applied), never the development database. See
 [Testing in CONTRIBUTING.md](../../CONTRIBUTING.md#testing) for the conventions and the fixture
 rules.
 
