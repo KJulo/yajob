@@ -25,6 +25,7 @@ describe('validateEnv', () => {
       PORT: 3001,
       LOG_LEVEL: 'info',
       DATABASE_URL: 'file:./data/yajob.db',
+      ENABLED_JOB_SOURCES: null,
       ...HTTP_DEFAULTS,
     });
   });
@@ -37,6 +38,7 @@ describe('validateEnv', () => {
         PORT: '8080',
         LOG_LEVEL: 'debug',
         DATABASE_URL: 'file:/var/lib/yajob/yajob.db',
+        ENABLED_JOB_SOURCES: 'getonbrd',
       }),
     ).toEqual({
       NODE_ENV: 'production',
@@ -44,6 +46,7 @@ describe('validateEnv', () => {
       PORT: 8080,
       LOG_LEVEL: 'debug',
       DATABASE_URL: 'file:/var/lib/yajob/yajob.db',
+      ENABLED_JOB_SOURCES: ['getonbrd'],
       ...HTTP_DEFAULTS,
     });
   });
@@ -97,6 +100,16 @@ describe('validateEnv', () => {
     expect(validateEnv({ HTTP_SOURCE_OVERRIDES: '   ' }).HTTP_SOURCE_OVERRIDES).toEqual({});
   });
 
+  it.each([
+    ['getonbrd,linkedin', ['getonbrd', 'linkedin']],
+    [' getonbrd , linkedin ,', ['getonbrd', 'linkedin']],
+    ['linkedin,linkedin', ['linkedin']],
+    ['', null],
+    [' , ', null],
+  ])('parses ENABLED_JOB_SOURCES=%j', (value, expected) => {
+    expect(validateEnv({ ENABLED_JOB_SOURCES: value }).ENABLED_JOB_SOURCES).toEqual(expected);
+  });
+
   it('ignores variables it does not know', () => {
     expect(validateEnv({ PATH: '/usr/bin' })).not.toHaveProperty('PATH');
   });
@@ -114,6 +127,8 @@ describe('validateEnv', () => {
     ['DATABASE_URL', 'file:./yajob.db?connection_limit=1'],
     ['DATABASE_URL', 'postgresql://localhost/yajob'],
     ['DATABASE_URL', './yajob.db'],
+    ['ENABLED_JOB_SOURCES', 'GetOnBrd'],
+    ['ENABLED_JOB_SOURCES', 'getonbrd,*'],
     ['HTTP_USER_AGENT', ''],
     ['HTTP_USER_AGENT', '   '],
     ['HTTP_USER_AGENT', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0'],

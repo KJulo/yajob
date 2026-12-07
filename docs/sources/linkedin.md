@@ -144,7 +144,11 @@ so the provider can match English labels. Our captures used `en-US,en;q=0.9`.
 
 ## Proposed `NormalizedJob` mapping
 
-The type does not exist yet (YAJ-12). We propose these fields. ⚠️ marks gaps on the LinkedIn side.
+> [!NOTE]
+> The contract has landed (YAJ-12): see [`../job-providers.md`](../job-providers.md) for the final
+> `NormalizedJob` and how LinkedIn maps to it. The draft below is kept as research history.
+
+The type did not exist yet when this was written (YAJ-12). We proposed these fields. ⚠️ marks gaps on the LinkedIn side.
 
 | `NormalizedJob` field | Type (proposal)                                                                                              | LinkedIn source                                           | Notes                                                                                                                  |
 | --------------------- | ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
