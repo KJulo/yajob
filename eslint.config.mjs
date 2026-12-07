@@ -34,7 +34,7 @@ export default defineConfig(
   {
     // Modular monolith boundaries: code outside a module (another module or the app core) may
     // only import its public API (`src/modules/<name>/index.ts`), never its internals. Files
-    // inside a module import each other freely.
+    // inside a module import each other freely. Modules never import the composition root.
     files: ['apps/api/src/**/*.ts'],
     plugins: { boundaries },
     settings: {
@@ -57,6 +57,16 @@ export default defineConfig(
               disallow: { to: { element: { type: 'module', fileInternalPath: '!index.ts' } } },
               message:
                 'Import the "{{ to.element.captured.name }}" module through its public API (modules/{{ to.element.captured.name }}/index.ts), not its internals.',
+            },
+            {
+              // The composition root wires the modules together; a module importing it would
+              // create a cycle and couple the module to the whole app.
+              from: { element: { type: 'module' } },
+              disallow: {
+                to: { element: { type: 'core', fileInternalPath: ['app.module.ts', 'main.ts'] } },
+              },
+              message:
+                'Modules must not import the composition root (src/app.module.ts, src/main.ts).',
             },
           ],
         },
