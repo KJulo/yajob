@@ -17,19 +17,26 @@ async function bootstrap(): Promise<void> {
   // Nest logs the failures of `NestFactory.create` (an invalid environment, a missing provider) and
   // of the app's synchronous methods.
   const app = await NestFactory.create(AppModule, { bufferLogs: true, abortOnError: false });
+  const config = app.get<ConfigService<Env, true>>(ConfigService);
   try {
-    await start(app);
+    await start(app, config);
   } catch (error) {
     try {
       await app.close();
     } catch (closeError) {
       new NestLogger(CONTEXT).error(closeError);
     }
+    // Failures inside `start` are logged at error through pino, which drops them when LOG_LEVEL is
+    // `fatal` or `silent`. A startup failure must never be silent, so write it to stderr then.
+    const logLevel = config.get('LOG_LEVEL', { infer: true });
+    if (logLevel === 'fatal' || logLevel === 'silent') {
+      process.stderr.write(`YaJob API failed to start: ${String(error)}\n`);
+    }
     throw error;
   }
 }
 
-async function start(app: INestApplication): Promise<void> {
+async function start(app: INestApplication, config: ConfigService<Env, true>): Promise<void> {
   const logger = app.get(Logger);
   app.useLogger(logger);
   app.setGlobalPrefix(API_BASE_PATH);
@@ -44,7 +51,6 @@ async function start(app: INestApplication): Promise<void> {
     throw error;
   }
 
-  const config = app.get<ConfigService<Env, true>>(ConfigService);
   const host = config.get('HOST', { infer: true });
   const port = config.get('PORT', { infer: true });
   // Nest logs listen failures itself: a port in use (EADDRINUSE), a privileged port (EACCES), an
