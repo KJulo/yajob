@@ -11,8 +11,10 @@ import type { FullJob, JobSourceMetadata, NormalizedJob, SearchQuery } from '@ya
  * - {@link SinglePhaseJobProvider}: the search results already hold every detail (GetOnBrd's
  *   expanded search), so `search()` yields `full` jobs and there is no `fetchDetail`.
  * - {@link TwoPhaseJobProvider}: the search results are listing cards (LinkedIn), so `search()`
- *   may yield `listing` jobs and `fetchDetail()` completes one. The orchestrator calls it only for
- *   postings it has not stored yet, after deduplication, because requests are the scarce resource.
+ *   may yield `listing` jobs and `fetchDetail()` fetches one posting's detail payload. The
+ *   orchestrator calls it only for postings it has not stored yet (or when re-checking a stored
+ *   row), after deduplication, because requests are the scarce resource, and merges the detail onto
+ *   the listing or stored job with `mergeJobDetail()` so listing-only fields are preserved.
  *
  * Providers are Nest providers marked with `@RegisterJobProvider()`; see `JobProviderRegistry`.
  */
@@ -33,9 +35,15 @@ export interface TwoPhaseJobProvider extends JobProviderBase {
   /** Yields every matching job, possibly as a `listing`. See {@link JobSearch}. */
   search(query: SearchQuery, context: SearchContext): JobSearch;
   /**
-   * Fetches one posting's details. Resolves `{ status: 'gone' }` only when the source confirms the
-   * posting no longer exists (LinkedIn answers `404`); the orchestrator then sets
+   * Fetches one posting's details without needing a listing card (so callers can also run
+   * `404`/`gone` checks on stored rows). Resolves `{ status: 'gone' }` only when the source
+   * confirms the posting no longer exists (LinkedIn answers `404`); the orchestrator then sets
    * `JobOffer.unpublishedAt`. Rate limits, blocks and network failures throw a `JobProviderError`.
+   *
+   * A source's detail endpoint may omit fields that only exist on search listing cards (e.g.
+   * LinkedIn's `published` date). Providers return `null` (or `[]`) for those fields instead of
+   * caching listing state, and callers merge the result onto the listing or stored job with
+   * `mergeJobDetail()` so existing listing-only fields are never wiped.
    */
   fetchDetail(externalId: string, context: SearchContext): Promise<JobDetailResult>;
 }

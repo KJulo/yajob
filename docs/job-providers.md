@@ -5,14 +5,14 @@ the contract every provider implements (YAJ-12) and how it maps onto the databas
 step-by-step guide to writing one is
 [Adding a new job source](../CONTRIBUTING.md#adding-a-new-job-source) in CONTRIBUTING.md.
 
-| Piece                                                 | Where                                                                                                        |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `JobSource`, `NormalizedJob`, `SearchQuery`, metadata | [`packages/shared/src/discovery/`](../packages/shared/src/discovery) (zod schemas plus inferred types)       |
-| `JobProvider`, outcomes, errors, `consumeSearch`      | [`apps/api/src/modules/discovery/providers/`](../apps/api/src/modules/discovery/providers)                   |
-| `JobProviderRegistry`, `@RegisterJobProvider()`       | same folder, exported from the discovery module's `index.ts`                                                 |
-| Source modules (one per source)                       | [`apps/api/src/modules/discovery/sources/`](../apps/api/src/modules/discovery/sources), `JOB_SOURCE_MODULES` |
-| Fake provider for tests                               | [`apps/api/test/fake-job-provider.ts`](../apps/api/test/fake-job-provider.ts)                                |
-| Research behind the choices (GetOnBrd, LinkedIn)      | [`sources/getonbrd.md`](sources/getonbrd.md), [`sources/linkedin.md`](sources/linkedin.md)                   |
+| Piece                                                              | Where                                                                                                        |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `JobSource`, `NormalizedJob`, `SearchQuery`, metadata              | [`packages/shared/src/discovery/`](../packages/shared/src/discovery) (zod schemas plus inferred types)       |
+| `JobProvider`, outcomes, errors, `consumeSearch`, `mergeJobDetail` | [`apps/api/src/modules/discovery/providers/`](../apps/api/src/modules/discovery/providers)                   |
+| `JobProviderRegistry`, `@RegisterJobProvider()`                    | same folder, exported from the discovery module's `index.ts`                                                 |
+| Source modules (one per source)                                    | [`apps/api/src/modules/discovery/sources/`](../apps/api/src/modules/discovery/sources), `JOB_SOURCE_MODULES` |
+| Fake provider for tests                                            | [`apps/api/test/fake-job-provider.ts`](../apps/api/test/fake-job-provider.ts)                                |
+| Research behind the choices (GetOnBrd, LinkedIn)                   | [`sources/getonbrd.md`](sources/getonbrd.md), [`sources/linkedin.md`](sources/linkedin.md)                   |
 
 ## The contract
 
@@ -39,14 +39,19 @@ type JobDetailResult = { status: 'found'; job: FullJob } | { status: 'gone' };
   sketched a public `normalize(raw)`; keeping it internal means the core needs no generic raw type
   and nothing source-specific crosses the boundary.)
 - **Listing vs full.** `NormalizedJob.detailLevel` says whether a job is a `listing` (a search
-  card; `fetchDetail` can add more, so a `null` may mean "not fetched yet") or `full` (every field
-  the source has; a `null` means the source does not give it). The types tie this to the provider
-  kind: a single-phase provider can only yield `FullJob`s and has no `fetchDetail`; a two-phase
-  provider must implement `fetchDetail`. `isTwoPhaseProvider()` tells them apart at runtime.
-- **Detail fetches are for new postings.** The orchestrator calls `fetchDetail` only for postings
-  it has not stored yet, after dedup, because requests are the scarce resource (LinkedIn needs ≥ 30
-  s between requests). `{ status: 'gone' }` is an authoritative "unpublished" signal (LinkedIn's
-  `404`).
+  card; `fetchDetail` can add more, so a `null` may mean "not fetched yet") or `full` (built from a
+  complete payload: a single-phase search result, a two-phase `fetchDetail` response, or the merged
+  result of a listing and its detail). The types tie this to the provider kind: a single-phase
+  provider can only yield `FullJob`s and has no `fetchDetail`; a two-phase provider must implement
+  `fetchDetail`. `isTwoPhaseProvider()` tells them apart at runtime.
+- **Detail fetches and merging.** The orchestrator calls `fetchDetail(externalId, context)` only for
+  postings it has not stored yet (after dedup) or when re-checking a stored row, because requests
+  are the scarce resource (LinkedIn needs ≥ 30 s between requests). `{ status: 'gone' }` is an
+  authoritative "unpublished" signal (LinkedIn's `404`). Because `fetchDetail` is stateless and some
+  detail endpoints omit listing-only fields (LinkedIn's `jobPosting/{id}` has no absolute date, so
+  `published` is `null`), callers merge a `found` detail onto the listing or stored job with
+  `mergeJobDetail(base, detail)`: populated fields from `detail` win, while `null` fields and empty
+  lists (`locations`, `tags`) preserve existing values from `base`.
 - **Errors.** Providers throw `JobProviderError` with a `kind`: `rate_limited`, `blocked`,
   `transient` or `fatal`, plus `retryAfterMs` when the source said. They never retry in a tight
   loop and never try to get around a block.
@@ -133,20 +138,20 @@ How the orchestrator stores a `NormalizedJob` (schema in
 [`apps/api/prisma/schema.prisma`](../apps/api/prisma/schema.prisma), decisions in
 [`data-model.md`](data-model.md)):
 
-| `NormalizedJob`                      | Database                                                                         |
-| ------------------------------------ | -------------------------------------------------------------------------------- |
-| `source`, `externalId`, `url`        | `JobOffer.source`, `externalId`, `url` (unique on `source` + `externalId`)       |
-| `title`, `company.name/url`          | `JobOffer.title`, `company`, `companyUrl`                                        |
-| `locationRaw`, `locations[]`         | `JobOffer.locationRaw`, one `JobOfferLocation` row per entry                     |
-| `workMode`                           | `JobOffer.workMode` (same enum values)                                           |
-| `seniority.raw`                      | `JobOffer.seniority`                                                             |
-| `salary.raw/min/max/currency/period` | `JobOffer.salaryRaw`, `salaryMin`, `salaryMax`, `salaryCurrency`, `salaryPeriod` |
-| `description.html`                   | `JobOffer.description`                                                           |
-| `tags`                               | `JobOffer.tags` (JSON array)                                                     |
-| `published.at/precision`             | `JobOffer.publishedAt`, `publishedAtPrecision` (same enum values)                |
-| `detailLevel`                        | not stored: a stored job without a description is a listing                      |
-| the run's clock                      | `firstSeenAt`, `lastSeenAt`; `JobOfferMatch.firstMatchedAt/lastMatchedAt`        |
-| `fetchDetail` → `gone`               | `JobOffer.unpublishedAt`                                                         |
+| `NormalizedJob`                      | Database                                                                                                                                        |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `source`, `externalId`, `url`        | `JobOffer.source`, `externalId`, `url` (unique on `source` + `externalId`)                                                                      |
+| `title`, `company.name/url`          | `JobOffer.title`, `company`, `companyUrl`                                                                                                       |
+| `locationRaw`, `locations[]`         | `JobOffer.locationRaw`, one `JobOfferLocation` row per entry                                                                                    |
+| `workMode`                           | `JobOffer.workMode` (same enum values)                                                                                                          |
+| `seniority.raw`                      | `JobOffer.seniority`                                                                                                                            |
+| `salary.raw/min/max/currency/period` | `JobOffer.salaryRaw`, `salaryMin`, `salaryMax`, `salaryCurrency`, `salaryPeriod`                                                                |
+| `description.html`                   | `JobOffer.description`                                                                                                                          |
+| `tags`                               | `JobOffer.tags` (JSON array)                                                                                                                    |
+| `published.at/precision`             | `JobOffer.publishedAt`, `publishedAtPrecision` (same enum values)                                                                               |
+| `detailLevel`                        | not stored yet (YAJ-16 should store `detailLevel` or a `detailFetchedAt` timestamp rather than assuming `description === null` means a listing) |
+| the run's clock                      | `firstSeenAt`, `lastSeenAt`; `JobOfferMatch.firstMatchedAt/lastMatchedAt`                                                                       |
+| `fetchDetail` → `gone`               | `JobOffer.unpublishedAt`                                                                                                                        |
 
 No migration was needed. Not stored yet, as follow-ups when a feature needs them:
 `seniority.level`, `employmentType` and `description.text`. A source that only gives plain text has
@@ -161,7 +166,7 @@ Proposals for the provider tickets (GetOnBrd YAJ-18, LinkedIn YAJ-20), reconcili
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `externalId`     | job slug `id`                                                                                                             | numeric job id, as a string                                                                                                                                                                                   |
 | `url`            | `links.public_url`                                                                                                        | rebuilt as `https://www.linkedin.com/jobs/view/{id}`                                                                                                                                                          |
-| `detailLevel`    | `full` from search (expanded search has every field)                                                                      | `listing` from search, `full` after `fetchDetail`                                                                                                                                                             |
+| `detailLevel`    | `full` from search (expanded search has every field)                                                                      | `listing` from search, `full` from `fetchDetail` (merged with `mergeJobDetail` onto the listing or stored job)                                                                                                |
 | `locationRaw`    | `null`                                                                                                                    | card location text                                                                                                                                                                                            |
 | `locations`      | `location_cities` / `_regions` / `_tenants` → city / region / country entries (fallback `countries`, skipping `"Remote"`) | best effort from the text (country = last segment), or `[]`                                                                                                                                                   |
 | `workMode`       | `remote_modality`: `no_remote` → `onsite`, `hybrid` → `hybrid`, `*_remote` → `remote`                                     | `null` (guests never see it; no guessing from titles)                                                                                                                                                         |
@@ -170,7 +175,7 @@ Proposals for the provider tickets (GetOnBrd YAJ-18, LinkedIn YAJ-20), reconcili
 | `salary`         | `raw: null`, `min_salary` / `max_salary`, `currency: null`, `period: null` (not in the JSON)                              | `raw` = salary text; amounts, currency and period only when unambiguous (`€` → `EUR`; `$` stays `null`)                                                                                                       |
 | `description`    | `{ html: sections joined in page order, text: null }`                                                                     | `{ html, text }` from the description markup (detail only)                                                                                                                                                    |
 | `tags`           | tag names                                                                                                                 | `[]`                                                                                                                                                                                                          |
-| `published`      | `published_at` → `{ at, precision: 'instant' }`                                                                           | card `time[datetime]` → `{ at: midnight UTC, precision: 'day' }`                                                                                                                                              |
+| `published`      | `published_at` → `{ at, precision: 'instant' }`                                                                           | card `time[datetime]` → `{ at: midnight UTC, precision: 'day' }`; `fetchDetail` returns `null` (listing-only; preserved by `mergeJobDetail`)                                                                  |
 | `fetchDetail`    | none (no public single-job endpoint)                                                                                      | `/jobs-guest/jobs/api/jobPosting/{id}`; `404` → `gone`                                                                                                                                                        |
 | metadata         | `restriction: null`, `serverFilters: ['location']` (country code), `staleAfterHours: 24`                                  | `restriction: { notice }`, `serverFilters: ['location', 'postedWithin']`, `staleAfterHours: null`                                                                                                             |
 

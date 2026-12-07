@@ -161,8 +161,9 @@ and read [docs/job-providers.md](docs/job-providers.md) for the contract in deta
    - `SinglePhaseJobProvider` when the search results already hold every detail. `search()` yields
      jobs with `detailLevel: 'full'`.
    - `TwoPhaseJobProvider` when they are listing cards. `search()` yields `detailLevel: 'listing'`
-     jobs and `fetchDetail(externalId)` returns the full job, or `{ status: 'gone' }` when the
-     source confirms the posting no longer exists.
+     jobs and `fetchDetail(externalId)` returns the detail payload as a `FullJob` (leaving any
+     listing-only fields `null` or `[]`, which callers preserve with `mergeJobDetail()`), or
+     `{ status: 'gone' }` when the source confirms the posting no longer exists.
 
    Declare the source's `metadata`: a `jobSource('<source>')` id, display name, attribution URL,
    `restriction` (`null`, or `{ notice }` for a restricted source), the query filters it applies

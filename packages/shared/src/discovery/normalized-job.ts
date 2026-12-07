@@ -58,11 +58,14 @@ export type DatePrecision = z.infer<typeof DatePrecisionSchema>;
 /**
  * How complete a normalized job is:
  *
- * - `listing`: built from a search result only. The provider can fill in more with `fetchDetail`,
- *   so a `null` field may just mean "not fetched yet" (LinkedIn's description, seniority and
- *   employment type).
- * - `full`: everything the source offers is there; a `null` field means the source does not give
- *   it. GetOnBrd's search already returns full jobs.
+ * - `listing`: built from a search result only. A two-phase provider can fill in more with
+ *   `fetchDetail`, so a `null` field may just mean "not fetched yet" (LinkedIn's description,
+ *   seniority and employment type).
+ * - `full`: built from a complete source payload (a single-phase search result, a two-phase
+ *   `fetchDetail` response, or the merged result of a listing and its detail). For a two-phase
+ *   source whose detail endpoint lacks listing-only fields (such as LinkedIn's `published` date),
+ *   a standalone `fetchDetail` response sets those fields to `null` (or `[]`), and callers merge
+ *   it onto the listing or stored job so existing listing-only fields are preserved.
  */
 export const DETAIL_LEVELS = ['listing', 'full'] as const;
 export const DetailLevelSchema = z.enum(DETAIL_LEVELS);
@@ -168,7 +171,11 @@ export const NormalizedJobSchema = z.object({
 
 export type NormalizedJob = z.infer<typeof NormalizedJobSchema>;
 
-/** A job with every field its source offers (`detailLevel: 'full'`). */
+/**
+ * A job at full detail (`detailLevel: 'full'`). A standalone `fetchDetail()` result from a
+ * two-phase source may still leave listing-only fields `null` (or `[]`); merge it onto the listing
+ * or stored job to preserve them.
+ */
 export type FullJob = NormalizedJob & { detailLevel: 'full' };
 
 function utcDay(date: Date): [number, number, number] {

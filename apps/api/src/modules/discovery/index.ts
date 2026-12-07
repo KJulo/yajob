@@ -22,4 +22,5 @@ export {
   UnknownJobSourceError,
 } from './providers/job-provider.errors.js';
 export { JobProviderRegistry, type JobSourceStatus } from './providers/job-provider.registry.js';
+export { mergeJobDetail } from './providers/merge-job-detail.js';
 export { RegisterJobProvider } from './providers/register-job-provider.js';
