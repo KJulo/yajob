@@ -6,5 +6,7 @@
     "tsBuildInfoFile": "dist/tsconfig.tsbuildinfo",
     "types": []
   },
-  "include": ["src"]
+  "include": ["src"],
+  // Tests are type-checked by `tsconfig.test.json` and never built into `dist`.
+  "exclude": ["src/**/*.test.ts"]
 }

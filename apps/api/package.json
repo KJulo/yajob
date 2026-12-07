@@ -8,7 +8,10 @@
   "scripts": {
     "build": "tsc -b",
     "dev": "tsc -b && concurrently --kill-others --names tsc,api \"tsc -b --watch --preserveWatchOutput\" \"node --watch dist/main.js\"",
-    "start": "node dist/main.js"
+    "start": "node dist/main.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@nestjs/common": "^12.6.3",
@@ -28,7 +31,10 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@nestjs/testing": "^12.6.3",
     "@types/node": "^24.19.4",
-    "concurrently": "^10.1.0"
+    "@vitest/coverage-v8": "^5.1.2",
+    "concurrently": "^10.1.0",
+    "vitest": "^5.1.2"
   }
 }

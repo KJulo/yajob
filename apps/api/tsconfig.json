@@ -11,5 +11,7 @@
     "emitDecoratorMetadata": true
   },
   "include": ["src"],
+  // Tests are type-checked by `tsconfig.test.json` and never built into `dist`.
+  "exclude": ["src/**/*.test.ts"],
   "references": [{ "path": "../../packages/shared" }]
 }
