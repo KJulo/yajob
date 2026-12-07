@@ -2,7 +2,7 @@
   "name": "@yajob/shared",
   "version": "0.0.0",
   "private": true,
-  "description": "Types and DTOs shared across YaJob apps.",
+  "description": "Types, zod schemas and oRPC contracts shared across YaJob apps.",
   "license": "AGPL-3.0-only",
   "type": "module",
   "exports": {
@@ -13,5 +13,9 @@
   },
   "scripts": {
     "build": "tsc -b"
+  },
+  "dependencies": {
+    "@orpc/contract": "^1.17.3",
+    "zod": "^4.6.7"
   }
 }

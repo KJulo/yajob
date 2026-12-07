@@ -1,5 +1,6 @@
 import eslint from '@eslint/js';
 import prettier from 'eslint-config-prettier/flat';
+import boundaries from 'eslint-plugin-boundaries';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
@@ -19,6 +20,58 @@ export default defineConfig(
   {
     files: ['**/*.{js,mjs,cjs}'],
     extends: [tseslint.configs.disableTypeChecked],
+  },
+  {
+    files: ['apps/api/**/*.ts'],
+    rules: {
+      // NestJS modules are empty classes configured by their decorator.
+      '@typescript-eslint/no-extraneous-class': ['error', { allowWithDecorator: true }],
+      // NestJS declares its option bags (e.g. `NestApplicationOptions`) as classes that are
+      // meant to be passed as plain object literals.
+      '@typescript-eslint/no-unsafe-class-instance-assignment': 'off',
+    },
+  },
+  {
+    // Modular monolith boundaries: code outside a module (another module or the app core) may
+    // only import its public API (`src/modules/<name>/index.ts`), never its internals. Files
+    // inside a module import each other freely. Modules never import the composition root.
+    files: ['apps/api/src/**/*.ts'],
+    plugins: { boundaries },
+    settings: {
+      'import/resolver': {
+        typescript: { project: 'apps/api/tsconfig.json' },
+      },
+      'boundaries/elements': [
+        { type: 'module', pattern: 'apps/api/src/modules/*', capture: ['name'] },
+        // Everything else in src (bootstrap, root module, config, logging).
+        { type: 'core', pattern: 'apps/api/src' },
+      ],
+    },
+    rules: {
+      'boundaries/dependencies': [
+        'error',
+        {
+          default: 'allow',
+          policies: [
+            {
+              disallow: { to: { element: { type: 'module', fileInternalPath: '!index.ts' } } },
+              message:
+                'Import the "{{ to.element.captured.name }}" module through its public API (modules/{{ to.element.captured.name }}/index.ts), not its internals.',
+            },
+            {
+              // The composition root wires the modules together; a module importing it would
+              // create a cycle and couple the module to the whole app.
+              from: { element: { type: 'module' } },
+              disallow: {
+                to: { element: { type: 'core', fileInternalPath: ['app.module.ts', 'main.ts'] } },
+              },
+              message:
+                'Modules must not import the composition root (src/app.module.ts, src/main.ts).',
+            },
+          ],
+        },
+      ],
+    },
   },
   prettier,
 );
