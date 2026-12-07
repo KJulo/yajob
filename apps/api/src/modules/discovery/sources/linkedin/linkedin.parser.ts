@@ -513,10 +513,16 @@ function detectSalaryPeriod(text: string): SalaryPeriod | null {
   return null;
 }
 
+const SALARY_NUMBER_TOKEN_PATTERN = /(\d[\d,.]*\d|\d)([kK])?/g;
+const VALID_SALARY_NUMBER_PATTERN = /^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/;
+
 function parseSalaryAmount(text: string): number | null {
-  const match = /(\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?)([kK])?/.exec(text);
-  if (!match?.[1]) return null;
-  const numeric = Number(match[1].replace(/,/g, ''));
+  const matches = [...text.matchAll(SALARY_NUMBER_TOKEN_PATTERN)];
+  if (matches.length !== 1) return null;
+  const match = matches[0];
+  const rawNumber = match?.[1];
+  if (!rawNumber || !VALID_SALARY_NUMBER_PATTERN.test(rawNumber)) return null;
+  const numeric = Number(rawNumber.replace(/,/g, ''));
   if (!Number.isFinite(numeric) || numeric < 0) return null;
   const multiplier = match[2] !== undefined ? 1000 : 1;
   return numeric * multiplier;

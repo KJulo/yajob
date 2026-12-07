@@ -331,9 +331,99 @@ describe('LinkedIn normalization helpers', () => {
       },
     ],
     [
+      '€100,000.00/yr - €150,000.50/yr',
+      {
+        raw: '€100,000.00/yr - €150,000.50/yr',
+        min: 100_000,
+        max: 150_000.5,
+        currency: 'EUR',
+        period: 'year',
+      },
+    ],
+    [
+      '$100000/yr',
+      {
+        raw: '$100000/yr',
+        min: 100_000,
+        max: 100_000,
+        currency: null,
+        period: 'year',
+      },
+    ],
+    [
+      '$90000/yr - $120000/yr',
+      {
+        raw: '$90000/yr - $120000/yr',
+        min: 90_000,
+        max: 120_000,
+        currency: null,
+        period: 'year',
+      },
+    ],
+    [
+      '€100000.50/yr',
+      {
+        raw: '€100000.50/yr',
+        min: 100_000.5,
+        max: 100_000.5,
+        currency: 'EUR',
+        period: 'year',
+      },
+    ],
+    [
+      '$4500/mo',
+      {
+        raw: '$4500/mo',
+        min: 4500,
+        max: 4500,
+        currency: null,
+        period: 'month',
+      },
+    ],
+    [
+      '$75.25/hr',
+      {
+        raw: '$75.25/hr',
+        min: 75.25,
+        max: 75.25,
+        currency: null,
+        period: 'hour',
+      },
+    ],
+    [
       'Competitive salary',
       {
         raw: 'Competitive salary',
+        min: null,
+        max: null,
+        currency: null,
+        period: null,
+      },
+    ],
+    [
+      '$100,00/yr',
+      {
+        raw: '$100,00/yr',
+        min: null,
+        max: null,
+        currency: null,
+        period: null,
+      },
+    ],
+    [
+      '€70.000,00/yr',
+      {
+        raw: '€70.000,00/yr',
+        min: null,
+        max: null,
+        currency: null,
+        period: null,
+      },
+    ],
+    [
+      '$50,000 + $10,000 bonus',
+      {
+        raw: '$50,000 + $10,000 bonus',
         min: null,
         max: null,
         currency: null,
