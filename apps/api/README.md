@@ -1,7 +1,8 @@
 # @yajob/api
 
 YaJob backend, built with NestJS. It serves the versioned REST API under `/api/v1`, implementing
-the oRPC contracts from [`@yajob/shared`](../../packages/shared).
+the oRPC contracts from [`@yajob/shared`](../../packages/shared), and ships the `yajob` command line
+tool (see [CLI](#cli)).
 
 ## Running
 
@@ -12,6 +13,66 @@ pnpm --filter @yajob/api dev     # rebuild on change and restart (pretty logs)
 pnpm build && pnpm --filter @yajob/api start
 curl http://127.0.0.1:3001/api/v1/health
 ```
+
+## CLI
+
+The `yajob` command line tool runs the same Nest modules as the API, in-process, without an HTTP
+server: same configuration, database and services. Build once, then run it from the repository
+root (or from `apps/api`):
+
+```sh
+pnpm build
+pnpm yajob --help          # list the commands
+pnpm yajob help <command>  # one command's options
+pnpm yajob sources         # job sources and whether they are enabled
+```
+
+`pnpm yajob` runs the compiled `dist/cli.js`, so rebuild after changing the code. The package also
+declares it as its `yajob` binary.
+
+- **Output.** A command's result goes to stdout, so it can be piped. Logs, warnings and errors go
+  to stderr. The CLI logs from `warn` up unless `LOG_LEVEL` is set in the environment or `.env`.
+- **Exit codes.** `0` on success, `1` on any failure (an invalid environment, an unknown command or
+  option, an error in the command), or the code of a `CliError`. Failures print as one
+  `yajob: <message>` line.
+- **Configuration.** The same variables as the API (see [Configuration](#configuration)), including
+  `DATABASE_URL` and `ENABLED_JOB_SOURCES`.
+
+### Adding a command
+
+Commands use [nest-commander](https://nest-commander.jaymcdoniel.dev/). Each command is one Nest
+module in `src/cli/commands/<name>/`, listed in `CLI_COMMAND_MODULES`
+(`src/cli/commands/index.ts`):
+
+```ts
+// src/cli/commands/example/example.command.ts
+@Command({ name: 'example', description: 'One line shown in yajob --help' })
+export class ExampleCommand extends CommandRunner {
+  constructor(
+    private readonly registry: JobProviderRegistry, // from modules/discovery/index.ts
+    private readonly output: CliOutput,
+  ) {
+    super();
+  }
+
+  async run(args: string[], options: ExampleOptions): Promise<void> {
+    this.output.line('result'); // stdout; use output.warn() for notices on stderr
+  }
+}
+
+// src/cli/commands/example/example.module.ts
+@Module({ imports: [DiscoveryModule], providers: [ExampleCommand] })
+export class ExampleCommandModule {}
+```
+
+- Import service modules and their services through their public API (`modules/<name>/index.ts`);
+  the shared core (config, logging, database, HTTP client) is already loaded by `CliModule`.
+  `pnpm lint` rejects imports of module internals, and modules cannot import the CLI.
+- Print through the injected `CliOutput`, never `console` or `process.stdout`, so tests can read
+  the output. Throw `CliError` for an expected failure (bad input) to print its message without a
+  stack trace.
+- Test commands in-process with `runCli(args, { streams })` from `src/cli/run-cli.ts`, as
+  `test/cli.e2e.test.ts` does.
 
 ## Configuration
 
