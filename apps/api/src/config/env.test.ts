@@ -10,6 +10,7 @@ describe('validateEnv', () => {
       PORT: 3001,
       LOG_LEVEL: 'info',
       DATABASE_URL: 'file:./data/yajob.db',
+      ENABLED_JOB_SOURCES: null,
     });
   });
 
@@ -21,6 +22,7 @@ describe('validateEnv', () => {
         PORT: '8080',
         LOG_LEVEL: 'debug',
         DATABASE_URL: 'file:/var/lib/yajob/yajob.db',
+        ENABLED_JOB_SOURCES: 'getonbrd',
       }),
     ).toEqual({
       NODE_ENV: 'production',
@@ -28,6 +30,7 @@ describe('validateEnv', () => {
       PORT: 8080,
       LOG_LEVEL: 'debug',
       DATABASE_URL: 'file:/var/lib/yajob/yajob.db',
+      ENABLED_JOB_SOURCES: ['getonbrd'],
     });
   });
 
@@ -42,6 +45,16 @@ describe('validateEnv', () => {
     'file::memory:',
   ])('accepts DATABASE_URL=%s', (url) => {
     expect(validateEnv({ DATABASE_URL: url }).DATABASE_URL).toBe(url);
+  });
+
+  it.each([
+    ['getonbrd,linkedin', ['getonbrd', 'linkedin']],
+    [' getonbrd , linkedin ,', ['getonbrd', 'linkedin']],
+    ['linkedin,linkedin', ['linkedin']],
+    ['', null],
+    [' , ', null],
+  ])('parses ENABLED_JOB_SOURCES=%j', (value, expected) => {
+    expect(validateEnv({ ENABLED_JOB_SOURCES: value }).ENABLED_JOB_SOURCES).toEqual(expected);
   });
 
   it('ignores variables it does not know', () => {
@@ -61,6 +74,8 @@ describe('validateEnv', () => {
     ['DATABASE_URL', 'file:./yajob.db?connection_limit=1'],
     ['DATABASE_URL', 'postgresql://localhost/yajob'],
     ['DATABASE_URL', './yajob.db'],
+    ['ENABLED_JOB_SOURCES', 'GetOnBrd'],
+    ['ENABLED_JOB_SOURCES', 'getonbrd,*'],
   ])('rejects %s=%s', (name, value) => {
     expect(() => validateEnv({ [name]: value })).toThrow(
       new RegExp(`^Invalid environment configuration:[\\s\\S]*${name}`),

@@ -1,5 +1,15 @@
 import { Module } from '@nestjs/common';
+import { DiscoveryModule as NestDiscoveryModule } from '@nestjs/core';
+
+import { JobProviderRegistry } from './providers/job-provider.registry.js';
+import { JOB_SOURCE_MODULES } from './sources/index.js';
 
 /** Job Discovery: providers, keyword engine, dedup and scrape runs. */
-@Module({})
+@Module({
+  // Nest's DiscoveryModule (not this one) lets the registry find the `@RegisterJobProvider()`
+  // classes contributed by the source modules.
+  imports: [NestDiscoveryModule, ...JOB_SOURCE_MODULES],
+  providers: [JobProviderRegistry],
+  exports: [JobProviderRegistry],
+})
 export class DiscoveryModule {}

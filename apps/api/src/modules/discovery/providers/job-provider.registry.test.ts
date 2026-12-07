@@ -1,0 +1,151 @@
+import { type DynamicModule, Injectable, Module, Scope, type Type } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { describe, expect, it } from 'vitest';
+
+import {
+  FakeJobProvider,
+  FakeJobSourceModule,
+  testConfigModule,
+} from '../../../../test/fake-job-provider.js';
+import { DiscoveryModule } from '../discovery.module.js';
+import { JobSourceDisabledError, UnknownJobSourceError } from './job-provider.errors.js';
+import { JobProviderRegistry } from './job-provider.registry.js';
+import { RegisterJobProvider } from './register-job-provider.js';
+
+const NOTICE = 'Fake Restricted forbids automated access. It may block your IP.';
+
+const OPEN_SOURCE = FakeJobSourceModule.register({ source: 'fake-open' });
+const OTHER_SOURCE = FakeJobSourceModule.register({ source: 'fake-other' });
+const RESTRICTED_SOURCE = FakeJobSourceModule.register({
+  source: 'fake-restricted',
+  restrictionNotice: NOTICE,
+});
+
+async function bootRegistry(
+  sourceModules: (Type | DynamicModule)[],
+  env: Record<string, string> = {},
+): Promise<JobProviderRegistry> {
+  const moduleRef = await Test.createTestingModule({
+    imports: [testConfigModule(env), DiscoveryModule, ...sourceModules],
+  }).compile();
+  // Runs `onModuleInit`, where the registry collects the providers.
+  await moduleRef.init();
+  return moduleRef.get(JobProviderRegistry);
+}
+
+describe('JobProviderRegistry', () => {
+  it('resolves each registered provider by its source id', async () => {
+    const registry = await bootRegistry([OPEN_SOURCE, OTHER_SOURCE]);
+
+    const open = registry.resolve('fake-open');
+    const other = registry.resolve('fake-other');
+
+    expect(open).toBeInstanceOf(FakeJobProvider);
+    expect(open.metadata.source).toBe('fake-open');
+    expect(other.metadata.source).toBe('fake-other');
+    expect(open).not.toBe(other);
+    expect(registry.enabledProviders()).toEqual([open, other]);
+  });
+
+  it('throws UnknownJobSourceError for a source nobody registered', async () => {
+    const registry = await bootRegistry([OPEN_SOURCE]);
+
+    expect(() => registry.resolve('indeed')).toThrow(UnknownJobSourceError);
+    expect(() => registry.resolve('indeed')).toThrow(/Registered sources: fake-open/);
+  });
+
+  it('starts with no providers', async () => {
+    const registry = await bootRegistry([]);
+
+    expect(registry.sources()).toEqual([]);
+    expect(registry.enabledProviders()).toEqual([]);
+  });
+
+  describe('opt-in restricted sources', () => {
+    it('keeps them disabled by default and exposes their notice', async () => {
+      const registry = await bootRegistry([OPEN_SOURCE, RESTRICTED_SOURCE]);
+
+      expect(registry.sources()).toEqual([
+        { metadata: expect.objectContaining({ source: 'fake-open' }) as unknown, enabled: true },
+        {
+          metadata: expect.objectContaining({
+            source: 'fake-restricted',
+            restriction: { notice: NOTICE },
+          }) as unknown,
+          enabled: false,
+        },
+      ]);
+      expect(registry.enabledProviders().map((p) => p.metadata.source)).toEqual(['fake-open']);
+      expect(() => registry.resolve('fake-restricted')).toThrow(JobSourceDisabledError);
+      expect(() => registry.resolve('fake-restricted')).toThrow(/opt-in restricted source/);
+    });
+
+    it('enables one when ENABLED_JOB_SOURCES names it', async () => {
+      const registry = await bootRegistry([OPEN_SOURCE, RESTRICTED_SOURCE], {
+        ENABLED_JOB_SOURCES: 'fake-open,fake-restricted',
+      });
+
+      expect(registry.resolve('fake-restricted').metadata.restriction).toEqual({ notice: NOTICE });
+      expect(registry.enabledProviders().map((p) => p.metadata.source)).toEqual([
+        'fake-open',
+        'fake-restricted',
+      ]);
+    });
+  });
+
+  it('enables exactly the sources ENABLED_JOB_SOURCES lists', async () => {
+    const registry = await bootRegistry([OPEN_SOURCE, OTHER_SOURCE, RESTRICTED_SOURCE], {
+      ENABLED_JOB_SOURCES: 'fake-other',
+    });
+
+    expect(registry.enabledProviders().map((p) => p.metadata.source)).toEqual(['fake-other']);
+    expect(() => registry.resolve('fake-open')).toThrow(JobSourceDisabledError);
+    expect(() => registry.resolve('fake-open')).not.toThrow(/restricted/);
+  });
+
+  describe('refuses to start', () => {
+    it('when ENABLED_JOB_SOURCES names an unknown source', async () => {
+      await expect(
+        bootRegistry([OPEN_SOURCE], { ENABLED_JOB_SOURCES: 'fake-open,fake-typo' }),
+      ).rejects.toThrow(/ENABLED_JOB_SOURCES names unknown job sources: fake-typo/);
+    });
+
+    it('when two providers claim the same source', async () => {
+      await expect(
+        bootRegistry([
+          OPEN_SOURCE,
+          FakeJobSourceModule.register({ source: 'fake-open', jobs: [] }),
+        ]),
+      ).rejects.toThrow(/Two job providers are registered for the source "fake-open"/);
+    });
+
+    it('when a provider has invalid metadata', async () => {
+      @RegisterJobProvider()
+      @Injectable()
+      class BrokenProvider {
+        readonly metadata = { source: 'Broken Source', displayName: 'Broken' };
+        search(): never {
+          throw new Error('not called');
+        }
+      }
+      @Module({ providers: [BrokenProvider] })
+      class BrokenSourceModule {}
+
+      await expect(bootRegistry([BrokenSourceModule])).rejects.toThrow(
+        /Job provider BrokenProvider has invalid metadata/,
+      );
+    });
+
+    it('when a provider is not a singleton', async () => {
+      @RegisterJobProvider()
+      @Injectable({ scope: Scope.REQUEST })
+      class RequestScopedProvider {}
+      @Module({ providers: [RequestScopedProvider] })
+      class RequestScopedSourceModule {}
+
+      await expect(bootRegistry([RequestScopedSourceModule])).rejects.toThrow(
+        /must be a singleton class provider/,
+      );
+    });
+  });
+});

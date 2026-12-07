@@ -1,3 +1,4 @@
+import { type JobSource, JobSourceSchema } from '@yajob/shared';
 import { z } from 'zod';
 
 import { DEFAULT_DATABASE_URL, sqliteUrlProblem } from './database-url.js';
@@ -30,6 +31,35 @@ export const envSchema = z.object({
       }
     })
     .default(DEFAULT_DATABASE_URL),
+  /**
+   * Job sources to enable, as a comma-separated list of source ids (`getonbrd,linkedin`). Unset
+   * (or empty) enables every registered source except the opt-in restricted ones. Setting it enables
+   * exactly the listed sources, so naming a restricted source here is how the user opts in to it.
+   * There is deliberately no wildcard. Unknown ids stop the API at startup (see the provider
+   * registry). Parsed to `null` when unset.
+   */
+  ENABLED_JOB_SOURCES: z
+    .string()
+    .optional()
+    .transform((value, context): JobSource[] | null => {
+      const ids = (value ?? '')
+        .split(',')
+        .map((id) => id.trim())
+        .filter((id) => id !== '');
+      if (ids.length === 0) {
+        return null;
+      }
+      const sources = new Set<JobSource>();
+      for (const id of ids) {
+        const result = JobSourceSchema.safeParse(id);
+        if (result.success) {
+          sources.add(result.data);
+        } else {
+          context.addIssue({ code: 'custom', message: `${JSON.stringify(id)} is not a source id` });
+        }
+      }
+      return [...sources];
+    }),
 });
 
 export type Env = z.infer<typeof envSchema>;
