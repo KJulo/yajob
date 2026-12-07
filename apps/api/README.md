@@ -26,14 +26,16 @@ them with zod at startup and refuses to start if one is invalid.
 Any startup failure (an invalid variable, a port already in use, a failing module hook) is logged
 once and the process exits with code 1.
 
-| Variable              | Default                | Description                                                                                   |
-| --------------------- | ---------------------- | --------------------------------------------------------------------------------------------- |
-| `NODE_ENV`            | `development`          | `development` logs human-readable lines; anything else logs JSON.                             |
-| `HOST`                | `127.0.0.1`            | Interface to listen on. Use `0.0.0.0` to opt in to your network.                              |
-| `PORT`                | `3001`                 | TCP port.                                                                                     |
-| `LOG_LEVEL`           | `info`                 | Minimum pino log level.                                                                       |
-| `DATABASE_URL`        | `file:./data/yajob.db` | SQLite file. Relative paths resolve from `apps/api`.                                          |
-| `ENABLED_JOB_SOURCES` | unset                  | Comma-separated job sources to enable. Unset: every source except the opt-in restricted ones. |
+| Variable                | Default                | Description                                                                                              |
+| ----------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`              | `development`          | `development` logs human-readable lines; anything else logs JSON.                                        |
+| `HOST`                  | `127.0.0.1`            | Interface to listen on. Use `0.0.0.0` to opt in to your network.                                         |
+| `PORT`                  | `3001`                 | TCP port.                                                                                                |
+| `LOG_LEVEL`             | `info`                 | Minimum pino log level.                                                                                  |
+| `DATABASE_URL`          | `file:./data/yajob.db` | SQLite file. Relative paths resolve from `apps/api`.                                                     |
+| `ENABLED_JOB_SOURCES`   | unset                  | Comma-separated job sources to enable. Unset: every source except the opt-in restricted ones.            |
+| `LINKEDIN_MAX_PAGES`    | `10`                   | Maximum LinkedIn listing pages (10 cards each) per search run before stopping as partial (`1`–`100`).    |
+| `LINKEDIN_FETCH_DETAIL` | `false`                | Enable LinkedIn `fetchDetail()` requests (off by default; each detail fetch costs an extra ≥ 30 s call). |
 
 The `HTTP_*` variables configure the outbound HTTP client; see
 [Outbound HTTP client](#outbound-http-client).

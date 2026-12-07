@@ -17,6 +17,12 @@ const HTTP_DEFAULTS = {
   HTTP_SOURCE_OVERRIDES: {},
 };
 
+/** Defaults of the provider-specific variables. */
+const PROVIDER_DEFAULTS = {
+  LINKEDIN_MAX_PAGES: 10,
+  LINKEDIN_FETCH_DETAIL: false,
+};
+
 describe('validateEnv', () => {
   it('applies the defaults when nothing is set', () => {
     expect(validateEnv({})).toEqual({
@@ -27,6 +33,7 @@ describe('validateEnv', () => {
       DATABASE_URL: 'file:./data/yajob.db',
       ENABLED_JOB_SOURCES: null,
       ...HTTP_DEFAULTS,
+      ...PROVIDER_DEFAULTS,
     });
   });
 
@@ -39,6 +46,8 @@ describe('validateEnv', () => {
         LOG_LEVEL: 'debug',
         DATABASE_URL: 'file:/var/lib/yajob/yajob.db',
         ENABLED_JOB_SOURCES: 'getonbrd',
+        LINKEDIN_MAX_PAGES: '5',
+        LINKEDIN_FETCH_DETAIL: 'true',
       }),
     ).toEqual({
       NODE_ENV: 'production',
@@ -48,6 +57,8 @@ describe('validateEnv', () => {
       DATABASE_URL: 'file:/var/lib/yajob/yajob.db',
       ENABLED_JOB_SOURCES: ['getonbrd'],
       ...HTTP_DEFAULTS,
+      LINKEDIN_MAX_PAGES: 5,
+      LINKEDIN_FETCH_DETAIL: true,
     });
   });
 
@@ -174,6 +185,13 @@ describe('validateEnv', () => {
     ['HTTP_SOURCE_OVERRIDES', '{"getonbrd":{"minIntervalMs":1.5}}'],
     ['HTTP_SOURCE_OVERRIDES', '{"linkedin":{"maxConcurrency":0}}'],
     ['HTTP_SOURCE_OVERRIDES', '{"linkedin":{"stopOn429":"yes"}}'],
+    ['LINKEDIN_MAX_PAGES', ''],
+    ['LINKEDIN_MAX_PAGES', '0'],
+    ['LINKEDIN_MAX_PAGES', '101'],
+    ['LINKEDIN_MAX_PAGES', '2.5'],
+    ['LINKEDIN_FETCH_DETAIL', ''],
+    ['LINKEDIN_FETCH_DETAIL', 'yes'],
+    ['LINKEDIN_FETCH_DETAIL', '1'],
   ])('rejects %s=%s', (name, value) => {
     expect(() => validateEnv({ [name]: value })).toThrow(
       new RegExp(`^Invalid environment configuration:[\\s\\S]*${name}`),

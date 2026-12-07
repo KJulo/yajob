@@ -1,6 +1,6 @@
 import { type DynamicModule, Injectable, Module, Scope, type Type } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
 import { DiscoveryModule as NestDiscoveryModule } from '@nestjs/core';
+import { Test } from '@nestjs/testing';
 import { jobSource, type JobSourceMetadata } from '@yajob/shared';
 import { describe, expect, it } from 'vitest';
 

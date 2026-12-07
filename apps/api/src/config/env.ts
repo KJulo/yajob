@@ -46,6 +46,14 @@ function wholeNumber(defaultValue: number, min: number, max: number) {
     .default(defaultValue);
 }
 
+/** A boolean flag, read from `"true"` or `"false"`. */
+function booleanFlag(defaultValue: boolean) {
+  return z
+    .enum(['true', 'false'], { error: 'Must be "true" or "false"' })
+    .transform((value) => value === 'true')
+    .default(defaultValue);
+}
+
 /** HTTP statuses the client may retry: `429` and `5xx`. Other `4xx` are never retried. */
 const retryStatuses = z
   .string()
@@ -191,6 +199,15 @@ export const envSchema = z.object({
    * defaults above and over the presets that provider modules register.
    */
   HTTP_SOURCE_OVERRIDES: sourceOverrides,
+
+  // LinkedIn provider (opt-in restricted source, see docs/sources/linkedin.md).
+  /** Maximum listing pages (10 cards each) fetched per search run before stopping as partial. */
+  LINKEDIN_MAX_PAGES: wholeNumber(10, 1, 100),
+  /**
+   * Enable LinkedIn detail fetches (`fetchDetail()`). Off by default because each detail page is
+   * an extra request paced at ≥ 30 s.
+   */
+  LINKEDIN_FETCH_DETAIL: booleanFlag(false),
 });
 
 export type Env = z.infer<typeof envSchema>;
