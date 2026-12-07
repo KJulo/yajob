@@ -1,0 +1,327 @@
+import { Test, type TestingModule } from '@nestjs/testing';
+import { type FullJob, jobSource, type JobSourceMetadata, type SearchQuery } from '@yajob/shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { applyMigrations } from '../../../../test/database.js';
+import {
+  fakeJob,
+  FakeJobProvider,
+  type FakeJobSourceOptions,
+  fakeListing,
+  testConfigModule,
+} from '../../../../test/fake-job-provider.js';
+import { DatabaseModule, PrismaService } from '../../../database/index.js';
+import { JobOfferStore } from '../deduplication/job-offer.store.js';
+import {
+  type JobProvider,
+  type JobSearch,
+  SEARCH_COMPLETE,
+  searchStopped,
+  type SinglePhaseJobProvider,
+} from '../providers/job-provider.js';
+import { JobProviderError, UnknownJobSourceError } from '../providers/job-provider.errors.js';
+import { JobProviderRegistry } from '../providers/job-provider.registry.js';
+import { ScrapeRunService } from './scrape-run.service.js';
+import { ScrapeRunStore } from './scrape-run.store.js';
+import { InvalidSearchProfileError, SearchProfileNotFoundError } from './search-profile.js';
+
+/** A registry with a fixed list of providers, all enabled, so tests pick exactly what runs. */
+function stubRegistry(providers: readonly JobProvider[]) {
+  return {
+    enabledProviders: () => [...providers],
+    resolve: (source: string) => {
+      const provider = providers.find(({ metadata }) => metadata.source === source);
+      if (provider === undefined) {
+        throw new UnknownJobSourceError(
+          source,
+          providers.map(({ metadata }) => metadata.source),
+        );
+      }
+      return provider;
+    },
+  };
+}
+
+function fakeProvider(options: FakeJobSourceOptions): FakeJobProvider {
+  return new FakeJobProvider(options);
+}
+
+/** A single-phase provider whose `search()` throws before returning a generator. */
+class ExplodingProvider implements SinglePhaseJobProvider {
+  readonly metadata: JobSourceMetadata = {
+    source: jobSource('exploding'),
+    displayName: 'Exploding',
+    url: 'https://exploding.example',
+    restriction: null,
+    serverFilters: [],
+    staleAfterHours: null,
+  };
+
+  search(): JobSearch<FullJob> {
+    throw new Error('provider bug');
+  }
+}
+
+/** A single-phase provider that aborts the scrape after yielding its first job. */
+class AbortingProvider implements SinglePhaseJobProvider {
+  readonly metadata: JobSourceMetadata = {
+    source: jobSource('aborting'),
+    displayName: 'Aborting',
+    url: 'https://aborting.example',
+    restriction: null,
+    serverFilters: [],
+    staleAfterHours: null,
+  };
+
+  constructor(private readonly controller: AbortController) {}
+
+  async *search(_query: SearchQuery, context: { signal: AbortSignal }): JobSearch<FullJob> {
+    yield fakeJob('aborting', { externalId: 'aborting-1' });
+    this.controller.abort();
+    await Promise.resolve();
+    context.signal.throwIfAborted();
+    return SEARCH_COMPLETE;
+  }
+}
+
+describe('ScrapeRunService', () => {
+  let moduleRef: TestingModule | undefined;
+  let prisma: PrismaService;
+  let profileId: string;
+
+  /** Boots the service with these providers on a fresh in-memory database. */
+  async function boot(providers: readonly JobProvider[]): Promise<ScrapeRunService> {
+    moduleRef = await Test.createTestingModule({
+      imports: [testConfigModule(), DatabaseModule],
+      providers: [
+        JobOfferStore,
+        ScrapeRunStore,
+        ScrapeRunService,
+        { provide: JobProviderRegistry, useValue: stubRegistry(providers) },
+      ],
+    }).compile();
+    await moduleRef.init();
+    prisma = moduleRef.get(PrismaService);
+    await applyMigrations(prisma);
+    const profile = await prisma.searchProfile.create({
+      data: {
+        name: 'Frontend',
+        includeKeywords: ['Frontend Developer'],
+        excludeKeywords: [],
+        location: null,
+        workModes: [],
+      },
+    });
+    profileId = profile.id;
+    return moduleRef.get(ScrapeRunService);
+  }
+
+  beforeEach(() => {
+    moduleRef = undefined;
+  });
+
+  afterEach(async () => {
+    await moduleRef?.close();
+  });
+
+  it('runs every enabled source when none are named', async () => {
+    const service = await boot([fakeProvider({ source: 'one' }), fakeProvider({ source: 'two' })]);
+
+    const result = await service.scrape(profileId);
+
+    expect(result.runs.map(({ source, status }) => [source, status])).toEqual([
+      ['one', 'succeeded'],
+      ['two', 'succeeded'],
+    ]);
+  });
+
+  it('passes the expanded profile query to every provider', async () => {
+    const provider = fakeProvider({ source: 'one' });
+    const service = await boot([provider]);
+
+    await service.scrape(profileId);
+
+    expect(provider.queries).toHaveLength(1);
+    expect(provider.queries[0]).toMatchObject({
+      location: null,
+      workModes: [],
+      postedWithinDays: null,
+    });
+    expect(provider.queries[0]?.keywords).toEqual(
+      expect.arrayContaining(['frontend developer', 'front end developer', 'frontend engineer']),
+    );
+  });
+
+  it('rejects an unknown source before starting any run', async () => {
+    const service = await boot([fakeProvider({ source: 'one' })]);
+
+    await expect(service.scrape(profileId, { sources: ['one', 'nope'] })).rejects.toBeInstanceOf(
+      UnknownJobSourceError,
+    );
+    expect(await prisma.scrapeRun.count()).toBe(0);
+  });
+
+  it('rejects a missing profile and a profile without keywords', async () => {
+    const service = await boot([fakeProvider({ source: 'one' })]);
+    const empty = await prisma.searchProfile.create({
+      data: { name: 'Empty', includeKeywords: [], excludeKeywords: [], workModes: [] },
+    });
+    const broken = await prisma.searchProfile.create({
+      data: { name: 'Broken', includeKeywords: 'react', excludeKeywords: [], workModes: [] },
+    });
+
+    await expect(service.scrape('missing')).rejects.toBeInstanceOf(SearchProfileNotFoundError);
+    await expect(service.scrape(empty.id)).rejects.toBeInstanceOf(InvalidSearchProfileError);
+    await expect(service.scrape(broken.id)).rejects.toBeInstanceOf(InvalidSearchProfileError);
+    expect(await prisma.scrapeRun.count()).toBe(0);
+  });
+
+  it('fails only the run of a provider that throws, and keeps going', async () => {
+    const service = await boot([new ExplodingProvider(), fakeProvider({ source: 'one' })]);
+
+    const result = await service.scrape(profileId);
+
+    expect(result.runs.map(({ source, status }) => [source, status])).toEqual([
+      ['exploding', 'failed'],
+      ['one', 'succeeded'],
+    ]);
+    const failed = await prisma.scrapeRun.findFirstOrThrow({ where: { source: 'exploding' } });
+    expect(failed).toMatchObject({
+      status: 'failed',
+      errors: 1,
+      errorMessage: 'Search stopped (error): provider bug',
+    });
+    expect(failed.finishedAt).not.toBeNull();
+  });
+
+  it('marks a budget stop as partial without counting an error', async () => {
+    const service = await boot([fakeProvider({ source: 'one', end: searchStopped('budget') })]);
+
+    const [run] = (await service.scrape(profileId)).runs;
+
+    expect(run).toMatchObject({
+      status: 'partial',
+      found: 1,
+      inserted: 1,
+      errors: 0,
+      errorMessage: 'Stopped early: the source request budget ran out.',
+    });
+  });
+
+  it('counts an invalid job as an error and stores the valid ones', async () => {
+    const invalid = { ...fakeJob('one', { externalId: 'bad' }), url: 'not a url' };
+    const service = await boot([
+      fakeProvider({ source: 'one', jobs: [invalid, fakeJob('one', { externalId: 'good' })] }),
+    ]);
+
+    const [run] = (await service.scrape(profileId)).runs;
+
+    expect(run).toMatchObject({ status: 'partial', found: 2, inserted: 1, errors: 1 });
+    expect(run?.errorMessage).toMatch(/^Invalid search result one:bad: url /);
+    expect(await prisma.jobOffer.findMany({ select: { externalId: true } })).toEqual([
+      { externalId: 'good' },
+    ]);
+  });
+
+  it('counts a job that cannot be stored as an error and keeps going', async () => {
+    const service = await boot([
+      fakeProvider({
+        source: 'one',
+        jobs: [fakeJob('one', { externalId: 'a' }), fakeJob('one', { externalId: 'b' })],
+      }),
+    ]);
+    const store = moduleRef?.get(JobOfferStore);
+    if (store === undefined) throw new Error('not booted');
+    vi.spyOn(store, 'upsert').mockRejectedValueOnce(new Error('disk full'));
+
+    const [run] = (await service.scrape(profileId)).runs;
+
+    expect(run).toMatchObject({
+      status: 'partial',
+      found: 2,
+      matched: 2,
+      inserted: 1,
+      errors: 1,
+      errorMessage: 'Could not store one:a: disk full',
+    });
+  });
+
+  it('stores the listing when a detail fetch fails and stops fetching after a rate limit', async () => {
+    const [a, b, c] = ['a', 'b', 'c'].map((id) => fakeJob('two', { externalId: id }));
+    if (a === undefined || b === undefined || c === undefined) throw new Error('unreachable');
+    const provider = fakeProvider({
+      source: 'two',
+      jobs: [a, b, c].map(fakeListing),
+      details: { b, c },
+      detailErrors: {
+        a: new JobProviderError(jobSource('two'), 'rate_limited', 'HTTP 429'),
+      },
+    });
+    const service = await boot([provider]);
+
+    const [run] = (await service.scrape(profileId)).runs;
+
+    expect(provider.detailRequests).toEqual(['a']);
+    expect(run).toMatchObject({ status: 'partial', inserted: 3, errors: 1, detailsFetched: 0 });
+    expect(run?.errorMessage).toBe(
+      'Could not fetch the detail of two:a: two: HTTP 429; Detail fetches stopped for the rest of the run (rate_limited).',
+    );
+    const stored = await prisma.jobOffer.findMany({
+      select: { externalId: true, detailFetchedAt: true, description: true },
+      orderBy: { externalId: 'asc' },
+    });
+    expect(stored.every((row) => row.detailFetchedAt === null && row.description === null)).toBe(
+      true,
+    );
+  });
+
+  it('fetches the detail of a stored listing later and unpublishes it when it is gone', async () => {
+    const job = fakeJob('two', { externalId: 'a' });
+    const failing = fakeProvider({
+      source: 'two',
+      jobs: [fakeListing(job)],
+      detailErrors: { a: new JobProviderError(jobSource('two'), 'transient', 'timeout') },
+    });
+    const service = await boot([failing]);
+    await service.scrape(profileId);
+    expect(await prisma.jobOffer.count()).toBe(1);
+
+    // Same source, next run: the listing is stored without detail, so it is fetched again.
+    const gone = fakeProvider({ source: 'two', jobs: [fakeListing(job)], details: {} });
+    const registry = moduleRef?.get(JobProviderRegistry);
+    if (registry === undefined) throw new Error('not booted');
+    vi.spyOn(registry, 'enabledProviders').mockReturnValue([gone]);
+
+    const [run] = (await service.scrape(profileId)).runs;
+
+    expect(gone.detailRequests).toEqual(['a']);
+    expect(run).toMatchObject({
+      status: 'succeeded',
+      detailsFetched: 1,
+      unpublished: 1,
+      inserted: 0,
+      updated: 0,
+    });
+    const row = await prisma.jobOffer.findFirstOrThrow();
+    expect(row.unpublishedAt).toEqual(
+      (await prisma.scrapeRun.findFirstOrThrow({ orderBy: { startedAt: 'desc' } })).startedAt,
+    );
+  });
+
+  it('stops after an abort: the current run is cut short and later sources do not start', async () => {
+    const controller = new AbortController();
+    const service = await boot([new AbortingProvider(controller), fakeProvider({ source: 'one' })]);
+
+    const result = await service.scrape(profileId, { signal: controller.signal });
+
+    expect(result.runs).toHaveLength(1);
+    expect(result.runs[0]).toMatchObject({
+      source: 'aborting',
+      status: 'partial',
+      found: 1,
+      inserted: 1,
+      outcome: { complete: false, reason: 'aborted' },
+    });
+    expect(await prisma.scrapeRun.count()).toBe(1);
+  });
+});

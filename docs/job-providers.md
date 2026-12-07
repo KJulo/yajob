@@ -79,8 +79,8 @@ failure are kept and a buggy provider can never look complete.
 The rule for the orchestrator (YAJ-16): **only a complete search may change anything about jobs it
 did not yield.** A partial search may add and refresh the jobs it saw (`lastSeenAt`,
 `lastMatchedAt`), but never ends a match or marks a job unpublished. `ScrapeRun.status` follows the
-outcome: `succeeded` when every search was complete, `partial` when some were cut short, `failed`
-when nothing could be fetched.
+outcome: `succeeded` when the search was complete, `partial` when it was cut short, `failed`
+when nothing could be fetched (see [Scrape runs](#scrape-runs)).
 
 ### Search query
 
@@ -93,14 +93,14 @@ remote and seniority filters, so its provider declares `['location', 'postedWith
 
 ### Source metadata
 
-| Field             | Purpose                                                                                                                                                   |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `source`          | Source id (see below).                                                                                                                                    |
-| `displayName`     | Name shown to the user and used for attribution ("Get on Board").                                                                                         |
-| `url`             | Home page of the source, linked next to its jobs to credit it (GetOnBrd ToS 7.1(a)). Each job's own `url` is the per-job credit and apply link.           |
-| `restriction`     | `null`, or `{ notice }` for an [opt-in restricted source](../CONTRIBUTING.md#opt-in-restricted-sources). The CLI and dashboard show `notice` first.       |
-| `serverFilters`   | Query filters the source applies on its side.                                                                                                             |
-| `staleAfterHours` | Hide a job no run has seen for this long (GetOnBrd: `24`, from ToS 7.1(d)), or `null`. Applied by the orchestrator and the job queries, not the provider. |
+| Field             | Purpose                                                                                                                                                  |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `source`          | Source id (see below).                                                                                                                                   |
+| `displayName`     | Name shown to the user and used for attribution ("Get on Board").                                                                                        |
+| `url`             | Home page of the source, linked next to its jobs to credit it (GetOnBrd ToS 7.1(a)). Each job's own `url` is the per-job credit and apply link.          |
+| `restriction`     | `null`, or `{ notice }` for an [opt-in restricted source](../CONTRIBUTING.md#opt-in-restricted-sources). The CLI and dashboard show `notice` first.      |
+| `serverFilters`   | Query filters the source applies on its side.                                                                                                            |
+| `staleAfterHours` | Hide a job no run has seen for this long (GetOnBrd: `24`, from ToS 7.1(d)), or `null`. For the core and job queries, not the provider (not applied yet). |
 
 ### Source ids
 
@@ -132,26 +132,56 @@ claim one source, when a provider's metadata is invalid, or when `ENABLED_JOB_SO
 source nobody registered. Enabling a restricted source also logs its notice as a warning at startup;
 showing the warning before a run is the CLI's job.
 
+## Scrape runs
+
+`ScrapeRunService.scrape(searchProfileId, { sources?, signal? })`, exported from the discovery
+module, is the orchestrator the CLI and the scheduler call. For one search profile it:
+
+1. validates the profile and builds the `SearchQuery` (include keywords expanded with
+   `expandKeywords()`, the profile's location and work modes);
+2. resolves the sources (the named ones through `registry.resolve()`, so unknown or disabled sources
+   are rejected before anything runs, or every enabled source) and runs them **one after another**;
+3. for each source, opens a `ScrapeRun`, reads the search with `consumeSearch()` and puts each job
+   through: contract validation → the profile's filters → a detail fetch for a two-phase listing
+   not yet stored at full detail (merged with `mergeJobDetail()`, then filtered again) →
+   `JobOfferStore.upsert()` (within- and cross-source dedup) → its `JobOfferMatch`;
+4. closes the run with its status and metrics (see
+   [data-model.md](data-model.md#scrape-runs)) and returns a summary per source.
+
+The core filters are the keyword matcher (YAJ-13), the work modes, the age (`postedWithinDays`) and,
+when the source does not apply it on its side, the location (whole-phrase text match). A job whose
+work mode, date or location is unknown is kept, and so is a remote job for the location filter:
+YaJob never drops a job for data its source does not publish.
+
+Failures stay where they happen. A job that fails validation, its detail fetch or its write counts
+as an error of its run and the search goes on; a provider that throws or fails only fails its own
+run, and the next source still runs. A rate limit or block on `fetchDetail()` stops detail fetches
+for the rest of that run (the listings are still stored). `fetchDetail()` answering `gone` for a
+stored posting sets `unpublishedAt`; nothing else unpublishes jobs. Aborting `signal` cuts the
+current run short (`partial`, or `failed` if nothing was found) and skips the remaining sources.
+
+Staleness (`staleAfterHours`) and ending matches after complete searches are not applied yet.
+
 ## Mapping to the database
 
 How the orchestrator stores a `NormalizedJob` (schema in
 [`apps/api/prisma/schema.prisma`](../apps/api/prisma/schema.prisma), decisions in
 [`data-model.md`](data-model.md)):
 
-| `NormalizedJob`                      | Database                                                                                                                                        |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `source`, `externalId`, `url`        | `JobOffer.source`, `externalId`, `url` (unique on `source` + `externalId`)                                                                      |
-| `title`, `company.name/url`          | `JobOffer.title`, `company`, `companyUrl`                                                                                                       |
-| `locationRaw`, `locations[]`         | `JobOffer.locationRaw`, one `JobOfferLocation` row per entry                                                                                    |
-| `workMode`                           | `JobOffer.workMode` (same enum values)                                                                                                          |
-| `seniority.raw`                      | `JobOffer.seniority`                                                                                                                            |
-| `salary.raw/min/max/currency/period` | `JobOffer.salaryRaw`, `salaryMin`, `salaryMax`, `salaryCurrency`, `salaryPeriod`                                                                |
-| `description.html`                   | `JobOffer.description`                                                                                                                          |
-| `tags`                               | `JobOffer.tags` (JSON array)                                                                                                                    |
-| `published.at/precision`             | `JobOffer.publishedAt`, `publishedAtPrecision` (same enum values)                                                                               |
-| `detailLevel`                        | not stored yet (YAJ-16 should store `detailLevel` or a `detailFetchedAt` timestamp rather than assuming `description === null` means a listing) |
-| the run's clock                      | `firstSeenAt`, `lastSeenAt`; `JobOfferMatch.firstMatchedAt/lastMatchedAt`                                                                       |
-| `fetchDetail` → `gone`               | `JobOffer.unpublishedAt`                                                                                                                        |
+| `NormalizedJob`                      | Database                                                                                                                                                |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `source`, `externalId`, `url`        | `JobOffer.source`, `externalId`, `url` (unique on `source` + `externalId`)                                                                              |
+| `title`, `company.name/url`          | `JobOffer.title`, `company`, `companyUrl`                                                                                                               |
+| `locationRaw`, `locations[]`         | `JobOffer.locationRaw`, one `JobOfferLocation` row per entry                                                                                            |
+| `workMode`                           | `JobOffer.workMode` (same enum values)                                                                                                                  |
+| `seniority.raw`                      | `JobOffer.seniority`                                                                                                                                    |
+| `salary.raw/min/max/currency/period` | `JobOffer.salaryRaw`, `salaryMin`, `salaryMax`, `salaryCurrency`, `salaryPeriod`                                                                        |
+| `description.html`                   | `JobOffer.description`                                                                                                                                  |
+| `tags`                               | `JobOffer.tags` (JSON array)                                                                                                                            |
+| `published.at/precision`             | `JobOffer.publishedAt`, `publishedAtPrecision` (same enum values)                                                                                       |
+| `detailLevel`                        | `JobOffer.detailFetchedAt`: the run's clock when a `full` job is stored, kept when a `listing` refreshes the row, `null` while only a listing is stored |
+| the run's clock                      | `firstSeenAt`, `lastSeenAt`; `JobOfferMatch.firstMatchedAt/lastMatchedAt`                                                                               |
+| `fetchDetail` → `gone`               | `JobOffer.unpublishedAt`                                                                                                                                |
 
 No migration was needed. Not stored yet, as follow-ups when a feature needs them:
 `seniority.level`, `employmentType` and `description.text`. A source that only gives plain text has

@@ -41,3 +41,23 @@ export {
 export { JobProviderRegistry, type JobSourceStatus } from './providers/job-provider.registry.js';
 export { mergeJobDetail } from './providers/merge-job-detail.js';
 export { RegisterJobProvider } from './providers/register-job-provider.js';
+// Scrape orchestrator: runs the providers for a search profile and records `ScrapeRun`s.
+export {
+  createJobFilter,
+  type JobFilter,
+  type JobFilterResult,
+  type JobRejection,
+} from './scrape/job-filter.js';
+export {
+  type ScrapeOptions,
+  type ScrapeResult,
+  ScrapeRunService,
+  type SourceRunResult,
+} from './scrape/scrape-run.service.js';
+export {
+  buildSearchQuery,
+  InvalidSearchProfileError,
+  type ParsedSearchProfile,
+  parseSearchProfile,
+  SearchProfileNotFoundError,
+} from './scrape/search-profile.js';

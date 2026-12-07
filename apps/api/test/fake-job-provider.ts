@@ -70,6 +70,8 @@ export interface FakeJobSourceOptions {
   readonly end?: SearchOutcome | Error;
   /** What `fetchDetail()` resolves per external id. Unknown ids resolve `{ status: 'gone' }`. */
   readonly details?: Readonly<Record<string, FullJob>>;
+  /** Errors `fetchDetail()` rejects with, per external id (checked before `details`). */
+  readonly detailErrors?: Readonly<Record<string, Error>>;
 }
 
 const FAKE_JOB_SOURCE_OPTIONS = Symbol('FAKE_JOB_SOURCE_OPTIONS');
@@ -109,7 +111,15 @@ export class FakeJobProvider implements TwoPhaseJobProvider {
     return end;
   }
 
+  /** Every external id `fetchDetail()` was called with, for assertions. */
+  readonly detailRequests: string[] = [];
+
   fetchDetail(externalId: string): Promise<JobDetailResult> {
+    this.detailRequests.push(externalId);
+    const error = this.options.detailErrors?.[externalId];
+    if (error !== undefined) {
+      return Promise.reject(error);
+    }
     const job = this.options.details?.[externalId];
     return Promise.resolve(job === undefined ? { status: 'gone' } : { status: 'found', job });
   }

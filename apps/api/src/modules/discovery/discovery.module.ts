@@ -3,6 +3,8 @@ import { DiscoveryModule as NestDiscoveryModule } from '@nestjs/core';
 
 import { JobOfferStore } from './deduplication/job-offer.store.js';
 import { JobProviderRegistry } from './providers/job-provider.registry.js';
+import { ScrapeRunService } from './scrape/scrape-run.service.js';
+import { ScrapeRunStore } from './scrape/scrape-run.store.js';
 import { JOB_SOURCE_MODULES } from './sources/index.js';
 
 /** Job Discovery: providers, keyword engine, dedup and scrape runs. */
@@ -10,7 +12,7 @@ import { JOB_SOURCE_MODULES } from './sources/index.js';
   // Nest's DiscoveryModule (not this one) lets the registry find the `@RegisterJobProvider()`
   // classes contributed by the source modules.
   imports: [NestDiscoveryModule, ...JOB_SOURCE_MODULES],
-  providers: [JobProviderRegistry, JobOfferStore],
-  exports: [JobProviderRegistry, JobOfferStore],
+  providers: [JobProviderRegistry, JobOfferStore, ScrapeRunStore, ScrapeRunService],
+  exports: [JobProviderRegistry, JobOfferStore, ScrapeRunService],
 })
 export class DiscoveryModule {}
