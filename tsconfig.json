@@ -1,4 +1,9 @@
 {
   "files": [],
-  "references": [{ "path": "./packages/shared" }, { "path": "./apps/api" }]
+  "references": [
+    { "path": "./packages/shared" },
+    { "path": "./packages/shared/tsconfig.test.json" },
+    { "path": "./apps/api" },
+    { "path": "./apps/api/tsconfig.test.json" }
+  ]
 }

@@ -1,0 +1,13 @@
+{
+  // Type-checks the tests, the test helpers and the Vitest config (`pnpm typecheck`). It emits
+  // nothing, so tests never end up in `dist`; the build uses `tsconfig.json`, which excludes them.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true,
+    "tsBuildInfoFile": "node_modules/.tmp/tsconfig.test.tsbuildinfo"
+  },
+  "include": ["src", "test", "vitest.config.ts"],
+  "exclude": [],
+  "references": [{ "path": "../../packages/shared" }]
+}

@@ -37,6 +37,19 @@ Each HTTP request is logged at `info` (failures at `error`), except successful
 `GET /api/v1/health` checks, which are logged at `debug` so container healthchecks do not flood
 the logs.
 
+## Testing
+
+```sh
+pnpm --filter @yajob/api test           # unit tests (src/**/*.test.ts) and API tests (test/)
+pnpm --filter @yajob/api test:coverage  # coverage report in coverage/
+```
+
+Tests run in an isolated environment (`test/setup.ts`): the variables above are cleared and
+`NODE_ENV=test` and `LOG_LEVEL=silent` are set, so neither the shell nor `.env` leaks in. Tests
+that need a database must use a dedicated one per test, never the development database. See
+[Testing in CONTRIBUTING.md](../../CONTRIBUTING.md#testing) for the conventions and the fixture
+rules.
+
 ## Modules
 
 The API is a modular monolith: one Nest module per service in `src/modules/<name>/`.
