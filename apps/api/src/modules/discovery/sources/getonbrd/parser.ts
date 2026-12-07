@@ -50,6 +50,34 @@ type RawJob = z.infer<typeof jobSchema>;
 const clean = (value: string | null | undefined): string | null =>
   value?.trim() ? value.trim() : null;
 
+const seniorityLevels = {
+  no_experience: 'entry',
+  junior: 'junior',
+  semi_senior: 'mid',
+  senior: 'senior',
+  expert: 'lead',
+} as Readonly<Record<string, string | undefined>>;
+const employmentTypes = {
+  full_time: 'full_time',
+  part_time: 'part_time',
+  freelance: 'contract',
+  internship: 'internship',
+} as Readonly<Record<string, string | undefined>>;
+const workModes = {
+  no_remote: 'onsite',
+  hybrid: 'hybrid',
+  temporarily_remote: 'remote',
+  remote_local: 'remote',
+  fully_remote: 'remote',
+} as Readonly<Record<string, string | undefined>>;
+
+const escapeHtml = (value: string): string =>
+  value.replace(
+    /[&<>"']/g,
+    (char) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char,
+  );
+
 export function normalizeGetOnBrdJob(job: RawJob): FullJob {
   const a = job.attributes;
   const locations = [
@@ -74,19 +102,6 @@ export function normalizeGetOnBrdJob(job: RawJob): FullJob {
       const name = clean(country);
       if (name && name !== 'Remote') locations.push({ city: null, region: null, country: name });
     }
-  const seniorityLevels = {
-    no_experience: 'entry',
-    junior: 'junior',
-    semi_senior: 'mid',
-    senior: 'senior',
-    expert: 'lead',
-  } as Readonly<Record<string, string | undefined>>;
-  const employmentTypes = {
-    full_time: 'full_time',
-    part_time: 'part_time',
-    freelance: 'contract',
-    internship: 'internship',
-  } as Readonly<Record<string, string | undefined>>;
   const seniority = a.seniority.data?.attributes;
   const modality = a.modality.data?.attributes;
   const sections = (
@@ -101,19 +116,12 @@ export function normalizeGetOnBrdJob(job: RawJob): FullJob {
     .flatMap(([body, headline]) => {
       const content = clean(a[body]);
       const heading = clean(a[headline]);
-      return content ? [`${heading ? `<h3>${heading}</h3>` : ''}${content}`] : [];
+      return content ? [`${heading ? `<h3>${escapeHtml(heading)}</h3>` : ''}${content}`] : [];
     })
     .join('');
   const url = new URL(job.links.public_url);
   url.search = '';
   url.hash = '';
-  const workModes = {
-    no_remote: 'onsite',
-    hybrid: 'hybrid',
-    temporarily_remote: 'remote',
-    remote_local: 'remote',
-    fully_remote: 'remote',
-  } as Readonly<Record<string, string | undefined>>;
   const result = NormalizedJobSchema.parse({
     source: jobSource('getonbrd'),
     externalId: job.id,
@@ -122,7 +130,9 @@ export function normalizeGetOnBrdJob(job: RawJob): FullJob {
     title: a.title,
     company: {
       name: a.company.data.attributes.name,
-      url: new URL(`/companies/${encodeURIComponent(a.company.data.id)}`, url.origin).href,
+      url: clean(a.company.data.id)
+        ? new URL(`/companies/${encodeURIComponent(a.company.data.id.trim())}`, url.origin).href
+        : null,
     },
     locationRaw: null,
     locations,

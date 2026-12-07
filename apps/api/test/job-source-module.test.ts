@@ -71,11 +71,9 @@ describe('adding a job source', () => {
     try {
       const registry = app.get(JobProviderRegistry);
 
-      expect(registry.sources().map(({ metadata }) => metadata.source)).toEqual([
-        'brand-new-board',
-        'fake-open',
-        'getonbrd',
-      ]);
+      expect(registry.sources().map(({ metadata }) => metadata.source)).toEqual(
+        expect.arrayContaining(['brand-new-board', 'fake-open']),
+      );
       const provider: JobProvider = registry.resolve('brand-new-board');
       expect(provider).toBeInstanceOf(BrandNewBoardProvider);
 

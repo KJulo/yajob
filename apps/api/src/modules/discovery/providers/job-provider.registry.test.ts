@@ -1,5 +1,6 @@
 import { type DynamicModule, Injectable, Module, Scope, type Type } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { DiscoveryModule as NestDiscoveryModule } from '@nestjs/core';
 import { jobSource, type JobSourceMetadata } from '@yajob/shared';
 import { describe, expect, it } from 'vitest';
 
@@ -8,11 +9,6 @@ import {
   FakeJobSourceModule,
   testConfigModule,
 } from '../../../../test/fake-job-provider.js';
-import { DiscoveryModule } from '../discovery.module.js';
-import { GetOnBrdSourceModule } from '../sources/getonbrd/index.js';
-
-@Module({})
-class EmptySourceModule {}
 import { SEARCH_COMPLETE } from './job-provider.js';
 import { JobSourceDisabledError, UnknownJobSourceError } from './job-provider.errors.js';
 import { JobProviderRegistry } from './job-provider.registry.js';
@@ -32,11 +28,9 @@ async function bootRegistry(
   env: Record<string, string> = {},
 ): Promise<JobProviderRegistry> {
   const moduleRef = await Test.createTestingModule({
-    imports: [testConfigModule(env), DiscoveryModule, ...sourceModules],
-  })
-    .overrideModule(GetOnBrdSourceModule)
-    .useModule(EmptySourceModule)
-    .compile();
+    imports: [testConfigModule(env), NestDiscoveryModule, ...sourceModules],
+    providers: [JobProviderRegistry],
+  }).compile();
   // Runs `onModuleInit`, where the registry collects the providers.
   await moduleRef.init();
   return moduleRef.get(JobProviderRegistry);
