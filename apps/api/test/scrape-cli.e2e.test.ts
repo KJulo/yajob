@@ -84,14 +84,19 @@ describe('yajob scrape', () => {
     expect(result.exitCode).toBe(0);
     expect(detail).toHaveBeenCalledOnce();
     expect((await db.prisma.jobOffer.findFirstOrThrow()).detailFetchedAt).not.toBeNull();
+    if (flags.includes('--with-details'))
+      expect(result.stderr).toContain('--with-details is deprecated');
+    else expect(result.stderr).not.toContain('--with-details is deprecated');
   });
   it.each([
     ['--with-details', '--no-details'],
     ['--no-details', '--with-details'],
   ])('rejects conflicting detail flags %s %s', async (...flags) => {
+    await profile();
     const result = await cli('scrape', ...flags);
     expect(result.exitCode).toBe(1);
     expect(result.stderr).toContain('--with-details and --no-details cannot be used together');
+    expect(await db.prisma.scrapeRun.count()).toBe(0);
   });
   it('prints the recheck note on a successful listing-only run', async () => {
     await profile();
@@ -103,6 +108,28 @@ describe('yajob scrape', () => {
     expect(result.stderr).toContain(
       '1 previously-unpublished postings could not be rechecked; run without --no-details',
     );
+    expect((await db.prisma.jobOffer.findFirstOrThrow()).unpublishedAt).not.toBeNull();
+    expect(await db.prisma.jobOfferMatch.count()).toBe(0);
+  });
+  it('applies stored detail when --no-details skips requests', async () => {
+    const savedProfile = await profile();
+    await db.prisma.searchProfile.update({
+      where: { id: savedProfile.id },
+      data: { includeKeywords: ['React'] },
+    });
+    vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(async function* () {
+      await Promise.resolve();
+      yield { ...fakeListing(beta), tags: [] };
+      return { complete: true };
+    });
+    expect((await cli('scrape', '--source', 'fake-beta')).exitCode).toBe(0);
+    expect(await db.prisma.jobOfferMatch.count()).toBe(1);
+    await db.prisma.jobOfferMatch.deleteMany();
+    const detail = vi.spyOn(FakeJobProvider.prototype, 'fetchDetail');
+    const result = await cli('scrape', '--source', 'fake-beta', '--no-details');
+    expect(result.exitCode).toBe(0);
+    expect(detail).not.toHaveBeenCalled();
+    expect((await db.prisma.jobOfferMatch.findFirstOrThrow()).matchedKeywords).toEqual(['React']);
   });
   it('selects profiles and rejects missing or ambiguous profiles', async () => {
     expect((await cli('scrape')).stderr).toContain('yajob profile add');
@@ -119,7 +146,7 @@ describe('yajob scrape', () => {
       `yajob: "${first.id}" matches more than one search profile (an id and a name, or names that differ only in case); use the exact name or id.\n`,
     );
   });
-  it('passes overrides to the query, and stores listings without detail', async () => {
+  it('passes overrides to the query and stores listings without detail with --no-details', async () => {
     await profile();
     const search = vi.spyOn(FakeJobProvider.prototype, 'search');
     const resolve = vi.spyOn(ScrapeRunService.prototype, 'resolveQuery');

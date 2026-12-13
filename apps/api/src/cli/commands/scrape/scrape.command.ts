@@ -72,6 +72,8 @@ export class ScrapeCommand extends CommandRunner {
   async run(_args: string[], options: Options = {}): Promise<void> {
     if (options.withDetails && options.details === false)
       throw new CliError('--with-details and --no-details cannot be used together');
+    if (options.withDetails)
+      this.output.warn('--with-details is deprecated; detail fetching is now the default.');
     if (options.keywords?.length === 0) throw new CliError('--keywords needs at least one keyword');
     if (options.source?.length === 0) throw new CliError('--source needs at least one source');
     const since = options.since === undefined ? undefined : parseDuration(options.since);
