@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { DiscoveryModule as NestDiscoveryModule } from '@nestjs/core';
 
 import { JobOfferStore } from './deduplication/job-offer.store.js';
+import { JobOfferQueryService } from './offers/job-offer-query.service.js';
 import { SearchProfileService } from './profiles/search-profile.service.js';
 import { JobProviderRegistry } from './providers/job-provider.registry.js';
 import { ScrapeRunService } from './scrape/scrape-run.service.js';
@@ -16,10 +17,17 @@ import { JOB_SOURCE_MODULES } from './sources/index.js';
   providers: [
     JobProviderRegistry,
     JobOfferStore,
+    JobOfferQueryService,
     ScrapeRunStore,
     ScrapeRunService,
     SearchProfileService,
   ],
-  exports: [JobProviderRegistry, JobOfferStore, ScrapeRunService, SearchProfileService],
+  exports: [
+    JobProviderRegistry,
+    JobOfferStore,
+    JobOfferQueryService,
+    ScrapeRunService,
+    SearchProfileService,
+  ],
 })
 export class DiscoveryModule {}

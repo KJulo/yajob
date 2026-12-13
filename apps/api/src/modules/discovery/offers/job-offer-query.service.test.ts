@@ -1,0 +1,419 @@
+import { Test, type TestingModule } from '@nestjs/testing';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createTestDatabase, type TestDatabase } from '../../../../test/database.js';
+import { testConfigModule } from '../../../../test/fake-job-provider.js';
+import { DatabaseModule, Prisma, PrismaService } from '../../../database/index.js';
+import { JobOfferQueryService } from './job-offer-query.service.js';
+
+const T1 = new Date('2026-12-01T10:00:00.000Z');
+const T2 = new Date('2026-12-05T10:00:00.000Z');
+const T3 = new Date('2026-12-10T10:00:00.000Z');
+const T4 = new Date('2026-12-12T10:00:00.000Z');
+const T5 = new Date('2026-12-13T10:00:00.000Z');
+
+describe('JobOfferQueryService', () => {
+  let database: TestDatabase;
+  let moduleRef: TestingModule;
+  let service: JobOfferQueryService;
+
+  beforeEach(async () => {
+    database = await createTestDatabase();
+    moduleRef = await Test.createTestingModule({
+      imports: [testConfigModule({ DATABASE_URL: database.url }), DatabaseModule],
+      providers: [JobOfferQueryService],
+    }).compile();
+    await moduleRef.init();
+    service = moduleRef.get(JobOfferQueryService);
+  });
+
+  afterEach(async () => {
+    await moduleRef.close();
+    await database.cleanup();
+  });
+
+  async function seedProfile(name: string) {
+    return database.prisma.searchProfile.create({
+      data: {
+        name,
+        includeKeywords: ['TypeScript'],
+        excludeKeywords: [],
+        workModes: [],
+      },
+    });
+  }
+
+  async function seedOffer(overrides: Partial<Prisma.JobOfferUncheckedCreateInput> = {}) {
+    const id = overrides.id ?? `offer-${Math.random().toString(36).slice(2, 10)}`;
+    return database.prisma.jobOffer.create({
+      data: {
+        id,
+        source: 'getonbrd',
+        externalId: `ext-${id}`,
+        url: `https://example.com/jobs/${id}`,
+        title: 'Software Engineer',
+        company: 'Acme Corp',
+        locationRaw: 'Santiago, Chile',
+        workMode: 'remote',
+        seniority: 'Senior',
+        salaryRaw: '$4,000 USD/month',
+        salaryMin: 4000,
+        salaryMax: 5000,
+        salaryCurrency: 'USD',
+        salaryPeriod: 'month',
+        tags: ['TypeScript', 'React'],
+        publishedAt: T1,
+        publishedAtPrecision: 'instant',
+        firstSeenAt: T1,
+        lastSeenAt: T1,
+        ...overrides,
+      },
+    });
+  }
+
+  it('hides cross-source duplicates and unpublished offers by default and includes them with includeAll', async () => {
+    const canonical = await seedOffer({ id: 'offer-canonical', firstSeenAt: T1 });
+    await seedOffer({
+      id: 'offer-duplicate',
+      source: 'linkedin',
+      duplicateOfId: canonical.id,
+      firstSeenAt: T2,
+    });
+    await seedOffer({
+      id: 'offer-unpublished',
+      unpublishedAt: T3,
+      firstSeenAt: T3,
+    });
+
+    const defaultResult = await service.query();
+    expect(defaultResult.total).toBe(1);
+    expect(defaultResult.offers.map((offer) => offer.id)).toEqual(['offer-canonical']);
+
+    const allResult = await service.query({ includeAll: true });
+    expect(allResult.total).toBe(3);
+    expect(allResult.offers.map((offer) => offer.id)).toEqual([
+      'offer-unpublished',
+      'offer-duplicate',
+      'offer-canonical',
+    ]);
+  });
+
+  it('orders offers newest first by firstSeenAt DESC with id ASC tie-breaking', async () => {
+    await seedOffer({ id: 'offer-b', firstSeenAt: T2 });
+    await seedOffer({ id: 'offer-a', firstSeenAt: T2 });
+    await seedOffer({ id: 'offer-old', firstSeenAt: T1 });
+    await seedOffer({ id: 'offer-newest', firstSeenAt: T3 });
+
+    const result = await service.query();
+    expect(result.offers.map((offer) => offer.id)).toEqual([
+      'offer-newest',
+      'offer-a',
+      'offer-b',
+      'offer-old',
+    ]);
+  });
+
+  it('filters by source', async () => {
+    await seedOffer({ id: 'gob-1', source: 'getonbrd', firstSeenAt: T1 });
+    await seedOffer({ id: 'li-1', source: 'linkedin', firstSeenAt: T2 });
+    await seedOffer({ id: 'other-1', source: 'other', firstSeenAt: T3 });
+
+    const single = await service.query({ sources: ['linkedin'] });
+    expect(single.offers.map((offer) => offer.id)).toEqual(['li-1']);
+
+    const multi = await service.query({ sources: ['getonbrd', 'linkedin', 'getonbrd'] });
+    expect(multi.offers.map((offer) => offer.id)).toEqual(['li-1', 'gob-1']);
+  });
+
+  it('filters by since (firstSeenAt >= since)', async () => {
+    await seedOffer({ id: 'old', firstSeenAt: T1 });
+    await seedOffer({ id: 'boundary', firstSeenAt: T2 });
+    await seedOffer({ id: 'recent', firstSeenAt: T3 });
+
+    const result = await service.query({ since: T2 });
+    expect(result.total).toBe(2);
+    expect(result.offers.map((offer) => offer.id)).toEqual(['recent', 'boundary']);
+  });
+
+  it('filters by keywords case- and accent-insensitively on title, company or tags', async () => {
+    await seedOffer({
+      id: 'title-accent',
+      title: 'Práctica Ingeniería de Software',
+      company: 'Beta',
+      tags: ['Python'],
+      firstSeenAt: T1,
+    });
+    await seedOffer({
+      id: 'company-match',
+      title: 'Product Designer',
+      company: 'MercadoLibre SpA',
+      tags: ['Figma'],
+      firstSeenAt: T2,
+    });
+    await seedOffer({
+      id: 'tag-accent',
+      title: 'Backend Developer',
+      company: 'Gamma',
+      tags: ['Ñuñoa', 'Node.js'],
+      firstSeenAt: T3,
+    });
+    await seedOffer({
+      id: 'no-tags',
+      title: 'QA Analyst',
+      company: 'Delta',
+      tags: Prisma.DbNull,
+      firstSeenAt: T4,
+    });
+
+    const byTitle = await service.query({ keywords: ['practica'] });
+    expect(byTitle.offers.map((offer) => offer.id)).toEqual(['title-accent']);
+
+    const byCompany = await service.query({ keywords: ['MERCADOLIBRE'] });
+    expect(byCompany.offers.map((offer) => offer.id)).toEqual(['company-match']);
+
+    const byTagAccent = await service.query({ keywords: ['nunoa'] });
+    expect(byTagAccent.offers.map((offer) => offer.id)).toEqual(['tag-accent']);
+
+    // OR semantics across multiple keywords + accurate total when truncated by limit.
+    const multi = await service.query({
+      keywords: ['practica', 'node.js', 'mercadolibre'],
+      limit: 2,
+    });
+    expect(multi.total).toBe(3);
+    expect(multi.offers.map((offer) => offer.id)).toEqual(['tag-accent', 'company-match']);
+
+    // Null tags normalize cleanly to an empty array.
+    const qa = await service.query({ keywords: ['qa'] });
+    expect(qa.offers[0]?.tags).toEqual([]);
+
+    // Keywords that fold to nothing must throw instead of silently disabling the filter.
+    await expect(service.query({ keywords: ['\u0301'] })).rejects.toThrow(RangeError);
+    await expect(service.query({ keywords: ['   '] })).rejects.toThrow(RangeError);
+  });
+
+  it('runs the keyword path without an interactive transaction and skips rows changed before hydration', async () => {
+    await seedOffer({ id: 'kw-old', title: 'TypeScript Dev', firstSeenAt: T1 });
+    await seedOffer({ id: 'kw-new', title: 'TypeScript Lead', firstSeenAt: T2 });
+    const prisma = moduleRef.get(PrismaService);
+    const transactionSpy = vi.spyOn(prisma, '$transaction');
+    const delegate = prisma.jobOffer;
+    const originalFindMany = delegate.findMany.bind(delegate);
+    let calls = 0;
+    const findManySpy = vi.spyOn(delegate, 'findMany').mockImplementation(((
+      args: Prisma.JobOfferFindManyArgs,
+    ) => {
+      calls += 1;
+      const result = originalFindMany(args);
+      if (calls !== 1) return result;
+      // Unpublish kw-new right after the candidate scan, before hydration.
+      return result.then(async (rows) => {
+        await database.prisma.jobOffer.update({
+          where: { id: 'kw-new' },
+          data: { unpublishedAt: T3 },
+        });
+        return rows;
+      });
+    }) as unknown as typeof delegate.findMany);
+
+    const result = await service.query({ keywords: ['typescript'], limit: 2 });
+
+    expect(findManySpy).toHaveBeenCalledTimes(2);
+    expect(transactionSpy).not.toHaveBeenCalledWith(expect.any(Function));
+    expect(transactionSpy).not.toHaveBeenCalledWith(expect.any(Function), expect.anything());
+    expect(result.total).toBe(2);
+    expect(result.offers.map((offer) => offer.id)).toEqual(['kw-old']);
+  });
+
+  describe('--new semantics (latest finished run per source and profile)', () => {
+    it('keeps profile A offers new after a later scrape of profile B on the same source inserts nothing', async () => {
+      const profileA = await seedProfile('Profile A');
+      const profileB = await seedProfile('Profile B');
+
+      await database.prisma.scrapeRun.createMany({
+        data: [
+          {
+            source: 'getonbrd',
+            searchProfileId: profileA.id,
+            status: 'succeeded',
+            startedAt: T1,
+            finishedAt: T1,
+            inserted: 1,
+          },
+          {
+            source: 'getonbrd',
+            searchProfileId: profileB.id,
+            status: 'succeeded',
+            startedAt: T2,
+            finishedAt: T2,
+            inserted: 0,
+          },
+        ],
+      });
+
+      await seedOffer({ id: 'offer-x', source: 'getonbrd', firstSeenAt: T1 });
+
+      const result = await service.query({ onlyNew: true });
+      expect(result.total).toBe(1);
+      expect(result.offers.map((offer) => offer.id)).toEqual(['offer-x']);
+    });
+
+    it('ignores later failed and running runs when determining the latest finished run', async () => {
+      const profileA = await seedProfile('Profile A');
+
+      await database.prisma.scrapeRun.createMany({
+        data: [
+          {
+            source: 'getonbrd',
+            searchProfileId: profileA.id,
+            status: 'partial',
+            startedAt: T1,
+            finishedAt: T1,
+            inserted: 1,
+          },
+          {
+            source: 'getonbrd',
+            searchProfileId: profileA.id,
+            status: 'failed',
+            startedAt: T2,
+            finishedAt: T2,
+          },
+          {
+            source: 'getonbrd',
+            searchProfileId: profileA.id,
+            status: 'running',
+            startedAt: T3,
+          },
+        ],
+      });
+
+      await seedOffer({ id: 'offer-from-finished', source: 'getonbrd', firstSeenAt: T1 });
+      // An offer inserted during an in-progress run is not yet part of a finished run.
+      await seedOffer({ id: 'offer-from-running', source: 'getonbrd', firstSeenAt: T3 });
+
+      const result = await service.query({ onlyNew: true });
+      expect(result.total).toBe(1);
+      expect(result.offers.map((offer) => offer.id)).toEqual(['offer-from-finished']);
+    });
+
+    it('replaces previous offers of profile A when a second finished run of profile A inserts Y', async () => {
+      const profileA = await seedProfile('Profile A');
+
+      await database.prisma.scrapeRun.createMany({
+        data: [
+          {
+            source: 'getonbrd',
+            searchProfileId: profileA.id,
+            status: 'succeeded',
+            startedAt: T1,
+            finishedAt: T1,
+            inserted: 1,
+          },
+          {
+            source: 'getonbrd',
+            searchProfileId: profileA.id,
+            status: 'succeeded',
+            startedAt: T3,
+            finishedAt: T3,
+            inserted: 1,
+          },
+        ],
+      });
+
+      await seedOffer({ id: 'offer-x-old', source: 'getonbrd', firstSeenAt: T1 });
+      await seedOffer({ id: 'offer-y-new', source: 'getonbrd', firstSeenAt: T3 });
+
+      const result = await service.query({ onlyNew: true });
+      expect(result.total).toBe(1);
+      expect(result.offers.map((offer) => offer.id)).toEqual(['offer-y-new']);
+    });
+
+    it('ignores runs of deleted profiles (searchProfileId null) and excludes sources without finished runs', async () => {
+      const profileA = await seedProfile('Profile A');
+
+      await database.prisma.scrapeRun.createMany({
+        data: [
+          {
+            source: 'getonbrd',
+            searchProfileId: profileA.id,
+            status: 'succeeded',
+            startedAt: T1,
+            finishedAt: T1,
+          },
+          {
+            source: 'getonbrd',
+            searchProfileId: profileA.id,
+            status: 'succeeded',
+            startedAt: T3,
+            finishedAt: T3,
+          },
+          {
+            source: 'linkedin',
+            searchProfileId: profileA.id,
+            status: 'partial',
+            startedAt: T2,
+            finishedAt: T2,
+          },
+          // Deleted profile run: must be ignored even though it succeeded.
+          {
+            source: 'getonbrd',
+            searchProfileId: null,
+            status: 'succeeded',
+            startedAt: T5,
+            finishedAt: T5,
+          },
+          {
+            source: 'only-failed',
+            searchProfileId: profileA.id,
+            status: 'failed',
+            startedAt: T4,
+            finishedAt: T4,
+          },
+        ],
+      });
+
+      await seedOffer({ id: 'gob-old', source: 'getonbrd', firstSeenAt: T1 });
+      await seedOffer({ id: 'gob-new', source: 'getonbrd', firstSeenAt: T3 });
+      await seedOffer({ id: 'gob-deleted-profile', source: 'getonbrd', firstSeenAt: T5 });
+      await seedOffer({ id: 'li-new', source: 'linkedin', firstSeenAt: T2 });
+      await seedOffer({ id: 'failed-only-offer', source: 'only-failed', firstSeenAt: T4 });
+      await seedOffer({ id: 'norun-offer', source: 'other', firstSeenAt: T5 });
+
+      const newOffers = await service.query({ onlyNew: true });
+      expect(newOffers.total).toBe(2);
+      expect(newOffers.offers.map((offer) => offer.id)).toEqual(['gob-new', 'li-new']);
+
+      // Combining --new with --source on a source without finished runs returns nothing.
+      const noRuns = await service.query({ onlyNew: true, sources: ['only-failed'] });
+      expect(noRuns).toEqual({ offers: [], total: 0 });
+
+      // Combining --new with --since intersects both conditions.
+      const intersected = await service.query({ onlyNew: true, since: T3 });
+      expect(intersected.offers.map((offer) => offer.id)).toEqual(['gob-new']);
+    });
+
+    it('returns nothing for --new when no finished scrape runs exist', async () => {
+      await seedOffer({ id: 'only-offer', firstSeenAt: T1 });
+
+      const result = await service.query({ onlyNew: true });
+      expect(result).toEqual({ offers: [], total: 0 });
+    });
+  });
+
+  it('applies limit while preserving total count and rejects invalid limits', async () => {
+    await seedOffer({ id: 'o-1', firstSeenAt: T1 });
+    await seedOffer({ id: 'o-2', firstSeenAt: T2 });
+    await seedOffer({ id: 'o-3', firstSeenAt: T3 });
+
+    const limited = await service.query({ limit: 2 });
+    expect(limited.total).toBe(3);
+    expect(limited.offers.map((offer) => offer.id)).toEqual(['o-3', 'o-2']);
+
+    const unlimited = await service.query();
+    expect(unlimited.total).toBe(3);
+    expect(unlimited.offers).toHaveLength(3);
+
+    await expect(service.query({ limit: 0 })).rejects.toThrow(RangeError);
+    await expect(service.query({ limit: -1 })).rejects.toThrow(RangeError);
+    await expect(service.query({ limit: 1.5 })).rejects.toThrow(RangeError);
+  });
+});
