@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestDatabase, type TestDatabase } from '../../../../test/database.js';
 import type { PrismaService } from '../../../database/index.js';
@@ -87,6 +87,19 @@ describe('SearchProfileService', () => {
       [{ name: 'Front\u007Fend', includeKeywords: ['Go'] }, /control characters/],
       [{ name: 'Front\u0085end', includeKeywords: ['Go'] }, /control characters/],
       [{ name: 'Front\u009Fend', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: 'Front\u200b end', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: 'Front\u202e end', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: 'Front\u2028 end', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: 'Front\u2029 end', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: 'Bad include', includeKeywords: ['Go\nDev'] }, /keyword cannot contain control/],
+      [
+        { name: 'Bad exclude', includeKeywords: ['Go'], excludeKeywords: ['\tIntern'] },
+        /keyword cannot contain control/,
+      ],
+      [
+        { name: 'Bad location', includeKeywords: ['Go'], location: 'Chile\u001b' },
+        /location cannot contain control/,
+      ],
       [{ name: 'No keywords', includeKeywords: [] }, /at least one include keyword/],
       [{ name: 'Blank keyword', includeKeywords: ['  '] }, /^A keyword cannot be empty\.$/],
       [
@@ -168,6 +181,19 @@ describe('SearchProfileService', () => {
       expect((await profiles.find(created.id)).name).toBe('Frontend');
       await expect(profiles.find('Backend')).rejects.toThrow(SearchProfileNotFoundError);
       await expect(profiles.find('  ')).rejects.toThrow(SearchProfileNotFoundError);
+    });
+
+    it('returns the exact name row without a second lookup', async () => {
+      const row = await db.prisma.searchProfile.create({
+        data: { name: 'Exact', includeKeywords: ['Go'], excludeKeywords: [], workModes: [] },
+      });
+      const findUnique = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(row);
+      const service = new SearchProfileService({
+        searchProfile: { findUnique },
+      } as unknown as PrismaService);
+      expect((await service.find('Exact')).id).toBe(row.id);
+      expect(findUnique).toHaveBeenCalledTimes(2);
+      expect(findUnique).toHaveBeenLastCalledWith({ where: { name: 'Exact' } });
     });
 
     it('refuses a name equal to another profile id', async () => {

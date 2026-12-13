@@ -149,6 +149,30 @@ describe('yajob scrape', () => {
       `yajob: "${first.id}" matches more than one search profile (an id and a name, or names that differ only in case); use the exact name or id.\n`,
     );
   });
+  it('formats invalid profile errors with the name on one line', async () => {
+    const row = await db.prisma.searchProfile.create({
+      data: { name: 'Broken $&', includeKeywords: 'bad', excludeKeywords: [], workModes: [] },
+    });
+    for (const args of [[], ['--profile', 'broken $&'], ['--profile', row.id]]) {
+      const result = await cli('scrape', ...args);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toMatch(
+        /^yajob: Search profile "Broken \$&" cannot be searched with: [^\n]+includeKeywords\n$/,
+      );
+      expect(result.stderr).not.toContain(row.id);
+    }
+  });
+  it.each([
+    ['--keywords', 'Go\n'],
+    ['--location', 'Chile\t'],
+  ])('rejects controls in %s overrides before calling providers', async (flag, value) => {
+    await profile();
+    const search = vi.spyOn(FakeJobProvider.prototype, 'search');
+    const result = await cli('scrape', '--source', 'fake-alpha', flag, value);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('cannot contain control characters');
+    expect(search).not.toHaveBeenCalled();
+  });
   it('passes overrides to the query and stores listings without detail with --no-details', async () => {
     await profile();
     const search = vi.spyOn(FakeJobProvider.prototype, 'search');

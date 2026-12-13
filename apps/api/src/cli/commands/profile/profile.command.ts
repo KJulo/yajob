@@ -5,7 +5,6 @@ import {
   buildSearchQuery,
   InvalidSearchProfileError,
   type ParsedSearchProfile,
-  parseSearchProfile,
   PROFILE_WORK_MODES,
   SearchProfileService,
 } from '../../../modules/discovery/index.js';
@@ -57,6 +56,7 @@ export class ProfileAddCommand extends CommandRunner {
     description: 'Keywords to search for, comma-separated (repeatable; at least one)',
   })
   parseInclude(value: string, previous?: string[]): string[] {
+    rejectControlChars(value, 'A keyword');
     return collectList(value, previous);
   }
 
@@ -65,6 +65,7 @@ export class ProfileAddCommand extends CommandRunner {
     description: 'Keywords that discard a job, comma-separated (repeatable)',
   })
   parseExclude(value: string, previous?: string[]): string[] {
+    rejectControlChars(value, 'A keyword');
     return collectList(value, previous);
   }
 
@@ -73,6 +74,7 @@ export class ProfileAddCommand extends CommandRunner {
     description: 'Location passed to the sources, e.g. "Chile" (default: anywhere)',
   })
   parseLocation(value: string): string {
+    rejectControlChars(value, 'The location');
     return value;
   }
 
@@ -143,7 +145,7 @@ export class ProfileShowCommand extends CommandRunner {
     let profile: ParsedSearchProfile;
     let keywords: readonly string[];
     try {
-      profile = parseSearchProfile(row);
+      profile = this.profiles.parseRow(row);
       // Keywords are expanded (synonyms, EN/ES variants) before they reach the sources.
       keywords = buildSearchQuery(profile).keywords;
     } catch (error) {
@@ -156,11 +158,7 @@ export class ProfileShowCommand extends CommandRunner {
       this.output.line(`Location:   ${row.location ?? ANY_LOCATION}`);
       this.output.line(`Work modes: ${JSON.stringify(row.workModes)}`);
       // The service names the profile by id; the user typed its name.
-      throw new CliError(
-        error.message
-          .replace(`Search profile "${row.id}"`, () => `Search profile "${row.name}"`)
-          .replace(/\s*\n\s*/g, ' '),
-      );
+      throw formatInvalidProfileError(error, row);
     }
     printProfile(this.output, profile);
     this.output.line(`Created:    ${row.createdAt.toISOString()}`);
@@ -261,4 +259,20 @@ function printProfile(output: CliOutput, profile: ParsedSearchProfile): void {
   output.line(`Exclude:    ${profile.excludeKeywords.join(', ') || '(none)'}`);
   output.line(`Location:   ${profile.location ?? ANY_LOCATION}`);
   output.line(`Work modes: ${workModesLabel(profile)}`);
+}
+
+/** Render stored profile errors consistently for CLI users. */
+export function formatInvalidProfileError(
+  error: InvalidSearchProfileError,
+  profile: { id: string; name: string },
+): CliError {
+  return new CliError(
+    error.message
+      .replace(`Search profile "${profile.id}"`, () => `Search profile "${profile.name}"`)
+      .replace(/\s*\n\s*/g, ' '),
+  );
+}
+
+export function rejectControlChars(value: string, field: string): void {
+  if (/\p{Cc}/u.test(value)) throw new CliError(`${field} cannot contain control characters.`);
 }

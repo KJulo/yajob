@@ -117,6 +117,22 @@ describe('yajob profile', () => {
       ['profile', 'add', 'Front\tend', '-i', 'React'],
       'yajob: The name cannot contain control characters.\n',
     ],
+    [
+      ['profile', 'add', 'Bad', '-i', 'Go\n'],
+      'yajob: A keyword cannot contain control characters.\n',
+    ],
+    [
+      ['profile', 'add', 'Bad', '-i', 'Go', '-x', 'bad\tword'],
+      'yajob: A keyword cannot contain control characters.\n',
+    ],
+    [
+      ['profile', 'add', 'Bad', '-i', 'Go', '-l', 'Chile\u001b'],
+      'yajob: The location cannot contain control characters.\n',
+    ],
+    [
+      ['profile', 'add', 'Front\u200bend', '-i', 'Go'],
+      'yajob: The name cannot contain control characters.\n',
+    ],
     [['profile', 'show', 'Nope'], 'yajob: Search profile "Nope" does not exist.\n'],
     [['profile', 'remove', 'Nope'], 'yajob: Search profile "Nope" does not exist.\n'],
   ])('fails cleanly: %j', async (args, message) => {
@@ -135,6 +151,25 @@ describe('yajob profile', () => {
     expect(shown.stdout).toContain('Include:    "react"\n');
     expect(shown.stderr).toMatch(
       /^yajob: Search profile "Broken" cannot be searched with: [^\n]+includeKeywords\n$/,
+    );
+  });
+
+  it('marks stored controls as invalid in list, show, and scrape', async () => {
+    await db.prisma.searchProfile.create({
+      data: {
+        name: 'Unsafe',
+        includeKeywords: ['Go\nDev'],
+        excludeKeywords: [],
+        workModes: [],
+        location: 'Chile\t',
+      },
+    });
+    expect((await yajob('profile', 'list')).stdout).toContain('Unsafe  (invalid profile');
+    expect((await yajob('profile', 'show', 'Unsafe')).stderr).toContain(
+      'keywords or location contain control characters',
+    );
+    expect((await yajob('scrape', '--profile', 'Unsafe')).stderr).toContain(
+      'keywords or location contain control characters',
     );
   });
 
