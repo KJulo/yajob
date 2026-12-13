@@ -3,6 +3,7 @@ import { Command, CommandRunner, Option, SubCommand } from 'nest-commander';
 
 import {
   buildSearchQuery,
+  InvalidSearchProfileError,
   type ParsedSearchProfile,
   parseSearchProfile,
   PROFILE_WORK_MODES,
@@ -136,12 +137,26 @@ export class ProfileShowCommand extends CommandRunner {
 
   async run([ref = '']: string[]): Promise<void> {
     const row = await this.profiles.findRow(ref);
-    const profile = parseSearchProfile(row);
+    let profile: ParsedSearchProfile;
+    let keywords: readonly string[];
+    try {
+      profile = parseSearchProfile(row);
+      // Keywords are expanded (synonyms, EN/ES variants) before they reach the sources.
+      keywords = buildSearchQuery(profile).keywords;
+    } catch (error) {
+      if (!(error instanceof InvalidSearchProfileError)) throw error;
+      // Show what is stored, so the user can tell what to fix (or remove and add it again).
+      this.output.line(`Name:       ${row.name}`);
+      this.output.line(`ID:         ${row.id}`);
+      this.output.line(`Include:    ${JSON.stringify(row.includeKeywords)}`);
+      this.output.line(`Exclude:    ${JSON.stringify(row.excludeKeywords)}`);
+      this.output.line(`Location:   ${row.location ?? ANY_LOCATION}`);
+      this.output.line(`Work modes: ${JSON.stringify(row.workModes)}`);
+      throw new CliError(error.message);
+    }
     printProfile(this.output, profile);
     this.output.line(`Created:    ${row.createdAt.toISOString()}`);
     this.output.line(`Updated:    ${row.updatedAt.toISOString()}`);
-    // Keywords are expanded (synonyms, EN/ES variants) before they reach the sources.
-    const { keywords } = buildSearchQuery(profile);
     this.output.line();
     this.output.line(`A scrape searches for ${String(keywords.length)} terms:`);
     for (const keyword of keywords) {

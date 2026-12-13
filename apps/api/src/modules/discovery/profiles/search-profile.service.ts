@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { type WorkMode, WorkModeSchema } from '@yajob/shared';
+import { expandKeywords, normalizeKeywords, type WorkMode, WorkModeSchema } from '@yajob/shared';
 import { z } from 'zod';
 
 import { Prisma, PrismaService, type SearchProfile } from '../../../database/index.js';
@@ -13,7 +13,14 @@ import {
 const MAX_NAME_LENGTH = 80;
 const MAX_KEYWORD_LENGTH = 100;
 
-const keyword = z.string().trim().min(1).max(MAX_KEYWORD_LENGTH);
+const keyword = z
+  .string()
+  .trim()
+  .min(1, 'A keyword cannot be empty.')
+  .refine((word) => word.length <= MAX_KEYWORD_LENGTH, {
+    error: (issue) =>
+      `Keyword "${String(issue.input).slice(0, 30)}…" is longer than ${String(MAX_KEYWORD_LENGTH)} characters.`,
+  });
 
 /** What a new search profile is made of. Keywords are trimmed and de-duplicated (ignoring case). */
 export const SearchProfileInputSchema = z
@@ -42,13 +49,15 @@ export const SearchProfileInputSchema = z
       .transform((modes) => [...new Set(modes)]),
   })
   .superRefine((profile, context) => {
-    const included = new Set(profile.includeKeywords.map(foldCase));
-    const both = profile.excludeKeywords.filter((word) => included.has(foldCase(word)));
+    // Compared with the expanded search terms (synonyms, EN/ES variants): excluding one of them
+    // would discard every job that term finds.
+    const searched = new Set(expandKeywords(profile.includeKeywords));
+    const both = profile.excludeKeywords.filter((word) => searched.has(normalizeKeywords(word)));
     if (both.length > 0) {
       context.addIssue({
         code: 'custom',
         path: ['excludeKeywords'],
-        message: `A keyword cannot be both included and excluded: ${both.join(', ')}.`,
+        message: `A keyword cannot be both searched for and excluded: ${both.join(', ')}.`,
       });
     }
   });
@@ -86,7 +95,9 @@ export class SearchProfileNameTakenError extends Error {
 /**
  * Search profile management: the keywords and filters `ScrapeRunService` searches with. Profiles
  * are addressed by name (ignoring case) or by id, and names are unique ignoring case, so
- * `yajob scrape --profile frontend` finds "Frontend".
+ * `yajob scrape --profile frontend` finds "Frontend". Uniqueness ignoring case is checked inside
+ * the creating transaction; the database index only enforces exact names, which is enough for a
+ * single-user local instance.
  */
 @Injectable()
 export class SearchProfileService {
@@ -121,7 +132,11 @@ export class SearchProfileService {
    * error instead of failing the whole list.
    */
   async list(): Promise<SearchProfileListEntry[]> {
-    const rows = await this.prisma.searchProfile.findMany({ orderBy: [{ name: 'asc' }] });
+    const rows = await this.prisma.searchProfile.findMany();
+    // Sorted here: database collations differ between SQLite and PostgreSQL.
+    rows.sort(
+      (a, b) => foldCase(a.name).localeCompare(foldCase(b.name)) || a.name.localeCompare(b.name),
+    );
     return rows.map((row) => {
       try {
         return { ok: true, profile: parseSearchProfile(row), row };
@@ -136,12 +151,9 @@ export class SearchProfileService {
 
   /** The stored row of the profile named (ignoring case) or identified by `ref`. */
   async findRow(ref: string): Promise<SearchProfile> {
-    const wanted = ref.trim();
-    const row =
-      (await findByNameIgnoringCase(this.prisma, wanted)) ??
-      (await this.prisma.searchProfile.findUnique({ where: { id: wanted } }));
+    const row = await findByRef(this.prisma, ref);
     if (row === null) {
-      throw new SearchProfileNotFoundError(wanted);
+      throw new SearchProfileNotFoundError(ref.trim());
     }
     return row;
   }
@@ -153,22 +165,36 @@ export class SearchProfileService {
 
   /**
    * Deletes a profile. Its matches go with it; its scrape runs stay as history without a profile.
-   * Resolves what was deleted and how many matches it had.
+   * Resolves what was deleted and how many matches went with it.
    */
   async remove(ref: string): Promise<{ id: string; name: string; matches: number }> {
-    const row = await this.findRow(ref);
-    const matches = await this.prisma.jobOfferMatch.count({ where: { searchProfileId: row.id } });
-    try {
-      await this.prisma.searchProfile.delete({ where: { id: row.id } });
-    } catch (error) {
-      // Deleted by someone else in between.
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+    // One transaction, so the reported count is the number of matches the cascade deletes.
+    return this.prisma.$transaction(async (tx) => {
+      const row = await findByRef(tx, ref);
+      if (row === null) {
         throw new SearchProfileNotFoundError(ref.trim());
       }
-      throw error;
-    }
-    return { id: row.id, name: row.name, matches };
+      const matches = await tx.jobOfferMatch.count({ where: { searchProfileId: row.id } });
+      await tx.searchProfile.delete({ where: { id: row.id } });
+      return { id: row.id, name: row.name, matches };
+    });
   }
+}
+
+/**
+ * The profile identified by `ref` (an id wins, so a name that looks like an id cannot hide
+ * another profile) or named `ref` ignoring case.
+ */
+async function findByRef(
+  prisma: Pick<Prisma.TransactionClient, 'searchProfile'>,
+  ref: string,
+): Promise<SearchProfile | null> {
+  const wanted = ref.trim();
+  if (wanted === '') return null;
+  return (
+    (await prisma.searchProfile.findUnique({ where: { id: wanted } })) ??
+    (await findByNameIgnoringCase(prisma, wanted))
+  );
 }
 
 /** Accepted work modes for profile input, in their stored spelling. */

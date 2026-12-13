@@ -58,10 +58,23 @@ describe('SearchProfileService', () => {
       [{ name: ' ', includeKeywords: ['Go'] }, /name cannot be empty/],
       [{ name: 'x'.repeat(81), includeKeywords: ['Go'] }, /longer than 80/],
       [{ name: 'No keywords', includeKeywords: [] }, /at least one include keyword/],
-      [{ name: 'Blank keyword', includeKeywords: ['  '] }, /./],
+      [{ name: 'Blank keyword', includeKeywords: ['  '] }, /keyword cannot be empty/],
+      [
+        { name: 'Long keyword', includeKeywords: ['Go', 'y'.repeat(101)] },
+        /Keyword "y{30}…" is longer than 100 characters/,
+      ],
       [
         { name: 'Overlap', includeKeywords: ['React', 'Vue'], excludeKeywords: ['vue'] },
-        /both included and excluded: vue/,
+        /both searched for and excluded: vue/,
+      ],
+      [
+        // An expanded variant of an include keyword (synonyms, EN/ES) counts as searched for.
+        {
+          name: 'Variant',
+          includeKeywords: ['Frontend Developer'],
+          excludeKeywords: ['Internship', 'Desarrollador Front-end'],
+        },
+        /both searched for and excluded: Desarrollador Front-end\./,
       ],
       [{ name: 'Bad mode', includeKeywords: ['Go'], workModes: ['beach' as 'remote'] }, /./],
     ])('rejects invalid input %#', async (input, message) => {
@@ -91,13 +104,23 @@ describe('SearchProfileService', () => {
       expect((await profiles.find(' frontEND ')).id).toBe(created.id);
       expect((await profiles.find(created.id)).name).toBe('Frontend');
       await expect(profiles.find('Backend')).rejects.toThrow(SearchProfileNotFoundError);
+      await expect(profiles.find('  ')).rejects.toThrow(SearchProfileNotFoundError);
+    });
+
+    it('prefers an id over a profile named like it', async () => {
+      const first = await profiles.create({ name: 'First', includeKeywords: ['React'] });
+      const impostor = await profiles.create({ name: first.id, includeKeywords: ['Vue'] });
+
+      expect((await profiles.find(first.id)).id).toBe(first.id);
+      expect((await profiles.remove(first.id)).id).toBe(first.id);
+      expect((await profiles.find(first.id)).id).toBe(impostor.id);
     });
   });
 
   describe('list', () => {
     it('lists profiles by name and reports a broken one without failing', async () => {
       await profiles.create({ name: 'Zeta', includeKeywords: ['Go'] });
-      await profiles.create({ name: 'Alpha', includeKeywords: ['Rust'] });
+      await profiles.create({ name: 'alpha', includeKeywords: ['Rust'] });
       await db.prisma.searchProfile.create({
         data: { name: 'Broken', includeKeywords: 'react', excludeKeywords: [], workModes: [] },
       });
@@ -107,7 +130,7 @@ describe('SearchProfileService', () => {
       expect(
         entries.map((entry) => [entry.ok ? entry.profile.name : entry.name, entry.ok]),
       ).toEqual([
-        ['Alpha', true],
+        ['alpha', true],
         ['Broken', false],
         ['Zeta', true],
       ]);

@@ -104,12 +104,25 @@ describe('yajob profile', () => {
     ],
     [
       ['profile', 'add', 'Overlap', '-i', 'React', '-x', 'react'],
-      'yajob: A keyword cannot be both included and excluded: react.\n',
+      'yajob: A keyword cannot be both searched for and excluded: react.\n',
     ],
     [['profile', 'show', 'Nope'], 'yajob: Search profile "Nope" does not exist.\n'],
     [['profile', 'remove', 'Nope'], 'yajob: Search profile "Nope" does not exist.\n'],
   ])('fails cleanly: %j', async (args, message) => {
     expect(await yajob(...args)).toEqual({ exitCode: 1, stdout: '', stderr: message });
+  });
+
+  it('shows what is stored for a profile that cannot be searched with', async () => {
+    await db.prisma.searchProfile.create({
+      data: { name: 'Broken', includeKeywords: 'react', excludeKeywords: [], workModes: [] },
+    });
+
+    expect((await yajob('profile', 'list')).stdout).toContain('Broken  (invalid profile, see');
+    const shown = await yajob('profile', 'show', 'broken');
+    expect(shown.exitCode).toBe(1);
+    expect(shown.stdout).toContain('Name:       Broken\nID:         ');
+    expect(shown.stdout).toContain('Include:    "react"\n');
+    expect(shown.stderr).toMatch(/^yajob: Search profile "\w+" cannot be searched with: /);
   });
 
   it('rejects a duplicate name, ignoring case', async () => {
