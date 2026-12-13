@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { HONEST_USER_AGENT } from '../config/http-schemas.js';
-import { defaultUserAgent, readApiVersion } from './user-agent.js';
+import { readApiVersion } from '../config/version.js';
+import { defaultUserAgent } from './user-agent.js';
 
 describe('defaultUserAgent', () => {
   it('identifies YaJob honestly, with its version and project URL', () => {
