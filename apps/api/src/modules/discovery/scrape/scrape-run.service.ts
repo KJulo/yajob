@@ -260,7 +260,7 @@ export class ScrapeRunService {
     while (!signal.aborted && !this.repairDone) {
       let repair = this.activeRepair;
       if (repair?.controller.signal.aborted === true) {
-        await repair.promise;
+        await waitForSettlementOrAbort(repair.promise, signal);
         continue;
       }
 
@@ -317,7 +317,8 @@ export class ScrapeRunService {
 
   private async runRepair(signal: AbortSignal): Promise<void> {
     try {
-      const { repaired, failed } = await this.jobOffers.repairUnpublishedRoots(signal);
+      const { repaired, failed, transientOnly } =
+        await this.jobOffers.repairUnpublishedRoots(signal);
       const message = `Repaired ${String(repaired)} duplicate groups with unpublished roots, ${String(failed)} failed`;
       if (failed > 0) this.logger.warn(message);
       else if (repaired > 0) this.logger.log(message);
@@ -326,7 +327,9 @@ export class ScrapeRunService {
         this.repairDone = true;
         return;
       }
-      this.recordRepairAttempt();
+      if (!transientOnly) {
+        this.recordRepairAttempt();
+      }
     } catch (error) {
       this.logger.warn(`Could not repair duplicate groups: ${messageOf(error)}`);
       if (!signal.aborted) {
@@ -786,4 +789,18 @@ function messageOf(error: unknown): string {
 
 function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
+}
+
+function waitForSettlementOrAbort(promise: Promise<void>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const onAbort = (): void => {
+      resolve();
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    void promise.finally(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    });
+  });
 }

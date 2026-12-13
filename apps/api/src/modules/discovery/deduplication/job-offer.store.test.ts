@@ -493,8 +493,16 @@ describe('JobOfferStore', () => {
         T2,
       );
 
-      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 1, failed: 0 });
-      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 0, failed: 0 });
+      expect(await store.repairUnpublishedRoots()).toEqual({
+        repaired: 1,
+        failed: 0,
+        transientOnly: false,
+      });
+      expect(await store.repairUnpublishedRoots()).toEqual({
+        repaired: 0,
+        failed: 0,
+        transientOnly: false,
+      });
       const rows = await database.prisma.jobOffer.findMany({
         where: {
           id: { in: [root.jobOffer.id, live.jobOffer.id, goneA.jobOffer.id, goneB.jobOffer.id] },
@@ -516,10 +524,18 @@ describe('JobOfferStore', () => {
         data: { unpublishedAt: T4 },
       });
 
-      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 1, failed: 0 });
+      expect(await store.repairUnpublishedRoots()).toEqual({
+        repaired: 1,
+        failed: 0,
+        transientOnly: false,
+      });
       const rows = await database.prisma.jobOffer.findMany({ orderBy: { firstSeenAt: 'asc' } });
       expect(rows.map((row) => row.duplicateOfId)).toEqual([null, null, live.jobOffer.id]);
-      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 0, failed: 0 });
+      expect(await store.repairUnpublishedRoots()).toEqual({
+        repaired: 0,
+        failed: 0,
+        transientOnly: false,
+      });
     });
 
     it('continues after a fingerprint group fails', async () => {
@@ -536,9 +552,17 @@ describe('JobOfferStore', () => {
         .spyOn(store, 'reconcileGroup')
         .mockRejectedValueOnce(new Error('SQLITE_BUSY'))
         .mockImplementation(reconcile);
-      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 1, failed: 1 });
+      expect(await store.repairUnpublishedRoots()).toEqual({
+        repaired: 1,
+        failed: 1,
+        transientOnly: true,
+      });
       expect(spy).toHaveBeenCalledTimes(2);
-      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 1, failed: 0 });
+      expect(await store.repairUnpublishedRoots()).toEqual({
+        repaired: 1,
+        failed: 0,
+        transientOnly: false,
+      });
       spy.mockRestore();
     });
 
@@ -558,7 +582,11 @@ describe('JobOfferStore', () => {
         .mockResolvedValueOnce(page1 as never)
         .mockResolvedValueOnce(page2 as never);
       const reconcile = vi.spyOn(store, 'reconcileGroup').mockResolvedValue();
-      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 501, failed: 0 });
+      expect(await store.repairUnpublishedRoots()).toEqual({
+        repaired: 501,
+        failed: 0,
+        transientOnly: false,
+      });
       expect(findFirst).not.toHaveBeenCalled();
       expect(groupBy).toHaveBeenCalledTimes(2);
       expect(find).toHaveBeenCalledTimes(2);
@@ -625,6 +653,7 @@ describe('JobOfferStore', () => {
       expect(await store.repairUnpublishedRoots(undefined, 2)).toEqual({
         repaired: totalGroups,
         failed: 0,
+        transientOnly: false,
       });
       expect(findFirst).not.toHaveBeenCalled();
       expect(groupBy).toHaveBeenCalledTimes(3);
@@ -659,7 +688,11 @@ describe('JobOfferStore', () => {
       const reconcile = vi.spyOn(store, 'reconcileGroup').mockResolvedValue();
       const warn = vi.spyOn(Logger.prototype, 'warn');
 
-      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 2, failed: 1 });
+      expect(await store.repairUnpublishedRoots()).toEqual({
+        repaired: 2,
+        failed: 1,
+        transientOnly: true,
+      });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('SQLITE_BUSY'));
       reconcile.mockRestore();
     });
@@ -679,7 +712,11 @@ describe('JobOfferStore', () => {
       const reconcile = vi.spyOn(store, 'reconcileGroup').mockResolvedValue();
       const warn = vi.spyOn(Logger.prototype, 'warn');
 
-      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 1, failed: 500 });
+      expect(await store.repairUnpublishedRoots()).toEqual({
+        repaired: 1,
+        failed: 500,
+        transientOnly: true,
+      });
       expect(reconcile).toHaveBeenCalledTimes(1);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('SQLITE_BUSY'));
       reconcile.mockRestore();
@@ -703,7 +740,11 @@ describe('JobOfferStore', () => {
         .mockRejectedValueOnce({ code: 'P2028' });
       const warn = vi.spyOn(Logger.prototype, 'warn');
 
-      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 0, failed: 1500 });
+      expect(await store.repairUnpublishedRoots()).toEqual({
+        repaired: 0,
+        failed: 1500,
+        transientOnly: true,
+      });
       expect(groupBy).toHaveBeenCalledTimes(3);
       expect(find).toHaveBeenCalledTimes(3);
       expect(warn).toHaveBeenLastCalledWith(
@@ -736,6 +777,7 @@ describe('JobOfferStore', () => {
       expect(await store.repairUnpublishedRoots(undefined, 2)).toEqual({
         repaired: 0,
         failed: 3,
+        transientOnly: true,
       });
       expect(reconcile).toHaveBeenCalledTimes(3);
       expect(warn).toHaveBeenLastCalledWith(
@@ -761,7 +803,11 @@ describe('JobOfferStore', () => {
         })
         .mockRejectedValue({ code: 'P2028' });
       const warn = vi.spyOn(Logger.prototype, 'warn');
-      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 1, failed: 4 });
+      expect(await store.repairUnpublishedRoots()).toEqual({
+        repaired: 1,
+        failed: 4,
+        transientOnly: true,
+      });
       expect(reconcile).toHaveBeenCalledTimes(5);
       expect(warn).toHaveBeenCalledTimes(5);
       expect(warn).toHaveBeenLastCalledWith(
@@ -785,7 +831,11 @@ describe('JobOfferStore', () => {
         .mockResolvedValue();
       const warn = vi.spyOn(Logger.prototype, 'warn');
 
-      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 0, failed: 5 });
+      expect(await store.repairUnpublishedRoots()).toEqual({
+        repaired: 0,
+        failed: 5,
+        transientOnly: true,
+      });
       expect(reconcile).toHaveBeenCalledTimes(5);
       expect(warn).toHaveBeenLastCalledWith(
         expect.stringContaining('3 database failures without a successful repair in between'),
@@ -805,7 +855,11 @@ describe('JobOfferStore', () => {
         .mockRejectedValueOnce(new Error('bad data'))
         .mockResolvedValue();
       const warn = vi.spyOn(Logger.prototype, 'warn');
-      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 2, failed: 3 });
+      expect(await store.repairUnpublishedRoots()).toEqual({
+        repaired: 2,
+        failed: 3,
+        transientOnly: false,
+      });
       expect(reconcile).toHaveBeenCalledTimes(5);
       expect(warn).toHaveBeenCalledTimes(3);
       reconcile.mockRestore();
@@ -827,6 +881,7 @@ describe('JobOfferStore', () => {
       expect(await store.repairUnpublishedRoots(controller.signal)).toEqual({
         repaired: 0,
         failed: 1,
+        transientOnly: false,
       });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining(String(root.jobOffer.fingerprint)));
       reconcile.mockRestore();
@@ -850,10 +905,15 @@ describe('JobOfferStore', () => {
       expect(await store.repairUnpublishedRoots(controller.signal)).toEqual({
         repaired: 1,
         failed: 0,
+        transientOnly: false,
       });
       expect(spy).toHaveBeenCalledTimes(1);
       spy.mockRestore();
-      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 1, failed: 0 });
+      expect(await store.repairUnpublishedRoots()).toEqual({
+        repaired: 1,
+        failed: 0,
+        transientOnly: false,
+      });
     });
 
     it('excludes an unpublished same-source row from canonical offers', async () => {

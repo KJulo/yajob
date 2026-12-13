@@ -279,13 +279,14 @@ export class JobOfferStore {
   async repairUnpublishedRoots(
     signal?: AbortSignal,
     chunkSize = REPAIR_CHUNK_SIZE,
-  ): Promise<{ repaired: number; failed: number }> {
+  ): Promise<{ repaired: number; failed: number; transientOnly: boolean }> {
     if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) {
       throw new RangeError('chunkSize must be a positive integer');
     }
-    const counts = { repaired: 0, failed: 0 };
+    const counts = { repaired: 0, failed: 0, transientOnly: false };
     if (signal?.aborted) return counts;
     let consecutiveDatabaseFailures = 0;
+    let nonDatabaseFailures = 0;
     let lastFingerprint: string | undefined;
 
     while (!signal?.aborted) {
@@ -303,6 +304,7 @@ export class JobOfferStore {
         candidates = rows;
       } catch (error) {
         counts.failed++;
+        counts.transientOnly = true;
         this.logger.warn(
           `Could not query duplicate groups for repair: ${error instanceof Error ? error.message : String(error)}`,
         );
@@ -331,12 +333,15 @@ export class JobOfferStore {
         counts.failed += fingerprints.length;
         if (isDatabaseUnavailable(error)) {
           consecutiveDatabaseFailures++;
+        } else {
+          nonDatabaseFailures++;
         }
         this.logger.warn(
           `Could not query live duplicate groups for repair: ${error instanceof Error ? error.message : String(error)}`,
         );
         if (signal?.aborted) break;
         if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
+          counts.transientOnly = true;
           this.logger.warn(
             `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} database failures without a successful repair in between`,
           );
@@ -347,7 +352,7 @@ export class JobOfferStore {
       }
 
       for (const { fingerprint } of liveGroups) {
-        if (signal?.aborted) return counts;
+        if (signal?.aborted) break;
         if (fingerprint === null) continue;
         try {
           await this.reconcileGroup(fingerprint);
@@ -357,12 +362,15 @@ export class JobOfferStore {
           counts.failed++;
           if (isDatabaseUnavailable(error)) {
             consecutiveDatabaseFailures++;
+          } else {
+            nonDatabaseFailures++;
           }
           this.logger.warn(
             `Could not repair duplicate group ${fingerprint}: ${error instanceof Error ? error.message : String(error)}`,
           );
-          if (signal?.aborted) return counts;
+          if (signal?.aborted) break;
           if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
+            counts.transientOnly = true;
             this.logger.warn(
               `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} database failures without a successful repair in between`,
             );
@@ -374,6 +382,7 @@ export class JobOfferStore {
       if (candidates.length < chunkSize) break;
     }
 
+    counts.transientOnly = counts.failed > 0 && nonDatabaseFailures === 0;
     return counts;
   }
 
