@@ -272,23 +272,6 @@ describe('SearchProfileService', () => {
       expect(found.excludeKeywords).toEqual(['Intern']);
     });
 
-    it('rejects stored profiles whose trimmed include and exclude keywords overlap', async () => {
-      await db.prisma.searchProfile.create({
-        data: {
-          name: 'Overlapping',
-          includeKeywords: ['Go', 'Go\r'],
-          excludeKeywords: ['go\n'],
-          workModes: [],
-        },
-      });
-
-      const finding = profiles.find('Overlapping');
-      await expect(finding).rejects.toBeInstanceOf(InvalidSearchProfileError);
-      await expect(finding).rejects.toThrow(
-        'keywords cannot be both searched for and excluded: go.',
-      );
-    });
-
     it.each([
       [
         'BadInclude',

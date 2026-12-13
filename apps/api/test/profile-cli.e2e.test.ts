@@ -207,6 +207,23 @@ describe('yajob profile', () => {
     expect(shown.stderr).toContain('Search profile "My "Dev" \\Profile"');
   });
 
+  it('escapes U+009B in stored keywords and work modes when showing invalid profiles', async () => {
+    const row = await db.prisma.searchProfile.create({
+      data: {
+        name: 'C1Keywords',
+        includeKeywords: ['Go\u009b31m'],
+        excludeKeywords: ['Intern\u009b0m'],
+        workModes: ['remote\u009b'],
+      },
+    });
+    const shown = await yajob('profile', 'show', row.id);
+    expect(shown.exitCode).toBe(1);
+    expect(shown.stdout).toContain('Include:    ["Go\\u009b31m"]\n');
+    expect(shown.stdout).toContain('Exclude:    ["Intern\\u009b0m"]\n');
+    expect(shown.stdout).toContain('Work modes: ["remote\\u009b"]\n');
+    expect(shown.stdout + shown.stderr).not.toContain('\u009b');
+  });
+
   it('trims surrounding control whitespace from profile fields', async () => {
     const result = await yajob(
       'profile',

@@ -156,12 +156,12 @@ export class ProfileShowCommand extends CommandRunner {
       // Show what is stored, so the user can tell what to fix (or remove and add it again).
       this.output.line(`Name:       ${escapeTerminalText(row.name)}`);
       this.output.line(`ID:         ${row.id}`);
-      this.output.line(`Include:    ${JSON.stringify(row.includeKeywords)}`);
-      this.output.line(`Exclude:    ${JSON.stringify(row.excludeKeywords)}`);
+      this.output.line(`Include:    ${escapeTerminalText(JSON.stringify(row.includeKeywords))}`);
+      this.output.line(`Exclude:    ${escapeTerminalText(JSON.stringify(row.excludeKeywords))}`);
       this.output.line(
         `Location:   ${row.location === null ? ANY_LOCATION : escapeTerminalText(row.location)}`,
       );
-      this.output.line(`Work modes: ${JSON.stringify(row.workModes)}`);
+      this.output.line(`Work modes: ${escapeTerminalText(JSON.stringify(row.workModes))}`);
       // The service names the profile by id; the user typed its name.
       throw formatInvalidProfileError(error, row);
     }

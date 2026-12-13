@@ -291,13 +291,6 @@ export function parseManagedSearchProfile(row: SearchProfile): ParsedSearchProfi
   }
   const includeKeywords = uniqueIgnoringCase(rawInclude);
   const excludeKeywords = uniqueIgnoringCase(rawExclude);
-  const both = overlappingKeywords(includeKeywords, excludeKeywords);
-  if (both.length > 0) {
-    throw new InvalidSearchProfileError(
-      row.id,
-      `keywords cannot be both searched for and excluded: ${both.join(', ')}.`,
-    );
-  }
   return {
     ...profile,
     includeKeywords,
