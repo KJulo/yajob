@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScrapeCommand, ScrapeSignals } from '../src/cli/commands/scrape/scrape.command.js';
 import { runCli } from '../src/cli/run-cli.js';
-import { DiscoveryModule } from '../src/modules/discovery/index.js';
+import { DiscoveryModule, ScrapeRunService } from '../src/modules/discovery/index.js';
 import { createTestDatabase, type TestDatabase } from './database.js';
 import { fakeJob, fakeListing, FakeJobProvider, FakeJobSourceModule } from './fake-job-provider.js';
 
@@ -78,16 +78,23 @@ describe('yajob scrape', () => {
   });
   it('selects profiles and rejects missing or ambiguous profiles', async () => {
     expect((await cli('scrape')).stderr).toContain('yajob profile add');
-    await profile();
+    const first = await profile();
     await profile('Other');
     expect((await cli('scrape')).stderr).toContain('Frontend, Other');
     expect((await cli('scrape', '--profile', 'frontend', '--source', 'fake-alpha')).exitCode).toBe(
       0,
     );
+    await profile(first.id);
+    const ambiguous = await cli('scrape', '--profile', first.id, '--source', 'fake-alpha');
+    expect(ambiguous.exitCode).toBe(1);
+    expect(ambiguous.stderr).toBe(
+      `yajob: "${first.id}" matches more than one search profile (an id and a name, or names that differ only in case); use the exact name or id.\n`,
+    );
   });
   it('passes overrides to the query, and stores listings without detail', async () => {
     await profile();
     const search = vi.spyOn(FakeJobProvider.prototype, 'search');
+    const resolve = vi.spyOn(ScrapeRunService.prototype, 'resolveQuery');
     const detail = vi.spyOn(FakeJobProvider.prototype, 'fetchDetail');
     const result = await cli(
       'scrape',
@@ -114,6 +121,9 @@ describe('yajob scrape', () => {
       `Filters: keywords ${query.keywords.join(', ')}; exclude none; location ${query.location ?? 'any'}; work modes ${query.workModes.join(', ')}; posted within ${String(query.postedWithinDays)} days`,
     );
     expect(detail).not.toHaveBeenCalled();
+    expect(resolve).toHaveBeenCalledOnce();
+    expect(result.stderr).toContain('Matches are not saved to profile Frontend');
+    expect(await db.prisma.jobOfferMatch.count()).toBe(0);
     expect((await db.prisma.jobOffer.findFirst())?.detailFetchedAt).toBeNull();
   });
   it.each([
@@ -128,6 +138,8 @@ describe('yajob scrape', () => {
     expect(search.mock.calls[0]?.[0].postedWithinDays).toBe(days);
     if (since === '36h') expect(result.stderr).toContain('--since 36h rounded up to 2 days');
     else expect(result.stderr).not.toContain('rounded up');
+    expect(result.stderr).not.toContain('Matches are not saved');
+    expect(await db.prisma.jobOfferMatch.count()).toBe(1);
   });
   it('rejects sub-day durations and empty keyword lists', async () => {
     await profile();
@@ -144,6 +156,7 @@ describe('yajob scrape', () => {
     await profile();
     let interrupt: (() => void) | undefined;
     const cleanup = vi.fn();
+    const exit = vi.spyOn(ScrapeSignals.prototype, 'exit').mockImplementation(() => undefined);
     vi.spyOn(ScrapeSignals.prototype, 'listen').mockImplementation((handler) => {
       interrupt = handler;
       return cleanup;
@@ -158,7 +171,30 @@ describe('yajob scrape', () => {
     expect(result.exitCode).toBe(130);
     expect(result.stdout).toContain('TOTAL');
     expect(result.stderr).toContain('Interrupted:');
+    expect(exit).not.toHaveBeenCalled();
     expect(cleanup).toHaveBeenCalledOnce();
+  });
+  it('removes the handler and exits immediately on a second interrupt', async () => {
+    await profile();
+    let interrupt: (() => void) | undefined;
+    const cleanup = vi.fn();
+    const exit = vi.spyOn(ScrapeSignals.prototype, 'exit').mockImplementation(() => undefined);
+    vi.spyOn(ScrapeSignals.prototype, 'listen').mockImplementation((handler) => {
+      interrupt = handler;
+      return cleanup;
+    });
+    vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(async function* () {
+      await Promise.resolve();
+      interrupt?.();
+      interrupt?.();
+      yield alpha;
+      return { complete: true };
+    });
+    const result = await cli('scrape', '--source', 'fake-alpha');
+    expect(exit).toHaveBeenCalledExactlyOnceWith(130);
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(cleanup.mock.invocationCallOrder[0]).toBeLessThan(exit.mock.invocationCallOrder[0] ?? 0);
+    expect(result.exitCode).toBe(130);
   });
   it('maps overlapping keyword overrides to a clean error', async () => {
     await db.prisma.searchProfile.create({
@@ -200,6 +236,11 @@ describe('yajob scrape', () => {
   });
   it('reports invalid sources and failed runs', async () => {
     await profile();
+    for (const source of ['', ',']) {
+      const invalid = await cli('scrape', '--source', source);
+      expect(invalid.exitCode).toBe(1);
+      expect(invalid.stderr).toContain('--source needs at least one source');
+    }
     expect((await cli('scrape', '--source', 'nope')).stderr).toContain('yajob sources');
     const disabled = await cli('scrape', '--source', 'fake-disabled');
     expect(disabled.stderr).toContain('ENABLED_JOB_SOURCES');

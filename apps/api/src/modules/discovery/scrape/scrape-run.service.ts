@@ -3,14 +3,17 @@ import {
   type JobSource,
   type NormalizedJob,
   NormalizedJobSchema,
-  normalizeKeywords,
   type SearchQuery,
   type WorkMode,
 } from '@yajob/shared';
 
 import { PrismaService, type ScrapeRunStatus } from '../../../database/index.js';
 import { JobOfferStore } from '../deduplication/job-offer.store.js';
-import { overlappingKeywords } from '../profiles/search-profile.service.js';
+import {
+  keyword,
+  overlappingKeywords,
+  uniqueIgnoringCase,
+} from '../profiles/search-profile.service.js';
 import { consumeSearch } from '../providers/consume-search.js';
 import {
   isTwoPhaseProvider,
@@ -46,6 +49,12 @@ export interface ScrapeOptions {
     readonly postedWithinDays?: number;
   };
   readonly fetchDetails?: boolean;
+  /** Called with the exact profile and query before any source starts. */
+  readonly onStart?: (
+    query: SearchQuery,
+    profile: ParsedSearchProfile,
+    matchesSaved: boolean,
+  ) => void;
   /** Cancels the scrape: the current source stops promptly and later sources do not start. */
   readonly signal?: AbortSignal;
 }
@@ -68,8 +77,7 @@ export interface SourceRunResult {
   readonly inserted: number;
   /** Postings already stored and refreshed. */
   readonly updated: number;
-  /** Postings of this run that duplicate another source's posting (hidden in views that hide
-   * duplicates), counted on every run that sees them. */
+  /** Matched stored postings duplicating another source, counted on every run that sees them. */
   readonly duplicates: number;
   /** `fetchDetail()` calls that answered (found or gone). */
   readonly detailsFetched: number;
@@ -86,6 +94,8 @@ export interface ScrapeResult {
   readonly searchProfileId: string;
   /** The query every provider received. */
   readonly query: SearchQuery;
+  /** Whether accepted postings are linked to the saved profile. */
+  readonly matchesSaved: boolean;
   /** One entry per source that started, in run order. */
   readonly runs: readonly SourceRunResult[];
 }
@@ -137,20 +147,29 @@ export class ScrapeRunService {
     const row = await this.prisma.searchProfile.findUnique({ where: { id: searchProfileId } });
     if (row === null) throw new SearchProfileNotFoundError(searchProfileId);
     const stored = parseSearchProfile(row);
-    const includeKeywords = overrides.includeKeywords?.map((word) => word.trim()).filter(Boolean);
+    let includeKeywords = overrides.includeKeywords?.map((word) => word.trim()).filter(Boolean);
     if (includeKeywords?.length === 0) {
       throw new InvalidScrapeOverridesError('Include overrides need at least one keyword.');
     }
     if (includeKeywords !== undefined) {
-      const invalid = includeKeywords.find((word) => normalizeKeywords(word) === '');
+      const parsed = includeKeywords.map((word) => keyword.safeParse(word));
+      const invalid = parsed.find((result) => !result.success);
       if (invalid !== undefined)
-        throw new InvalidScrapeOverridesError(`Keyword "${invalid}" has no letters or digits.`);
+        throw new InvalidScrapeOverridesError(
+          invalid.error.issues[0]?.message ?? 'Invalid keyword.',
+        );
+      includeKeywords = uniqueIgnoringCase(includeKeywords);
       const both = overlappingKeywords(includeKeywords, stored.excludeKeywords);
       if (both.length > 0)
         throw new InvalidScrapeOverridesError(
           `A keyword cannot be both searched for and excluded: ${both.join(', ')}.`,
         );
     }
+    if (
+      overrides.postedWithinDays !== undefined &&
+      (!Number.isSafeInteger(overrides.postedWithinDays) || overrides.postedWithinDays <= 0)
+    )
+      throw new InvalidScrapeOverridesError('postedWithinDays must be a positive integer.');
     const location = overrides.location?.trim();
     const profile: ParsedSearchProfile = {
       ...stored,
@@ -170,6 +189,11 @@ export class ScrapeRunService {
         ? this.registry.enabledProviders()
         : [...new Set(options.sources)].map((source) => this.registry.resolve(source));
     const signal = options.signal ?? new AbortController().signal;
+    const matchesSaved =
+      options.overrides?.includeKeywords === undefined &&
+      options.overrides?.location === undefined &&
+      options.overrides?.workModes === undefined;
+    options.onStart?.(query, profile, matchesSaved);
 
     const results: SourceRunResult[] = [];
     for (const provider of providers) {
@@ -177,10 +201,17 @@ export class ScrapeRunService {
         break;
       }
       results.push(
-        await this.runSourceSafely(provider, profile, query, signal, options.fetchDetails ?? true),
+        await this.runSourceSafely(
+          provider,
+          profile,
+          query,
+          signal,
+          options.fetchDetails ?? true,
+          matchesSaved,
+        ),
       );
     }
-    return { searchProfileId: profile.id, query, runs: results };
+    return { searchProfileId: profile.id, query, runs: results, matchesSaved };
   }
 
   /** Runs one source; anything unexpected (even a database failure) stays within its result. */
@@ -190,6 +221,7 @@ export class ScrapeRunService {
     query: SearchQuery,
     signal: AbortSignal,
     fetchDetails: boolean,
+    matchesSaved: boolean,
   ): Promise<SourceRunResult> {
     const { source } = provider.metadata;
     let runId: string | null = null;
@@ -206,6 +238,7 @@ export class ScrapeRunService {
         startedAt,
         tally,
         fetchDetails,
+        matchesSaved,
       );
     } catch (error) {
       tally.error(`Run failed: ${messageOf(error)}`);
@@ -228,6 +261,7 @@ export class ScrapeRunService {
     startedAt: Date,
     tally: RunTally,
     fetchDetails: boolean,
+    matchesSaved: boolean,
   ): Promise<SourceRunResult> {
     const { source, serverFilters } = provider.metadata;
     const context: SearchContext = { signal };
@@ -236,6 +270,7 @@ export class ScrapeRunService {
       profileId: profile.id,
       filter: createJobFilter(profile, query, serverFilters),
       detailProvider: fetchDetails && isTwoPhaseProvider(provider) ? provider : null,
+      matchesSaved,
       context,
       seenAt: startedAt,
       jobOffers: this.jobOffers,
@@ -318,6 +353,7 @@ interface JobPipelineOptions {
   readonly profileId: string;
   readonly filter: JobFilter;
   readonly detailProvider: TwoPhaseJobProvider | null;
+  readonly matchesSaved: boolean;
   readonly context: SearchContext;
   readonly seenAt: Date;
   readonly jobOffers: JobOfferStore;
@@ -371,16 +407,28 @@ class JobPipeline {
         // Keep fetched detail for later runs and other profiles, without creating a match.
         if (current.detailLevel === 'full' || detailed.stored) {
           try {
-            const { status, jobOffer } = await this.options.jobOffers.upsert(
-              current,
-              this.options.seenAt,
-            );
+            const { status } = await this.options.jobOffers.upsert(current, this.options.seenAt);
             tally[status] += 1;
-            if (jobOffer.duplicateOfId !== null) tally.duplicates += 1;
           } catch (error) {
             tally.error(`Could not store ${describe(current)}: ${messageOf(error)}`);
           }
         }
+        return;
+      }
+    } else if (current.detailLevel === 'listing') {
+      // Details are off (either `fetchDetails: false` or a provider without `fetchDetail`): keep
+      // the last confirmed removal instead of letting a stale listing republish the row.
+      try {
+        const stored = await this.options.jobOffers.findDetailState(
+          current.source,
+          current.externalId,
+        );
+        if (stored?.unpublishedAt != null) {
+          tally.gone += 1;
+          return;
+        }
+      } catch (error) {
+        tally.error(`Could not read ${describe(current)}: ${messageOf(error)}`);
         return;
       }
     }
@@ -393,12 +441,13 @@ class JobPipeline {
       );
       tally[status] += 1;
       if (jobOffer.duplicateOfId !== null) tally.duplicates += 1;
-      await this.options.runs.upsertMatch(
-        jobOffer.id,
-        this.options.profileId,
-        filtered.match,
-        this.options.seenAt,
-      );
+      if (this.options.matchesSaved)
+        await this.options.runs.upsertMatch(
+          jobOffer.id,
+          this.options.profileId,
+          filtered.match,
+          this.options.seenAt,
+        );
     } catch (error) {
       tally.error(`Could not store ${describe(current)}: ${messageOf(error)}`);
     }
@@ -463,9 +512,8 @@ class JobPipeline {
     tally.detailsFetched += 1;
     if (result.status === 'gone') {
       if (stored === null) {
-        const { status, changed, jobOffer } = await jobOffers.insertUnpublished(listing, seenAt);
+        const { status, changed } = await jobOffers.insertUnpublished(listing, seenAt);
         tally[status] += 1;
-        if (jobOffer.duplicateOfId !== null) tally.duplicates += 1;
         if (changed) tally.unpublished += 1;
       } else if (await jobOffers.markUnpublished(listing.source, listing.externalId, seenAt)) {
         tally.unpublished += 1;

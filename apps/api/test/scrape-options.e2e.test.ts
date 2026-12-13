@@ -79,6 +79,9 @@ describe('scrape options', () => {
         matched: 1,
         rejected: { work_mode: 1, posted_within: 1, keywords: 1 },
       });
+      expect(result.matchesSaved).toBe(false);
+      expect(await db.prisma.jobOffer.count()).toBe(1);
+      expect(await db.prisma.jobOfferMatch.count()).toBe(0);
       expect(
         (await db.prisma.searchProfile.findUniqueOrThrow({ where: { id: profile.id } }))
           .includeKeywords,
@@ -165,6 +168,190 @@ describe('scrape options', () => {
       await expect(
         scraper.resolveQuery(profile.id, { includeKeywords: [' Fullstack Developer '] }),
       ).rejects.toThrow('Full Stack Developer');
+      for (const postedWithinDays of [0, -1, 1.5, Number.NaN, Infinity, 1e20]) {
+        await expect(scraper.resolveQuery(profile.id, { postedWithinDays })).rejects.toMatchObject({
+          name: 'InvalidScrapeOverridesError',
+          message: 'postedWithinDays must be a positive integer.',
+        });
+      }
+      await expect(
+        scraper.resolveQuery(profile.id, { includeKeywords: ['x'.repeat(101)] }),
+      ).rejects.toThrow('is longer than 100 characters');
+      const resolved = await scraper.resolveQuery(profile.id, {
+        includeKeywords: [' React ', 'react', 'REACT', 'Front-end', 'front end', 'Vue'],
+      });
+      expect(resolved.profile.includeKeywords).toEqual(['React', 'Front-end', 'Vue']);
+    } finally {
+      await app.close();
+      await db.cleanup();
+    }
+  });
+  it('keeps a confirmed gone listing unpublished until detail confirms its return', async () => {
+    const db = await createTestDatabase();
+    process.env.DATABASE_URL = db.url;
+    const full = fakeJob('fake-gone');
+    const module = await Test.createTestingModule({
+      imports: [
+        CoreModule.forRoot({ logDestination: 'stderr' }),
+        FakeJobSourceModule.register({ source: 'fake-gone', jobs: [fakeListing(full)] }),
+      ],
+    }).compile();
+    const app = module.createNestApplication({ logger: false });
+    try {
+      await app.init();
+      const profile = await db.prisma.searchProfile.create({
+        data: {
+          name: 'Test',
+          includeKeywords: ['Frontend'],
+          excludeKeywords: [],
+          location: null,
+          workModes: [],
+        },
+      });
+      const scraper = app.get(ScrapeRunService);
+      await scraper.scrape(profile.id, { sources: ['fake-gone'] });
+      const gone = await db.prisma.jobOffer.findFirstOrThrow();
+      expect(gone.unpublishedAt).not.toBeNull();
+      const old = new Date(Date.now() - 2 * 86_400_000);
+      await db.prisma.jobOffer.update({
+        where: { id: gone.id },
+        data: { unpublishedAt: old, unpublishedCheckedAt: old },
+      });
+      const listing = await scraper.scrape(profile.id, {
+        sources: ['fake-gone'],
+        fetchDetails: false,
+      });
+      expect(listing.runs[0]).toMatchObject({ gone: 1, matched: 0, updated: 0 });
+      expect(
+        (await db.prisma.jobOffer.findUniqueOrThrow({ where: { id: gone.id } })).unpublishedAt,
+      ).not.toBeNull();
+      expect(await db.prisma.jobOfferMatch.count()).toBe(0);
+      const detail = vi
+        .spyOn(FakeJobProvider.prototype, 'fetchDetail')
+        .mockResolvedValue({ status: 'found', job: full });
+      const returned = await scraper.scrape(profile.id, {
+        sources: ['fake-gone'],
+        fetchDetails: true,
+      });
+      expect(detail).toHaveBeenCalledOnce();
+      expect(returned.runs[0]).toMatchObject({ matched: 1, gone: 0 });
+      expect(
+        (await db.prisma.jobOffer.findUniqueOrThrow({ where: { id: gone.id } })).unpublishedAt,
+      ).toBeNull();
+      expect(await db.prisma.jobOfferMatch.count()).toBe(1);
+      await db.prisma.jobOffer.update({
+        where: { id: gone.id },
+        data: { unpublishedAt: old, unpublishedCheckedAt: old },
+      });
+      vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(async function* () {
+        await Promise.resolve();
+        yield full;
+        return { complete: true };
+      });
+      const fullResult = await scraper.scrape(profile.id, {
+        sources: ['fake-gone'],
+        fetchDetails: false,
+      });
+      expect(fullResult.runs[0]?.matched).toBe(1);
+      expect(
+        (await db.prisma.jobOffer.findUniqueOrThrow({ where: { id: gone.id } })).unpublishedAt,
+      ).toBeNull();
+    } finally {
+      await app.close();
+      await db.cleanup();
+    }
+  });
+  it('saves matches for age-only overrides but not for keyword, location, or work mode overrides', async () => {
+    const db = await createTestDatabase();
+    process.env.DATABASE_URL = db.url;
+    const module = await Test.createTestingModule({
+      imports: [
+        CoreModule.forRoot({ logDestination: 'stderr' }),
+        FakeJobSourceModule.register({
+          source: 'fake-matches',
+          jobs: [fakeJob('fake-matches', { published: null })],
+        }),
+      ],
+    }).compile();
+    const app = module.createNestApplication({ logger: false });
+    try {
+      await app.init();
+      const profile = await db.prisma.searchProfile.create({
+        data: {
+          name: 'Test',
+          includeKeywords: ['Frontend'],
+          excludeKeywords: [],
+          location: null,
+          workModes: [],
+        },
+      });
+      const scraper = app.get(ScrapeRunService);
+      for (const overrides of [
+        { includeKeywords: ['Frontend'] },
+        { location: 'Chile' },
+        { workModes: ['remote'] as const },
+      ]) {
+        const result = await scraper.scrape(profile.id, { sources: ['fake-matches'], overrides });
+        expect(result.matchesSaved).toBe(false);
+        expect(result.runs[0]?.matched).toBe(1);
+        expect(await db.prisma.jobOfferMatch.count()).toBe(0);
+      }
+      const result = await scraper.scrape(profile.id, {
+        sources: ['fake-matches'],
+        overrides: { postedWithinDays: 1 },
+      });
+      expect(result.matchesSaved).toBe(true);
+      expect(await db.prisma.jobOfferMatch.count()).toBe(1);
+    } finally {
+      await app.close();
+      await db.cleanup();
+    }
+  });
+  it('does not count a rejected fetched detail as a duplicate', async () => {
+    const db = await createTestDatabase();
+    process.env.DATABASE_URL = db.url;
+    const alpha = fakeJob('fake-first');
+    const beta = fakeJob('fake-second', { workMode: 'onsite' });
+    const module = await Test.createTestingModule({
+      imports: [
+        CoreModule.forRoot({ logDestination: 'stderr' }),
+        FakeJobSourceModule.register({ source: 'fake-first', jobs: [alpha] }),
+        FakeJobSourceModule.register({
+          source: 'fake-second',
+          jobs: [fakeListing({ ...beta, workMode: 'remote' })],
+          details: { 'job-1': beta },
+        }),
+        FakeJobSourceModule.register({
+          source: 'fake-third',
+          jobs: [fakeListing(fakeJob('fake-third'))],
+        }),
+      ],
+    }).compile();
+    const app = module.createNestApplication({ logger: false });
+    try {
+      await app.init();
+      const profile = await db.prisma.searchProfile.create({
+        data: {
+          name: 'Test',
+          includeKeywords: ['Frontend'],
+          excludeKeywords: ['Internship'],
+          location: null,
+          workModes: ['remote'],
+        },
+      });
+      const result = await app
+        .get(ScrapeRunService)
+        .scrape(profile.id, { sources: ['fake-first', 'fake-second', 'fake-third'] });
+      expect(result.runs[1]).toMatchObject({ matched: 0, inserted: 1, duplicates: 0 });
+      expect(
+        (await db.prisma.jobOffer.findFirstOrThrow({ where: { source: 'fake-second' } }))
+          .duplicateOfId,
+      ).not.toBeNull();
+      expect(result.runs[2]).toMatchObject({ matched: 0, inserted: 1, gone: 1, duplicates: 0 });
+      expect(
+        (await db.prisma.jobOffer.findFirstOrThrow({ where: { source: 'fake-third' } }))
+          .duplicateOfId,
+      ).not.toBeNull();
     } finally {
       await app.close();
       await db.cleanup();
