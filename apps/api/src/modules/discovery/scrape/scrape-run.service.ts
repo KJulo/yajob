@@ -216,6 +216,13 @@ export class ScrapeRunService {
     const signal = options.signal ?? new AbortController().signal;
     options.onStart?.(query, profile, matchesSaved);
 
+    if (!signal.aborted) {
+      try {
+        await this.runs.recoverStale();
+      } catch (error) {
+        this.logger.warn(`Could not recover stale scrape runs: ${messageOf(error)}`);
+      }
+    }
     if (!signal.aborted && !this.repairDone) {
       try {
         const { repaired, failed } = await this.jobOffers.repairUnpublishedRoots(signal);
@@ -247,6 +254,10 @@ export class ScrapeRunService {
       );
     }
     return { searchProfileId: profile.id, query, runs: results, matchesSaved };
+  }
+
+  async failInterrupted(): Promise<void> {
+    await this.runs.failInterrupted();
   }
 
   /** Runs one source; anything unexpected (even a database failure) stays within its result. */

@@ -189,6 +189,8 @@ model ScrapeRun {
   status          ScrapeRunStatus @default(running)
   startedAt       DateTime        @default(now())
   finishedAt      DateTime?
+  ownerPid        Int?
+  ownerHostname   String?
 
   /// Postings returned by the source.
   found        Int     @default(0)

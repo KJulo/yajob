@@ -74,9 +74,12 @@ as unknown until detail can be rechecked, with a run note when rechecking is una
 filters and newly gone ones), so they can exceed `MATCHED`. `DUPLICATES` counts matched postings of
 this run that duplicate another source's posting (hidden in views that hide duplicates), counted on
 every run that sees them. A failed source or no runs exits with code 1; interrupting a scrape once
-aborts gracefully and exits with code 130 after printing its summary, while a second interrupt
-forces an immediate exit with code 130 and leaves the current `ScrapeRun` as `running`
-(`yajob list --new` ignores `running` runs).
+aborts gracefully and prints its summary. SIGINT exits with code 130 and SIGTERM with code 143
+(the conventional 128 plus signal number). A second interrupt attempts for up to one second to
+mark running rows owned by this process failed before exiting. A later scrape recovers running rows
+whose recorded local owner process no longer exists, and any running row older than 12 hours,
+including legacy rows without owner information. A long-running scrape that finishes after recovery
+can still record its final result.
 
 `pnpm yajob` runs the compiled `dist/cli.js`, so rebuild after changing the code. The package also
 declares it as its `yajob` binary.

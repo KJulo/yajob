@@ -1,6 +1,7 @@
 import { Test, type TestingModule } from '@nestjs/testing';
 import { type FullJob, jobSource, type JobSourceMetadata, type SearchQuery } from '@yajob/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { hostname } from 'node:os';
 
 import { applyMigrations } from '../../../../test/database.js';
 import {
@@ -122,6 +123,112 @@ describe('ScrapeRunService', () => {
 
   afterEach(async () => {
     await moduleRef?.close();
+  });
+
+  it('recovers a dead local owner without closing live, remote, or unknown owners', async () => {
+    const service = await boot([]);
+    const create = (ownerPid: number | null, ownerHostname: string | null) =>
+      prisma.scrapeRun.create({
+        data: { source: 'test', ownerPid, ownerHostname },
+      });
+    const dead = await create(2147483647, hostname());
+    const live = await create(process.pid, hostname());
+    const remote = await create(2147483647, 'another-host');
+    const unknown = await create(null, null);
+    await service.scrape(profileId);
+    const recovered = await prisma.scrapeRun.findUniqueOrThrow({ where: { id: dead.id } });
+    expect(recovered).toMatchObject({
+      status: 'failed',
+      errorMessage: 'Scrape owner process no longer exists',
+    });
+    expect(recovered.finishedAt).toBeInstanceOf(Date);
+    for (const run of [live, remote, unknown]) {
+      expect(await prisma.scrapeRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
+        status: 'running',
+        finishedAt: null,
+      });
+    }
+  });
+
+  it('recovers old runs regardless of ownership and allows the real owner to finish', async () => {
+    const service = await boot([]);
+    const store = moduleRef?.get(ScrapeRunStore);
+    if (store === undefined) throw new Error('Missing store');
+    const startedAt = new Date(Date.now() - 13 * 60 * 60 * 1000);
+    const oldRuns = await Promise.all([
+      prisma.scrapeRun.create({ data: { source: 'legacy', startedAt } }),
+      prisma.scrapeRun.create({
+        data: { source: 'live', startedAt, ownerPid: process.pid, ownerHostname: hostname() },
+      }),
+      prisma.scrapeRun.create({
+        data: { source: 'remote', startedAt, ownerPid: 1, ownerHostname: 'other' },
+      }),
+    ]);
+    await service.scrape(profileId);
+    for (const run of oldRuns) {
+      const recovered = await prisma.scrapeRun.findUniqueOrThrow({ where: { id: run.id } });
+      expect(recovered).toMatchObject({
+        status: 'failed',
+        errorMessage: 'Scrape run exceeded the 12-hour recovery limit',
+      });
+      expect(recovered.finishedAt).toBeInstanceOf(Date);
+    }
+    const run = oldRuns[1];
+    const finishedAt = new Date();
+    await store.finish(
+      run.id,
+      {
+        status: 'succeeded',
+        found: 3,
+        inserted: 2,
+        updated: 1,
+        gone: 0,
+        errors: 0,
+        errorMessage: null,
+      },
+      finishedAt,
+    );
+    expect(await prisma.scrapeRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
+      status: 'succeeded',
+      found: 3,
+      inserted: 2,
+      updated: 1,
+      finishedAt,
+      errorMessage: null,
+    });
+  });
+
+  it('continues scraping if stale recovery fails and skips recovery when aborted', async () => {
+    const service = await boot([fakeProvider({ source: 'one' })]);
+    const store = moduleRef?.get(ScrapeRunStore);
+    if (store === undefined) throw new Error('Missing store');
+    const recover = vi.spyOn(store, 'recoverStale').mockRejectedValue(new Error('database busy'));
+    expect((await service.scrape(profileId)).runs[0]?.status).toBe('succeeded');
+    const controller = new AbortController();
+    controller.abort();
+    await service.scrape(profileId, { signal: controller.signal });
+    expect(recover).toHaveBeenCalledOnce();
+  });
+
+  it('forced cleanup marks all current process runs but leaves other owners alone', async () => {
+    await boot([]);
+    const store = moduleRef?.get(ScrapeRunStore);
+    if (store === undefined) throw new Error('Missing store');
+    const first = await store.start('first', null, new Date());
+    const second = await store.start('second', null, new Date());
+    const other = await prisma.scrapeRun.create({
+      data: { source: 'other', ownerPid: process.pid, ownerHostname: 'other' },
+    });
+    await store.failInterrupted();
+    for (const id of [first, second]) {
+      expect(await prisma.scrapeRun.findUniqueOrThrow({ where: { id } })).toMatchObject({
+        status: 'failed',
+        errorMessage: 'Interrupted (forced exit)',
+      });
+    }
+    expect((await prisma.scrapeRun.findUniqueOrThrow({ where: { id: other.id } })).status).toBe(
+      'running',
+    );
   });
 
   it('runs every enabled source when none are named', async () => {
