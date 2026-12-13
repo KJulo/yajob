@@ -19,8 +19,9 @@ export interface JobOfferQueryFilter {
   readonly keywords?: readonly string[];
   /**
    * Include only offers first found by the latest finished scrape (`succeeded` or `partial`) of
-   * each `(source, searchProfileId)` (`offer.source === run.source && offer.firstSeenAt ===
-   * run.startedAt`). Sources with no finished runs match nothing.
+   * each `(source, searchProfileId)` for active profiles (`searchProfileId != null`), matching
+   * exact `offer.source === run.source && offer.firstSeenAt === run.startedAt`. Runs of deleted
+   * profiles and sources with no finished runs are ignored.
    */
   readonly onlyNew?: boolean;
   /**
@@ -176,6 +177,7 @@ export class JobOfferQueryService {
         by: ['source', 'searchProfileId'],
         where: {
           status: { in: [...FINISHED_RUN_STATUSES] },
+          searchProfileId: { not: null },
           ...(sources !== undefined ? { source: { in: sources } } : {}),
         },
         _max: { startedAt: true },
@@ -202,46 +204,52 @@ export class JobOfferQueryService {
     }
 
     const where: Prisma.JobOfferWhereInput = conditions.length > 0 ? { AND: conditions } : {};
-    const foldedKeywords = (filter.keywords ?? []).map(foldText).filter((value) => value !== '');
+    const rawKeywords = filter.keywords ?? [];
+    const foldedKeywords = rawKeywords.map(foldText).filter((value) => value !== '');
+    if (rawKeywords.length > 0 && foldedKeywords.length === 0) {
+      throw new RangeError('Keyword filter contains no searchable characters.');
+    }
 
     if (foldedKeywords.length > 0) {
-      const candidates = await this.prisma.jobOffer.findMany({
-        where,
-        select: KEYWORD_MATCH_SELECT,
-        orderBy: OFFER_ORDER_BY,
-      });
-      const matchedIds = candidates
-        .filter((candidate) =>
-          matchesAnyKeyword(
-            candidate.title,
-            candidate.company,
-            parseTags(candidate.tags),
-            foldedKeywords,
-          ),
-        )
-        .map((candidate) => candidate.id);
-      const total = matchedIds.length;
-      const pageIds = filter.limit !== undefined ? matchedIds.slice(0, filter.limit) : matchedIds;
-      if (pageIds.length === 0) {
-        return { offers: [], total: 0 };
-      }
-
-      const byId = new Map<string, QueriedJobOffer>();
-      for (let offset = 0; offset < pageIds.length; offset += FETCH_BY_ID_CHUNK_SIZE) {
-        const chunk = pageIds.slice(offset, offset + FETCH_BY_ID_CHUNK_SIZE);
-        const rows = await this.prisma.jobOffer.findMany({
-          where: { id: { in: chunk } },
-          select: OFFER_SELECT,
+      return this.prisma.$transaction(async (tx) => {
+        const candidates = await tx.jobOffer.findMany({
+          where,
+          select: KEYWORD_MATCH_SELECT,
+          orderBy: OFFER_ORDER_BY,
         });
-        for (const row of rows) {
-          byId.set(row.id, toQueriedJobOffer(row));
+        const matchedIds = candidates
+          .filter((candidate) =>
+            matchesAnyKeyword(
+              candidate.title,
+              candidate.company,
+              parseTags(candidate.tags),
+              foldedKeywords,
+            ),
+          )
+          .map((candidate) => candidate.id);
+        const total = matchedIds.length;
+        const pageIds = filter.limit !== undefined ? matchedIds.slice(0, filter.limit) : matchedIds;
+        if (pageIds.length === 0) {
+          return { offers: [], total: 0 };
         }
-      }
 
-      const offers = pageIds
-        .map((id) => byId.get(id))
-        .filter((offer): offer is QueriedJobOffer => offer !== undefined);
-      return { offers, total };
+        const byId = new Map<string, QueriedJobOffer>();
+        for (let offset = 0; offset < pageIds.length; offset += FETCH_BY_ID_CHUNK_SIZE) {
+          const chunk = pageIds.slice(offset, offset + FETCH_BY_ID_CHUNK_SIZE);
+          const rows = await tx.jobOffer.findMany({
+            where: { AND: [where, { id: { in: chunk } }] },
+            select: OFFER_SELECT,
+          });
+          for (const row of rows) {
+            byId.set(row.id, toQueriedJobOffer(row));
+          }
+        }
+
+        const offers = pageIds
+          .map((id) => byId.get(id))
+          .filter((offer): offer is QueriedJobOffer => offer !== undefined);
+        return { offers, total };
+      });
     }
 
     if (filter.limit === undefined) {

@@ -26,8 +26,8 @@ const MAX_LIMIT = 2_147_483_647;
 export const OFFER_FILTER_HELP_FOOTER = `
 Notes:
   By default, cross-source duplicates and unpublished offers are hidden. Pass --all to include them.
-  --new shows only offers first found by the latest finished scrape of each source and profile
-  (succeeded or partial runs; sources with no finished runs match nothing).`;
+  --new shows only offers first found by the latest finished scrape of each source and active profile
+  (succeeded or partial runs; runs of deleted profiles and sources with no finished runs are ignored).`;
 
 /** Appends one raw CLI flag value onto an accumulated list (supports repeatable flags). */
 export function collectOption(value: string, previous: string[] = []): string[] {
@@ -74,8 +74,13 @@ function parseKeywords(rawValues: readonly string[] | undefined): string[] | und
   const parsed: string[] = [];
   for (const raw of rawValues) {
     const parts = raw.split(',').map((part) => part.trim());
-    if (parts.some((part) => part === '')) {
-      throw new CliError(`Empty keyword in --keyword "${raw}".`);
+    for (const part of parts) {
+      if (part === '') {
+        throw new CliError(`Empty keyword in --keyword "${raw}".`);
+      }
+      if (part.normalize('NFD').replace(/\p{M}/gu, '').trim() === '') {
+        throw new CliError(`Invalid keyword "${part}": contains no searchable characters.`);
+      }
     }
     parsed.push(...parts);
   }

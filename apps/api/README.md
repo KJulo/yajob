@@ -57,7 +57,8 @@ pnpm yajob export --format csv|json [--out file] [--source a,b] [--since 7d] [--
 - `--keyword`: repeatable or comma-separated case- and accent-insensitive filter matched against
   title, company or tags (an offer matches if any keyword matches).
 - `--new`: offers first found by the latest finished scrape (`succeeded` or `partial`) of each
-  source and profile (sources with no finished runs match nothing).
+  source and active profile (runs of deleted profiles and sources with no finished runs are
+  ignored).
 - `--limit`: positive integer (`list` defaults to `50` and prints a `Showing N of M offers` notice
   on stderr when truncated; `export` has no limit by default).
 - `export --format csv`: RFC 4180 CSV with CRLF line endings, a leading UTF-8 BOM (`\uFEFF`) so

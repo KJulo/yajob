@@ -13,20 +13,24 @@ import {
 const DEFAULT_LIST_LIMIT = 50;
 
 /**
- * Strips C0/C1 control characters (`U+0000..U+001F`, `U+007F..U+009F`, i.e. Unicode `Cc`) after
- * collapsing CR/LF/TAB into spaces so untrusted scraped text cannot inject terminal escape
- * sequences, and normalizes to NFC so combining accents do not skew column padding.
+ * Strips C0/C1 control characters (`\p{Cc}`) and Unicode format characters (`\p{Cf}`, including
+ * bidi overrides/isolates, zero-width characters and BOM) after collapsing CR/LF/TAB into spaces
+ * so untrusted scraped text cannot inject terminal escape sequences or spoof display order, and
+ * normalizes to NFC so combining accents do not skew column padding.
  */
 export function sanitizeTerminalCell(text: string): string {
   return text
     .replace(/[\r\n\t]+/g, ' ')
-    .replace(/\p{Cc}/gu, '')
+    .replace(/[\p{Cc}\p{Cf}]/gu, '')
     .normalize('NFC')
     .trim();
 }
 
-function formatDate(date: Date): string {
-  return date.toISOString().slice(0, 10);
+function formatLocalDate(date: Date): string {
+  const year = date.getFullYear().toString().padStart(4, '0');
+  const month = (date.getMonth() + 1).toString().padStart(2, '0');
+  const day = date.getDate().toString().padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
 /** `yajob list`: prints stored job offers as a plain-text table. */
@@ -60,7 +64,7 @@ export class ListCommand extends CommandRunner {
         offer.company,
         offer.source,
         offer.workMode ?? '-',
-        formatDate(offer.firstSeenAt),
+        formatLocalDate(offer.firstSeenAt),
         offer.url,
       ].map(sanitizeTerminalCell),
     );

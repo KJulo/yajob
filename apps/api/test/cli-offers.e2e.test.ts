@@ -30,6 +30,13 @@ async function yajob(args: readonly string[]): Promise<CliResult> {
   return { exitCode, stdout, stderr };
 }
 
+function formatLocalDate(date: Date): string {
+  const year = date.getFullYear().toString().padStart(4, '0');
+  const month = (date.getMonth() + 1).toString().padStart(2, '0');
+  const day = date.getDate().toString().padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 describe('yajob list and yajob export (end to end)', () => {
   let database: TestDatabase;
   let exportDir: string;
@@ -50,23 +57,41 @@ describe('yajob list and yajob export (end to end)', () => {
     exportDir = await mkdtemp(join(tmpdir(), 'yajob-export-'));
     process.env.DATABASE_URL = database.url;
 
+    const profile = await database.prisma.searchProfile.create({
+      data: {
+        name: 'Default Profile',
+        includeKeywords: ['React', 'Rust'],
+        excludeKeywords: [],
+        workModes: [],
+      },
+    });
+
     await database.prisma.scrapeRun.createMany({
       data: [
-        { source: 'getonbrd', status: 'succeeded', startedAt: OLD_RUN_AT, finishedAt: OLD_RUN_AT },
         {
           source: 'getonbrd',
+          searchProfileId: profile.id,
+          status: 'succeeded',
+          startedAt: OLD_RUN_AT,
+          finishedAt: OLD_RUN_AT,
+        },
+        {
+          source: 'getonbrd',
+          searchProfileId: profile.id,
           status: 'succeeded',
           startedAt: LATEST_GOB_RUN_AT,
           finishedAt: LATEST_GOB_RUN_AT,
         },
         {
           source: 'getonbrd',
+          searchProfileId: profile.id,
           status: 'failed',
           startedAt: FAILED_GOB_RUN_AT,
           finishedAt: FAILED_GOB_RUN_AT,
         },
         {
           source: 'linkedin',
+          searchProfileId: profile.id,
           status: 'partial',
           startedAt: LATEST_LI_RUN_AT,
           finishedAt: LATEST_LI_RUN_AT,
@@ -193,29 +218,29 @@ describe('yajob list and yajob export (end to end)', () => {
       expect(lines).toHaveLength(4);
       expect(lines[0]).toMatch(/^TITLE\s+COMPANY\s+SOURCE\s+WORK MODE\s+FOUND\s+URL$/);
       expect(lines[1]).toContain('Práctica Frontend React');
-      // FOUND uses firstSeenAt (matching sort order and --since), not publishedAt (2026-11-15).
-      expect(lines[1]).toContain(LATEST_GOB_RUN_AT.toISOString().slice(0, 10));
+      // FOUND uses firstSeenAt in local time (matching sort order and --since), not publishedAt (2026-11-15).
+      expect(lines[1]).toContain(formatLocalDate(LATEST_GOB_RUN_AT));
       expect(lines[1]).not.toContain('2026-11-15');
       // Null workMode prints as `-`.
       expect(lines[2]).toContain('Backend Engineer');
-      expect(lines[2]).toContain(LATEST_LI_RUN_AT.toISOString().slice(0, 10));
+      expect(lines[2]).toContain(formatLocalDate(LATEST_LI_RUN_AT));
       expect(lines[2]).toMatch(/linkedin\s+-\s+/);
       expect(lines[3]).toContain('Legacy Java Developer');
-      expect(lines[3]).toContain(OLD_RUN_AT.toISOString().slice(0, 10));
+      expect(lines[3]).toContain(formatLocalDate(OLD_RUN_AT));
       expect(stdout).not.toContain('Closed Position');
       expect(stdout).not.toContain('dup-1');
     });
 
-    it('strips C0/C1 terminal control characters from every cell and normalizes NFD text to NFC', async () => {
+    it('strips C0/C1 control and Unicode format characters (incl. U+202E) from every cell and normalizes NFD to NFC', async () => {
       await database.prisma.jobOffer.createMany({
         data: [
           {
             id: 'offer-esc',
             source: 'getonbrd',
             externalId: 'esc-test',
-            url: 'https://www.getonbrd.com/jobs/esc\u001b]8;;https://evil.test\u0007',
-            title: '\u001b[31mInjected\tTitle\r\nLine\u001b[0m',
-            company: '\u009b2JBadCo',
+            url: 'https://www.getonbrd.com/jobs/esc\u001b]8;;https://evil.test\u0007\u202e',
+            title: '\u001b[31mInjected\tTitle\r\n\u202eLine\u001b[0m',
+            company: '\u009b2J\u200bBadCo',
             workMode: 'remote',
             firstSeenAt: hoursAgo(2),
             lastSeenAt: hoursAgo(2),
@@ -238,8 +263,9 @@ describe('yajob list and yajob export (end to end)', () => {
       const { exitCode, stdout } = await yajob(['list', '--limit', '2']);
 
       expect(exitCode).toBe(0);
-      // No C0/C1 control characters anywhere in output except newline line separators.
-      expect(stdout.replaceAll('\n', '')).not.toMatch(/\p{Cc}/u);
+      // No C0/C1 control or Unicode format characters anywhere in output except newline line separators.
+      expect(stdout.replaceAll('\n', '')).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+      expect(stdout).not.toContain('\u202e');
 
       const lines = stdout.trimEnd().split('\n');
       expect(lines).toHaveLength(3);
@@ -311,6 +337,10 @@ describe('yajob list and yajob export (end to end)', () => {
       expect(comma.exitCode).toBe(0);
       expect(comma.stdout).toContain('Backend Engineer');
       expect(comma.stdout).toContain('Legacy Java Developer');
+
+      const combiningOnly = await yajob(['list', '--keyword', '\u0301']);
+      expect(combiningOnly.exitCode).toBe(1);
+      expect(combiningOnly.stderr).toContain('Invalid keyword "\u0301"');
     });
 
     it('filters by --new using the latest finished scrape run of each source and profile (ignoring later failed runs)', async () => {

@@ -185,6 +185,10 @@ describe('JobOfferQueryService', () => {
     // Null tags normalize cleanly to an empty array.
     const qa = await service.query({ keywords: ['qa'] });
     expect(qa.offers[0]?.tags).toEqual([]);
+
+    // Keywords that fold to nothing must throw instead of silently disabling the filter.
+    await expect(service.query({ keywords: ['\u0301'] })).rejects.toThrow(RangeError);
+    await expect(service.query({ keywords: ['   '] })).rejects.toThrow(RangeError);
   });
 
   describe('--new semantics (latest finished run per source and profile)', () => {
@@ -290,33 +294,43 @@ describe('JobOfferQueryService', () => {
       expect(result.offers.map((offer) => offer.id)).toEqual(['offer-y-new']);
     });
 
-    it('groups runs with deleted profiles (searchProfileId null) per source and excludes sources without finished runs', async () => {
+    it('ignores runs of deleted profiles (searchProfileId null) and excludes sources without finished runs', async () => {
+      const profileA = await seedProfile('Profile A');
+
       await database.prisma.scrapeRun.createMany({
         data: [
           {
             source: 'getonbrd',
-            searchProfileId: null,
+            searchProfileId: profileA.id,
             status: 'succeeded',
             startedAt: T1,
             finishedAt: T1,
           },
           {
             source: 'getonbrd',
-            searchProfileId: null,
+            searchProfileId: profileA.id,
             status: 'succeeded',
             startedAt: T3,
             finishedAt: T3,
           },
           {
             source: 'linkedin',
-            searchProfileId: null,
+            searchProfileId: profileA.id,
             status: 'partial',
             startedAt: T2,
             finishedAt: T2,
           },
+          // Deleted profile run: must be ignored even though it succeeded.
+          {
+            source: 'getonbrd',
+            searchProfileId: null,
+            status: 'succeeded',
+            startedAt: T5,
+            finishedAt: T5,
+          },
           {
             source: 'only-failed',
-            searchProfileId: null,
+            searchProfileId: profileA.id,
             status: 'failed',
             startedAt: T4,
             finishedAt: T4,
@@ -326,6 +340,7 @@ describe('JobOfferQueryService', () => {
 
       await seedOffer({ id: 'gob-old', source: 'getonbrd', firstSeenAt: T1 });
       await seedOffer({ id: 'gob-new', source: 'getonbrd', firstSeenAt: T3 });
+      await seedOffer({ id: 'gob-deleted-profile', source: 'getonbrd', firstSeenAt: T5 });
       await seedOffer({ id: 'li-new', source: 'linkedin', firstSeenAt: T2 });
       await seedOffer({ id: 'failed-only-offer', source: 'only-failed', firstSeenAt: T4 });
       await seedOffer({ id: 'norun-offer', source: 'other', firstSeenAt: T5 });
