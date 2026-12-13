@@ -3,6 +3,7 @@ import {
   type JobSource,
   type NormalizedJob,
   NormalizedJobSchema,
+  normalizeKeywords,
   type SearchQuery,
   type WorkMode,
 } from '@yajob/shared';
@@ -143,7 +144,7 @@ export class ScrapeRunService {
   async resolveQuery(
     searchProfileId: string,
     overrides: ScrapeOptions['overrides'] = {},
-  ): Promise<{ profile: ParsedSearchProfile; query: SearchQuery }> {
+  ): Promise<{ profile: ParsedSearchProfile; query: SearchQuery; matchesSaved: boolean }> {
     const row = await this.prisma.searchProfile.findUnique({ where: { id: searchProfileId } });
     if (row === null) throw new SearchProfileNotFoundError(searchProfileId);
     const stored = parseSearchProfile(row);
@@ -177,22 +178,25 @@ export class ScrapeRunService {
       ...(overrides.location !== undefined && {
         location: location === '' ? null : (location ?? null),
       }),
-      ...(overrides.workModes !== undefined && { workModes: overrides.workModes }),
+      ...(overrides.workModes !== undefined && { workModes: [...new Set(overrides.workModes)] }),
     };
-    return { profile, query: buildSearchQuery(profile, overrides.postedWithinDays ?? null) };
+    return {
+      profile,
+      query: buildSearchQuery(profile, overrides.postedWithinDays ?? null),
+      matchesSaved: sameProfileCriteria(stored, profile),
+    };
   }
 
   async scrape(searchProfileId: string, options: ScrapeOptions = {}): Promise<ScrapeResult> {
-    const { profile, query } = await this.resolveQuery(searchProfileId, options.overrides);
+    const { profile, query, matchesSaved } = await this.resolveQuery(
+      searchProfileId,
+      options.overrides,
+    );
     const providers =
       options.sources === undefined
         ? this.registry.enabledProviders()
         : [...new Set(options.sources)].map((source) => this.registry.resolve(source));
     const signal = options.signal ?? new AbortController().signal;
-    const matchesSaved =
-      options.overrides?.includeKeywords === undefined &&
-      options.overrides?.location === undefined &&
-      options.overrides?.workModes === undefined;
     options.onStart?.(query, profile, matchesSaved);
 
     const results: SourceRunResult[] = [];
@@ -269,7 +273,8 @@ export class ScrapeRunService {
       source,
       profileId: profile.id,
       filter: createJobFilter(profile, query, serverFilters),
-      detailProvider: fetchDetails && isTwoPhaseProvider(provider) ? provider : null,
+      detailProvider: isTwoPhaseProvider(provider) ? provider : null,
+      fetchDetails,
       matchesSaved,
       context,
       seenAt: startedAt,
@@ -353,6 +358,7 @@ interface JobPipelineOptions {
   readonly profileId: string;
   readonly filter: JobFilter;
   readonly detailProvider: TwoPhaseJobProvider | null;
+  readonly fetchDetails: boolean;
   readonly matchesSaved: boolean;
   readonly context: SearchContext;
   readonly seenAt: Date;
@@ -364,10 +370,11 @@ interface JobPipelineOptions {
 /** What happens to each job one source's search yields: validate → filter → detail → persist. */
 class JobPipeline {
   private readonly detailProvider: TwoPhaseJobProvider | null;
-  private detailRequestsStopped = false;
+  private detailRequestsStopped: boolean;
 
   constructor(private readonly options: JobPipelineOptions) {
     this.detailProvider = options.detailProvider;
+    this.detailRequestsStopped = !options.fetchDetails || options.detailProvider === null;
   }
 
   async handle(job: NormalizedJob): Promise<void> {
@@ -379,7 +386,7 @@ class JobPipeline {
       return;
     }
     let current: NormalizedJob = listing;
-    const needsDetail = current.detailLevel === 'listing' && this.detailProvider !== null;
+    const needsDetail = current.detailLevel === 'listing';
     let filtered = this.options.filter(current, needsDetail);
     if (!filtered.accepted) {
       tally.rejected[filtered.reason] += 1;
@@ -389,7 +396,7 @@ class JobPipeline {
     if (needsDetail) {
       let detailed: { job: NormalizedJob; stored: boolean } | 'gone' | 'unknown';
       try {
-        detailed = await this.withDetail(current, this.detailProvider);
+        detailed = await this.withDetail(current);
       } catch (error) {
         if (this.options.context.signal.aborted) throw error;
         tally.error(`Could not store or read ${describe(current)}: ${messageOf(error)}`);
@@ -415,22 +422,6 @@ class JobPipeline {
         }
         return;
       }
-    } else if (current.detailLevel === 'listing') {
-      // Details are off (either `fetchDetails: false` or a provider without `fetchDetail`): keep
-      // the last confirmed removal instead of letting a stale listing republish the row.
-      try {
-        const stored = await this.options.jobOffers.findDetailState(
-          current.source,
-          current.externalId,
-        );
-        if (stored?.unpublishedAt != null) {
-          tally.gone += 1;
-          return;
-        }
-      } catch (error) {
-        tally.error(`Could not read ${describe(current)}: ${messageOf(error)}`);
-        return;
-      }
     }
 
     tally.matched += 1;
@@ -454,11 +445,11 @@ class JobPipeline {
   }
 
   /** Uses cached detail for published rows, and rechecks unpublished rows after a cooldown.
-   * Fetch failures leave unpublished rows untouched and return `unknown`; a rate limit or block
-   * stops detail requests for the rest of the run. */
+   * When detail requests are disabled (`fetchDetails: false` or no detail provider) or stopped
+   * after a rate limit/block, stored detail is still applied and confirmed removals stay `gone`.
+   * Fetch failures leave unpublished rows untouched and return `unknown`. */
   private async withDetail(
     listing: NormalizedJob,
-    provider: TwoPhaseJobProvider,
   ): Promise<{ job: NormalizedJob; stored: boolean } | 'gone' | 'unknown'> {
     const { tally, context, jobOffers, seenAt } = this.options;
     const stored = await jobOffers.findDetailState(listing.source, listing.externalId);
@@ -492,11 +483,13 @@ class JobPipeline {
         },
       };
     }
-    // The last confirmed removal remains the best known state when requests have stopped.
-    if (this.detailRequestsStopped) return unpublished ? 'gone' : fallback;
+    // The last confirmed removal remains the best known state when requests are disabled or stopped.
+    if (this.detailRequestsStopped || this.detailProvider === null) {
+      return unpublished ? 'gone' : fallback;
+    }
     let result: Awaited<ReturnType<TwoPhaseJobProvider['fetchDetail']>>;
     try {
-      result = await provider.fetchDetail(listing.externalId, context);
+      result = await this.detailProvider.fetchDetail(listing.externalId, context);
     } catch (error) {
       if (context.signal.aborted) throw error;
       tally.error(`Could not fetch the detail of ${describe(listing)}: ${messageOf(error)}`);
@@ -621,6 +614,30 @@ class RunTally {
       ? `${message.slice(0, MAX_ERROR_MESSAGE_LENGTH - 1)}…`
       : message;
   }
+}
+
+function sameProfileCriteria(stored: ParsedSearchProfile, effective: ParsedSearchProfile): boolean {
+  return (
+    sameSet(
+      stored.includeKeywords.map(normalizeKeywords),
+      effective.includeKeywords.map(normalizeKeywords),
+    ) &&
+    sameLocation(stored.location, effective.location) &&
+    sameSet(stored.workModes, effective.workModes)
+  );
+}
+
+function sameLocation(a: string | null, b: string | null): boolean {
+  if (a === null || b === null) return a === b;
+  const normalizedA = normalizeKeywords(a);
+  const normalizedB = normalizeKeywords(b);
+  return normalizedA !== '' || normalizedB !== '' ? normalizedA === normalizedB : a === b;
+}
+
+function sameSet(a: readonly string[], b: readonly string[]): boolean {
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every((item) => right.has(item));
 }
 
 function describe(job: Pick<NormalizedJob, 'source' | 'externalId'>): string {

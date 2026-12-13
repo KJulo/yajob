@@ -101,7 +101,7 @@ describe('yajob scrape', () => {
       '--source',
       'fake-beta',
       '--keywords',
-      'Frontend',
+      'Developer',
       '--remote',
       '--location',
       'Chile',
@@ -114,7 +114,7 @@ describe('yajob scrape', () => {
       workModes: ['remote'],
       postedWithinDays: 1,
     });
-    expect(search.mock.calls[0]?.[0].keywords).toContain('frontend');
+    expect(search.mock.calls[0]?.[0].keywords).toContain('developer');
     const query = search.mock.calls[0]?.[0];
     if (query === undefined) throw new Error('Provider did not receive a query');
     expect(result.stderr).toContain(
@@ -125,6 +125,10 @@ describe('yajob scrape', () => {
     expect(result.stderr).toContain('Matches are not saved to profile Frontend');
     expect(await db.prisma.jobOfferMatch.count()).toBe(0);
     expect((await db.prisma.jobOffer.findFirst())?.detailFetchedAt).toBeNull();
+    const same = await cli('scrape', '--source', 'fake-alpha', '--keywords', 'frontend');
+    expect(same.exitCode).toBe(0);
+    expect(same.stderr).not.toContain('Matches are not saved');
+    expect(await db.prisma.jobOfferMatch.count()).toBe(1);
   });
   it.each([
     ['24h', 1],

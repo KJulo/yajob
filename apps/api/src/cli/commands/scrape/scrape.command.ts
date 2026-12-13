@@ -30,7 +30,11 @@ interface Options {
   withDetails?: boolean;
 }
 
-/** Installs an interrupt handler for the lifetime of a scrape. */
+/**
+ * Installs an interrupt handler for the lifetime of a scrape. A first `SIGINT` aborts gracefully;
+ * a second forces an immediate exit (code 130) without closing the open `ScrapeRun`, leaving it in
+ * `running` status (`yajob list --new` ignores `running` runs).
+ */
 @Injectable()
 export class ScrapeSignals {
   exit(code: number): void {

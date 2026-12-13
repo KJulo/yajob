@@ -58,13 +58,18 @@ Without `--source`, all enabled sources run. See `yajob sources` and `ENABLED_JO
 configure restricted sources. Overrides apply only to this run; exclude keywords stay in effect.
 Durations use minutes, hours, days or weeks, with a minimum of `24h`; durations that are not a
 whole number of days round up with a notice (for example `36h` becomes 2 days).
-Overriding keywords, location or work mode stores offers but does not save matches to the profile;
-`--since` alone still saves matches. Without `--with-details`, two-phase listings are stored and filtered using listing data only:
-the keyword filter sees only the listing and gone postings are not detected. The summary reports
-counts per source and in total. DUPLICATES counts matched postings of this run that duplicate another
-source's posting (hidden in views that hide duplicates), counted on every run that sees them.
-A failed source or no runs exits with code 1; interrupting a scrape exits with code 130 after
-printing its summary.
+Overriding keywords, location or work mode to values that differ from the profile stores offers but
+does not save matches to the profile; `--since` alone (or overrides matching the profile) still
+saves matches. Without `--with-details`, two-phase listings do not fetch new detail (so gone
+postings are not newly detected), but any previously stored detail is still applied to filtering
+and confirmed gone postings stay unpublished. The summary reports counts per source and in total.
+`NEW` and `UPDATED` count every posting the run stored (including detailed postings rejected by the
+filters and newly gone ones), so they can exceed `MATCHED`. `DUPLICATES` counts matched postings of
+this run that duplicate another source's posting (hidden in views that hide duplicates), counted on
+every run that sees them. A failed source or no runs exits with code 1; interrupting a scrape once
+aborts gracefully and exits with code 130 after printing its summary, while a second interrupt
+forces an immediate exit with code 130 and leaves the current `ScrapeRun` as `running`
+(`yajob list --new` ignores `running` runs).
 
 `pnpm yajob` runs the compiled `dist/cli.js`, so rebuild after changing the code. The package also
 declares it as its `yajob` binary.

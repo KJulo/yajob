@@ -261,7 +261,82 @@ describe('scrape options', () => {
       await db.cleanup();
     }
   });
-  it('saves matches for age-only overrides but not for keyword, location, or work mode overrides', async () => {
+  it('applies stored full detail when fetchDetails is false without calling fetchDetail', async () => {
+    const db = await createTestDatabase();
+    process.env.DATABASE_URL = db.url;
+    const onsiteFull = fakeJob('fake-cached', {
+      externalId: 'rejected-by-stored-detail',
+      title: 'Frontend Developer',
+      workMode: 'onsite',
+    });
+    const matchedFull = fakeJob('fake-cached', {
+      externalId: 'matched-in-desc',
+      title: 'Product Engineer',
+      tags: [],
+      workMode: 'remote',
+      description: { html: '<p>Build Frontend apps with React</p>', text: null },
+    });
+    const module = await Test.createTestingModule({
+      imports: [
+        CoreModule.forRoot({ logDestination: 'stderr' }),
+        FakeJobSourceModule.register({
+          source: 'fake-cached',
+          jobs: [fakeListing({ ...onsiteFull, workMode: null }), fakeListing(matchedFull)],
+          details: {
+            'rejected-by-stored-detail': onsiteFull,
+            'matched-in-desc': matchedFull,
+          },
+        }),
+      ],
+    }).compile();
+    const app = module.createNestApplication({ logger: false });
+    try {
+      await app.init();
+      const seedProfile = await db.prisma.searchProfile.create({
+        data: {
+          name: 'Seed',
+          includeKeywords: ['Frontend'],
+          excludeKeywords: [],
+          location: null,
+          workModes: [],
+        },
+      });
+      const scraper = app.get(ScrapeRunService);
+      // First run with fetchDetails: true caches full detail for both postings.
+      await scraper.scrape(seedProfile.id, { sources: ['fake-cached'], fetchDetails: true });
+
+      const profile = await db.prisma.searchProfile.create({
+        data: {
+          name: 'RemoteFrontend',
+          includeKeywords: ['Frontend'],
+          excludeKeywords: [],
+          location: null,
+          workModes: ['remote'],
+        },
+      });
+      const detailSpy = vi.spyOn(FakeJobProvider.prototype, 'fetchDetail');
+      const result = await scraper.scrape(profile.id, {
+        sources: ['fake-cached'],
+        fetchDetails: false,
+      });
+      expect(detailSpy).not.toHaveBeenCalled();
+      expect(result.runs[0]).toMatchObject({
+        found: 2,
+        matched: 1,
+        rejected: { work_mode: 1 },
+        detailsFetched: 0,
+      });
+      const matches = await db.prisma.jobOfferMatch.findMany({
+        where: { searchProfileId: profile.id },
+        include: { jobOffer: true },
+      });
+      expect(matches.map((match) => match.jobOffer.externalId)).toEqual(['matched-in-desc']);
+    } finally {
+      await app.close();
+      await db.cleanup();
+    }
+  });
+  it('saves matches when overrides match the profile or narrow age, and skips them when criteria change', async () => {
     const db = await createTestDatabase();
     process.env.DATABASE_URL = db.url;
     const module = await Test.createTestingModule({
@@ -287,7 +362,7 @@ describe('scrape options', () => {
       });
       const scraper = app.get(ScrapeRunService);
       for (const overrides of [
-        { includeKeywords: ['Frontend'] },
+        { includeKeywords: ['Developer'] },
         { location: 'Chile' },
         { workModes: ['remote'] as const },
       ]) {
@@ -296,12 +371,17 @@ describe('scrape options', () => {
         expect(result.runs[0]?.matched).toBe(1);
         expect(await db.prisma.jobOfferMatch.count()).toBe(0);
       }
-      const result = await scraper.scrape(profile.id, {
-        sources: ['fake-matches'],
-        overrides: { postedWithinDays: 1 },
-      });
-      expect(result.matchesSaved).toBe(true);
-      expect(await db.prisma.jobOfferMatch.count()).toBe(1);
+      for (const overrides of [
+        { includeKeywords: ['  frontend  '] },
+        { location: '   ' },
+        { workModes: [] as const },
+        { postedWithinDays: 1 },
+      ]) {
+        await db.prisma.jobOfferMatch.deleteMany();
+        const result = await scraper.scrape(profile.id, { sources: ['fake-matches'], overrides });
+        expect(result.matchesSaved).toBe(true);
+        expect(await db.prisma.jobOfferMatch.count()).toBe(1);
+      }
     } finally {
       await app.close();
       await db.cleanup();
