@@ -56,6 +56,7 @@ pnpm build
 | `pnpm typecheck` | Type-check every package            |
 | `pnpm build`     | Build every package                 |
 | `pnpm format`    | Format the repository with Prettier |
+| `pnpm yajob`     | Run the `yajob` CLI (after a build) |
 
 A one-command setup (`docker compose up`) is planned for the self-hosting milestone.
 

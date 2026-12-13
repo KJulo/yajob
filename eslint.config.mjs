@@ -52,6 +52,8 @@ export default defineConfig(
         { type: 'generated', pattern: 'apps/api/src/generated' },
         // Shared outbound HTTP client used by the job source providers.
         { type: 'http', pattern: 'apps/api/src/http' },
+        // The `yajob` CLI: its bootstrap and its commands, which use the modules' public APIs.
+        { type: 'cli', pattern: 'apps/api/src/cli' },
         // Everything else in src (bootstrap, root module, config, logging).
         { type: 'core', pattern: 'apps/api/src' },
       ],
@@ -72,10 +74,18 @@ export default defineConfig(
               // create a cycle and couple the module to the whole app.
               from: { element: { type: 'module' } },
               disallow: {
-                to: { element: { type: 'core', fileInternalPath: ['app.module.ts', 'main.ts'] } },
+                to: [
+                  {
+                    element: {
+                      type: 'core',
+                      fileInternalPath: ['app.module.ts', 'core.module.ts', 'main.ts', 'cli.ts'],
+                    },
+                  },
+                  { element: { type: 'cli' } },
+                ],
               },
               message:
-                'Modules must not import the composition root (src/app.module.ts, src/main.ts).',
+                'Modules must not import the composition roots (src/app.module.ts, src/core.module.ts, src/main.ts, src/cli.ts) or the CLI (src/cli).',
             },
             {
               disallow: { to: { element: { type: 'database', fileInternalPath: '!index.ts' } } },
