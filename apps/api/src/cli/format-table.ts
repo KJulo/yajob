@@ -1,14 +1,45 @@
 import { displayWidth } from './display-width.js';
 
 /**
- * Formats rows as a plain-text table: columns padded by terminal display width to their widest
- * cell and separated by two spaces, with no trailing whitespace. The first row is usually the
- * header.
+ * Control and Unicode line-break whitespace that must become spaces in single-line table cells:
+ * HT (`\t`), LF (`\n`), VT (`\v`), FF (`\f`), CR (`\r`), NEL (`U+0085`), Line Separator
+ * (`U+2028`), and Paragraph Separator (`U+2029`).
+ */
+const LINE_BREAK_OR_TAB = /[\t\n\v\f\r\u0085\u2028\u2029]+/g;
+
+/**
+ * C0/C1 control characters (`\p{Cc}`) and all Unicode format characters (`\p{Cf}`) except ZWJ
+ * (`U+200D`) and ZWNJ (`U+200C`). This strips escape/control bytes, all bidi controls
+ * (`U+061C`, `U+200E–U+200F`, `U+202A–U+202E`, `U+2066–U+2069`), soft hyphen (`U+00AD`, which
+ * terminals draw as a visible hyphen in non-wrapping cells), tag characters and other invisible
+ * format controls, while keeping ZWJ/ZWNJ and variation selectors (`\p{Mn}`) needed by emoji
+ * sequences and scripts such as Persian and Hindi.
+ */
+const UNSAFE_TERMINAL_CHARS = /[[\p{Cc}\p{Cf}]--[\u200C\u200D]]/gv;
+
+/**
+ * Collapses tabs and line breaks (CR/LF/VT/FF/NEL/LS/PS) into spaces, strips C0/C1 controls and
+ * Unicode format characters except ZWJ (`U+200D`) and ZWNJ (`U+200C`), and normalizes to NFC so
+ * untrusted text cannot inject escape sequences, spoof display order, or break column alignment.
+ */
+export function sanitizeTerminalCell(text: string): string {
+  return text
+    .replace(LINE_BREAK_OR_TAB, ' ')
+    .replace(UNSAFE_TERMINAL_CHARS, '')
+    .normalize('NFC')
+    .trim();
+}
+
+/**
+ * Formats rows as a plain-text table: every cell is sanitized via `sanitizeTerminalCell`, columns
+ * are padded by terminal display width to their widest cell and separated by two spaces, with no
+ * trailing whitespace. The first row is usually the header.
  */
 export function formatTable(rows: readonly (readonly string[])[]): string[] {
   const widths: number[] = [];
   const cells = rows.map((row) =>
-    row.map((text, column) => {
+    row.map((raw, column) => {
+      const text = sanitizeTerminalCell(raw);
       const width = displayWidth(text);
       widths[column] = Math.max(widths[column] ?? 0, width);
       return { text, width };

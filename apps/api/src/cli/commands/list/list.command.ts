@@ -2,7 +2,7 @@ import { Command, CommandRunner, Help, Option } from 'nest-commander';
 
 import { JobOfferQueryService, JobProviderRegistry } from '../../../modules/discovery/index.js';
 import { CliOutput } from '../../cli-output.js';
-import { formatTable } from '../../format-table.js';
+import { formatTable, sanitizeTerminalCell } from '../../format-table.js';
 import {
   collectOption,
   OFFER_FILTER_HELP_FOOTER,
@@ -12,27 +12,14 @@ import {
 
 const DEFAULT_LIST_LIMIT = 50;
 
-/**
- * C0/C1 control characters (`\p{Cc}`) and all Unicode format characters (`\p{Cf}`) except ZWJ
- * (`U+200D`) and ZWNJ (`U+200C`). This strips escape/control bytes, all bidi controls
- * (`U+061C`, `U+200E–U+200F`, `U+202A–U+202E`, `U+2066–U+2069`), soft hyphen (`U+00AD`, which
- * terminals draw as a visible hyphen in non-wrapping cells), tag characters and other invisible
- * format controls, while keeping ZWJ/ZWNJ and variation selectors (`\p{Mn}`) needed by emoji
- * sequences and scripts such as Persian and Hindi.
- */
-const UNSAFE_TERMINAL_CHARS = /[[\p{Cc}\p{Cf}]--[\u200C\u200D]]/gv;
+const JOINER_CHARS = /[\u200C\u200D]/g;
 
 /**
- * Collapses CR/LF/TAB into spaces, strips C0/C1 controls and Unicode format characters except
- * ZWJ (`U+200D`) and ZWNJ (`U+200C`), and normalizes to NFC so untrusted scraped text cannot
- * inject escape sequences or spoof display order.
+ * Sanitizes a URL for terminal display by also stripping ZWJ (`U+200D`) and ZWNJ (`U+200C`),
+ * which are invisible in links and would make the printed URL differ from what is opened.
  */
-export function sanitizeTerminalCell(text: string): string {
-  return text
-    .replace(/[\r\n\t]+/g, ' ')
-    .replace(UNSAFE_TERMINAL_CHARS, '')
-    .normalize('NFC')
-    .trim();
+export function sanitizeTerminalUrl(url: string): string {
+  return sanitizeTerminalCell(url.replace(JOINER_CHARS, ''));
 }
 
 function formatLocalDate(date: Date): string {
@@ -67,16 +54,14 @@ export class ListCommand extends CommandRunner {
       return;
     }
 
-    const rows = result.offers.map((offer) =>
-      [
-        offer.title,
-        offer.company,
-        offer.source,
-        offer.workMode ?? '-',
-        formatLocalDate(offer.firstSeenAt),
-        offer.url,
-      ].map(sanitizeTerminalCell),
-    );
+    const rows = result.offers.map((offer) => [
+      offer.title,
+      offer.company,
+      offer.source,
+      offer.workMode ?? '-',
+      formatLocalDate(offer.firstSeenAt),
+      sanitizeTerminalUrl(offer.url),
+    ]);
 
     for (const line of formatTable([
       ['TITLE', 'COMPANY', 'SOURCE', 'WORK MODE', 'FOUND', 'URL'],
