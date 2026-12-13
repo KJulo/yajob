@@ -152,7 +152,10 @@ export class ProfileShowCommand extends CommandRunner {
       this.output.line(`Exclude:    ${JSON.stringify(row.excludeKeywords)}`);
       this.output.line(`Location:   ${row.location ?? ANY_LOCATION}`);
       this.output.line(`Work modes: ${JSON.stringify(row.workModes)}`);
-      throw new CliError(error.message);
+      // The service names the profile by id; the user typed its name.
+      throw new CliError(
+        error.message.replace(`Search profile "${row.id}"`, `Search profile "${row.name}"`),
+      );
     }
     printProfile(this.output, profile);
     this.output.line(`Created:    ${row.createdAt.toISOString()}`);

@@ -19,6 +19,7 @@ export {
 } from './deduplication/normalize.js';
 // Search profiles: the keywords and filters a scrape searches with.
 export {
+  overlappingKeywords,
   PROFILE_WORK_MODES,
   type SearchProfileInput,
   SearchProfileInputSchema,

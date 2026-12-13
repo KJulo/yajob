@@ -1,5 +1,11 @@
 import { Injectable } from '@nestjs/common';
-import { expandKeywords, normalizeKeywords, type WorkMode, WorkModeSchema } from '@yajob/shared';
+import {
+  compileKeywordMatcher,
+  expandKeywords,
+  normalizeKeywords,
+  type WorkMode,
+  WorkModeSchema,
+} from '@yajob/shared';
 import { z } from 'zod';
 
 import { Prisma, PrismaService, type SearchProfile } from '../../../database/index.js';
@@ -17,6 +23,10 @@ const keyword = z
   .string()
   .trim()
   .min(1, 'A keyword cannot be empty.')
+  // The keyword engine ignores punctuation; a keyword made only of it would match nothing.
+  .refine((word) => normalizeKeywords(word) !== '', {
+    error: (issue) => `Keyword "${String(issue.input)}" has no letters or digits.`,
+  })
   .refine((word) => word.length <= MAX_KEYWORD_LENGTH, {
     error: (issue) =>
       `Keyword "${String(issue.input).slice(0, 30)}…" is longer than ${String(MAX_KEYWORD_LENGTH)} characters.`,
@@ -49,10 +59,7 @@ export const SearchProfileInputSchema = z
       .transform((modes) => [...new Set(modes)]),
   })
   .superRefine((profile, context) => {
-    // Compared with the expanded search terms (synonyms, EN/ES variants): excluding one of them
-    // would discard every job that term finds.
-    const searched = new Set(expandKeywords(profile.includeKeywords));
-    const both = profile.excludeKeywords.filter((word) => searched.has(normalizeKeywords(word)));
+    const both = overlappingKeywords(profile.includeKeywords, profile.excludeKeywords);
     if (both.length > 0) {
       context.addIssue({
         code: 'custom',
@@ -63,6 +70,28 @@ export const SearchProfileInputSchema = z
   });
 
 export type SearchProfileInput = z.input<typeof SearchProfileInputSchema>;
+
+/**
+ * The exclude keywords that would discard a job titled with one of the terms a scrape searches
+ * for (the include keywords and their expanded variants). Such a profile finds jobs only to drop
+ * them, e.g. including "React Developer" while excluding "Developer" or its synonym "Engineer".
+ * Uses the keyword matcher itself, so the check follows the same folding as the scrape filter.
+ */
+export function overlappingKeywords(
+  includeKeywords: readonly string[],
+  excludeKeywords: readonly string[],
+): string[] {
+  if (excludeKeywords.length === 0) return [];
+  const match = compileKeywordMatcher({ includeKeywords: [], excludeKeywords });
+  const terms = new Set([...includeKeywords, ...expandKeywords(includeKeywords)]);
+  const discarding = new Set<string>();
+  for (const title of terms) {
+    for (const keyword of match({ title, tags: [], description: null }).excludedBy) {
+      discarding.add(keyword);
+    }
+  }
+  return excludeKeywords.filter((keyword) => discarding.has(keyword));
+}
 
 /** A listed profile: parsed, or the reason its stored columns cannot be read. */
 export type SearchProfileListEntry =
@@ -95,9 +124,10 @@ export class SearchProfileNameTakenError extends Error {
 /**
  * Search profile management: the keywords and filters `ScrapeRunService` searches with. Profiles
  * are addressed by name (ignoring case) or by id, and names are unique ignoring case, so
- * `yajob scrape --profile frontend` finds "Frontend". Uniqueness ignoring case is checked inside
- * the creating transaction; the database index only enforces exact names, which is enough for a
- * single-user local instance.
+ * `yajob scrape --profile frontend` finds "Frontend". Uniqueness ignoring case is checked by the
+ * creating transaction, which does not lock out another process creating a name that differs
+ * only in case (the index only enforces exact names). That race is accepted for a single-user
+ * local instance.
  */
 @Injectable()
 export class SearchProfileService {

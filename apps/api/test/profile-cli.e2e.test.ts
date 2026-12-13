@@ -122,7 +122,7 @@ describe('yajob profile', () => {
     expect(shown.exitCode).toBe(1);
     expect(shown.stdout).toContain('Name:       Broken\nID:         ');
     expect(shown.stdout).toContain('Include:    "react"\n');
-    expect(shown.stderr).toMatch(/^yajob: Search profile "\w+" cannot be searched with: /);
+    expect(shown.stderr).toMatch(/^yajob: Search profile "Broken" cannot be searched with: /);
   });
 
   it('rejects a duplicate name, ignoring case', async () => {

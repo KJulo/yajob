@@ -46,6 +46,15 @@ describe('SearchProfileService', () => {
       expect(row.location).toBe('Chile');
     });
 
+    it('accepts excludes that do not discard the searched terms', async () => {
+      const profile = await profiles.create({
+        name: 'Seeded',
+        includeKeywords: ['Fullstack Developer', 'Desarrollador Frontend'],
+        excludeKeywords: ['Internship', 'Práctica', 'Senior', 'Java'],
+      });
+      expect(profile.excludeKeywords).toEqual(['Internship', 'Práctica', 'Senior', 'Java']);
+    });
+
     it('defaults to no excludes, any location and any work mode', async () => {
       const profile = await profiles.create({ name: 'Any', includeKeywords: ['Go'] });
       expect(profile).toMatchObject({ excludeKeywords: [], location: null, workModes: [] });
@@ -75,6 +84,20 @@ describe('SearchProfileService', () => {
           excludeKeywords: ['Internship', 'Desarrollador Front-end'],
         },
         /both searched for and excluded: Desarrollador Front-end\./,
+      ],
+      [{ name: 'Punctuation', includeKeywords: ['-'] }, /Keyword "-" has no letters or digits/],
+      [
+        {
+          name: 'Sub-phrase',
+          includeKeywords: ['React Developer'],
+          excludeKeywords: ['Developer'],
+        },
+        /both searched for and excluded: Developer\./,
+      ],
+      [
+        // "Engineer" folds to "developer", which every "React Developer" title contains.
+        { name: 'Synonym', includeKeywords: ['React Developer'], excludeKeywords: ['Engineer'] },
+        /both searched for and excluded: Engineer\./,
       ],
       [{ name: 'Bad mode', includeKeywords: ['Go'], workModes: ['beach' as 'remote'] }, /./],
     ])('rejects invalid input %#', async (input, message) => {
