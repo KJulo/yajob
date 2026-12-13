@@ -65,6 +65,33 @@ describe('createJobFilter', () => {
     expect(filter(fakeJob('one', { published: null })).accepted).toBe(true);
   });
 
+  it('uses start of UTC cutoff day for day-precision dates and exact cutoff for instants', () => {
+    const now = () => new Date('2026-12-10T15:00:00.000Z');
+    const filter = createJobFilter(PROFILE, { ...QUERY, postedWithinDays: 1 }, [], now);
+
+    const yesterdayDay = { at: new Date('2026-12-09T00:00:00.000Z'), precision: 'day' as const };
+    const twoDaysAgoDay = { at: new Date('2026-12-08T00:00:00.000Z'), precision: 'day' as const };
+    const exactInstant = {
+      at: new Date('2026-12-09T15:00:00.000Z'),
+      precision: 'instant' as const,
+    };
+    const justBeforeInstant = {
+      at: new Date('2026-12-09T14:59:59.999Z'),
+      precision: 'instant' as const,
+    };
+
+    expect(filter(fakeJob('one', { published: yesterdayDay })).accepted).toBe(true);
+    expect(filter(fakeJob('one', { published: twoDaysAgoDay }))).toEqual({
+      accepted: false,
+      reason: 'posted_within',
+    });
+    expect(filter(fakeJob('one', { published: exactInstant })).accepted).toBe(true);
+    expect(filter(fakeJob('one', { published: justBeforeInstant }))).toEqual({
+      accepted: false,
+      reason: 'posted_within',
+    });
+  });
+
   describe('location', () => {
     const query = { ...QUERY, location: 'Chile' };
 

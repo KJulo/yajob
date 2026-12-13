@@ -393,7 +393,8 @@ describe('scrape options', () => {
         await db.prisma.jobOfferMatch.deleteMany();
         const result = await scraper.scrape(profile.id, { sources: ['fake-matches'], overrides });
         expect(result.matchesSaved).toBe(true);
-        expect(await db.prisma.jobOfferMatch.count()).toBe(1);
+        const match = await db.prisma.jobOfferMatch.findFirstOrThrow();
+        expect(match.matchedKeywords).toEqual(['Frontend']);
         const runId = result.runs[0]?.runId;
         if (runId === null || runId === undefined) throw new Error('Expected recorded scrape run');
         expect(

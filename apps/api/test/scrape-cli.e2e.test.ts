@@ -128,7 +128,9 @@ describe('yajob scrape', () => {
     const same = await cli('scrape', '--source', 'fake-alpha', '--keywords', 'frontend');
     expect(same.exitCode).toBe(0);
     expect(same.stderr).not.toContain('Matches are not saved');
-    expect(await db.prisma.jobOfferMatch.count()).toBe(1);
+    expect((await db.prisma.jobOfferMatch.findFirstOrThrow()).matchedKeywords).toEqual([
+      'Frontend',
+    ]);
   });
   it.each([
     ['24h', 1],
@@ -147,7 +149,8 @@ describe('yajob scrape', () => {
   });
   it('rejects sub-day durations and empty keyword lists', async () => {
     await profile();
-    const short = await cli('scrape', '--source', 'fake-alpha', '--since', '30m');
+    await profile('Other');
+    const short = await cli('scrape', '--since', '1h');
     expect(short.exitCode).toBe(1);
     expect(short.stderr).toContain('--since must be at least 24h: sources filter by whole days');
     for (const keywords of ['', ',']) {

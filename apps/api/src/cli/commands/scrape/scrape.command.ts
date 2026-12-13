@@ -62,6 +62,12 @@ export class ScrapeCommand extends CommandRunner {
   }
 
   async run(_args: string[], options: Options = {}): Promise<void> {
+    if (options.keywords?.length === 0) throw new CliError('--keywords needs at least one keyword');
+    if (options.source?.length === 0) throw new CliError('--source needs at least one source');
+    const since = options.since === undefined ? undefined : parseDuration(options.since);
+    if (since !== undefined && since < 86_400_000)
+      throw new CliError('--since must be at least 24h: sources filter by whole days');
+    const days = since === undefined ? undefined : Math.ceil(since / 86_400_000);
     const entries = options.profile === undefined ? await this.profiles.list() : [];
     if (options.profile === undefined && entries.length === 0)
       throw new CliError('No search profiles. Run yajob profile add first.');
@@ -85,12 +91,6 @@ export class ScrapeCommand extends CommandRunner {
         throw new CliError(error.message);
       throw error;
     }
-    if (options.keywords?.length === 0) throw new CliError('--keywords needs at least one keyword');
-    if (options.source?.length === 0) throw new CliError('--source needs at least one source');
-    const since = options.since === undefined ? undefined : parseDuration(options.since);
-    if (since !== undefined && since < 86_400_000)
-      throw new CliError('--since must be at least 24h: sources filter by whole days');
-    const days = since === undefined ? undefined : Math.ceil(since / 86_400_000);
     const overrides: NonNullable<ScrapeOptions['overrides']> = {
       ...(options.keywords !== undefined && { includeKeywords: options.keywords }),
       ...(options.location !== undefined && { location: options.location }),
@@ -111,6 +111,12 @@ export class ScrapeCommand extends CommandRunner {
       throw error;
     }
     const controller = new AbortController();
+    let unregister: (() => void) | undefined;
+    const removeListener = () => {
+      const cleanup = unregister;
+      unregister = undefined;
+      cleanup?.();
+    };
     const abort = () => {
       if (controller.signal.aborted) {
         removeListener();
@@ -119,14 +125,7 @@ export class ScrapeCommand extends CommandRunner {
       }
       controller.abort();
     };
-    const unregister = this.signals.listen(abort);
-    let listening = true;
-    const removeListener = () => {
-      if (listening) {
-        listening = false;
-        unregister();
-      }
-    };
+    unregister = this.signals.listen(abort);
     let runs: readonly SourceRunResult[];
     try {
       ({ runs } = await this.scraper.scrape(profile.id, {

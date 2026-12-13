@@ -92,6 +92,7 @@ export interface SourceRunResult {
 }
 
 export interface ScrapeResult {
+  /** The profile the scrape started from; `ScrapeRun` rows are attributed to it only when `matchesSaved` is true. */
   readonly searchProfileId: string;
   /** The query every provider received. */
   readonly query: SearchQuery;
@@ -172,7 +173,7 @@ export class ScrapeRunService {
     )
       throw new InvalidScrapeOverridesError('postedWithinDays must be a positive integer.');
     const location = overrides.location?.trim();
-    const profile: ParsedSearchProfile = {
+    const effective: ParsedSearchProfile = {
       ...stored,
       ...(includeKeywords !== undefined && { includeKeywords }),
       ...(overrides.location !== undefined && {
@@ -180,10 +181,12 @@ export class ScrapeRunService {
       }),
       ...(overrides.workModes !== undefined && { workModes: [...new Set(overrides.workModes)] }),
     };
+    const matchesSaved = sameProfileCriteria(stored, effective);
+    const profile = matchesSaved ? stored : effective;
     return {
       profile,
       query: buildSearchQuery(profile, overrides.postedWithinDays ?? null),
-      matchesSaved: sameProfileCriteria(stored, profile),
+      matchesSaved,
     };
   }
 
