@@ -26,6 +26,7 @@ const PEER_SELECT = {
   source: true,
   firstSeenAt: true,
   duplicateOfId: true,
+  unpublishedAt: true,
 } satisfies Prisma.JobOfferSelect;
 
 const PEER_ORDER_BY: Prisma.JobOfferOrderByWithRelationInput[] = [
@@ -162,7 +163,7 @@ function sameLocationSet(
  * - **Null-preserving updates:** mirrors `mergeJobDetail()` — populated fields win, while `null`
  *   scalars, `null` composites (`salary`, `published`), and empty lists (`locations`, `tags`)
  *   preserve existing stored values. Non-null composites replace all of their sub-fields together.
- * - **Cross-source dedup:** after every insert or update, {@link reconcileGroup} recomputes
+ * - **Cross-source dedup:** after every insert, update or publication state change, {@link reconcileGroup} recomputes
  *   `duplicateOfId` across the fingerprint group (and across the old group if a posting's
  *   fingerprint changed). When `computeJobFingerprint()` returns `null` (empty normalized company
  *   or title), the row is stored with `fingerprint: null` and `duplicateOfId: null`.
@@ -223,9 +224,16 @@ export class JobOfferStore {
         existing === null
           ? await this.insertOffer(tx, job, at)
           : { status: 'updated' as const, jobOffer: existing };
-      const jobOffer = await tx.jobOffer.update({
+      await tx.jobOffer.update({
         where: { id: result.jobOffer.id },
         data: { unpublishedAt: existing?.unpublishedAt ?? at, unpublishedCheckedAt: at },
+        include: { locations: true },
+      });
+      if (result.jobOffer.fingerprint !== null) {
+        await this.reconcileGroupInTx(result.jobOffer.fingerprint, tx);
+      }
+      const jobOffer = await tx.jobOffer.findUniqueOrThrow({
+        where: { id: result.jobOffer.id },
         include: { locations: true },
       });
       return { status: result.status, jobOffer, changed: existing?.unpublishedAt == null };
@@ -241,13 +249,16 @@ export class JobOfferStore {
     return this.runSerializableTransaction(async (tx) => {
       const existing = await tx.jobOffer.findUnique({
         where: { source_externalId: { source, externalId } },
-        select: { unpublishedAt: true },
+        select: { unpublishedAt: true, fingerprint: true },
       });
       if (existing === null) return false;
       await tx.jobOffer.update({
         where: { source_externalId: { source, externalId } },
         data: { unpublishedAt: existing.unpublishedAt ?? at, unpublishedCheckedAt: at },
       });
+      if (existing.unpublishedAt === null && existing.fingerprint !== null) {
+        await this.reconcileGroupInTx(existing.fingerprint, tx);
+      }
       return existing.unpublishedAt === null;
     });
   }
@@ -256,8 +267,8 @@ export class JobOfferStore {
    * Recomputes `duplicateOfId` for every row sharing `fingerprint`.
    *
    * Group linking rules:
-   * - The canonical root is the earliest-seen row across all sources, ordered deterministically by
-   *   `(firstSeenAt ASC, id ASC)`.
+   * - The canonical root is the earliest-seen live row across all sources, ordered by
+   *   `(firstSeenAt ASC, id ASC)`. If all rows are unpublished, the earliest row is the root.
    * - The canonical root always has `duplicateOfId = null`.
    * - Every other row from a **different source** than the canonical root points directly to the
    *   canonical root (`duplicateOfId = canonical.id`), so chains never form and a row is never
@@ -317,7 +328,7 @@ export class JobOfferStore {
       select: PEER_SELECT,
       orderBy: PEER_ORDER_BY,
     });
-    const canonical = members[0];
+    const canonical = members.find((member) => member.unpublishedAt === null) ?? members[0];
     if (canonical === undefined) {
       return;
     }
@@ -329,7 +340,8 @@ export class JobOfferStore {
       });
     }
 
-    for (const member of members.slice(1)) {
+    for (const member of members) {
+      if (member.id === canonical.id) continue;
       const targetDuplicateOfId = member.source === canonical.source ? null : canonical.id;
       if (member.duplicateOfId !== targetDuplicateOfId) {
         await tx.jobOffer.update({

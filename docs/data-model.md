@@ -119,8 +119,9 @@ posting missing from one run is therefore **not** evidence that it was removed.
   aggressive location collapsing that would merge genuinely distinct postings.
 - Cross-source matches are linked via `JobOffer.duplicateOfId` (nullable, indexed,
   `onDelete: SetNull`) instead of being discarded, so each source keeps its own URL and attribution.
-  After every insert or update, `JobOfferStore.reconcileGroup()` recomputes the canonical root for
-  the fingerprint group (`firstSeenAt ASC, id ASC`) and sets `duplicateOfId` on every member:
+  After every insert, update, or publication state change, `JobOfferStore.reconcileGroup()` chooses
+  the earliest live row as the canonical root (`firstSeenAt ASC, id ASC`); if all rows are
+  unpublished, it falls back to the earliest row so the group remains linked. It sets `duplicateOfId` on every member:
   `null` for the canonical root and for any other row from the canonical root's own source
   (same-source postings are never linked to each other), and `canonical.id` directly for rows from
   other sources (chains never form). If a posting's fingerprint changes, both its new and previous
