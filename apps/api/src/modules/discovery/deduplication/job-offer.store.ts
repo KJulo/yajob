@@ -157,8 +157,8 @@ function sameLocationSet(
  * Persistence semantics:
  * - **Within-source dedup:** upserts by `(source, externalId)`, keeping `firstSeenAt`, advancing
  *   `lastSeenAt` monotonically, and clearing `unpublishedAt` when a previously unpublished posting
- *   is seen again in a scrape. Marking postings as unpublished on `gone` or staleness stays with
- *   the orchestrator (YAJ-16).
+ *   is seen again in a scrape. {@link markUnpublished} records a source's confirmation that a
+ *   posting is gone (`fetchDetail()` → `gone`).
  * - **Null-preserving updates:** mirrors `mergeJobDetail()` — populated fields win, while `null`
  *   scalars, `null` composites (`salary`, `published`), and empty lists (`locations`, `tags`)
  *   preserve existing stored values. Non-null composites replace all of their sub-fields together.
@@ -170,8 +170,12 @@ function sameLocationSet(
  *   retry on unique-constraint races (`P2002`) and SQLite lock/busy contention (`SQLITE_BUSY` /
  *   `SQLITE_LOCKED` / `P2028` / `P2034`).
  *
- * `detailLevel` / `detailFetchedAt`, `JobOfferMatch` persistence and `ScrapeRun` bookkeeping are
- * intentionally left for the scrape orchestrator (YAJ-16).
+ * - **Detail level:** `detailFetchedAt` is set to `seenAt` whenever a `full` job is stored and is
+ *   kept as is when a `listing` refreshes the row, so a listing never hides that the detail was
+ *   already fetched.
+ *
+ * `JobOfferMatch` persistence and `ScrapeRun` bookkeeping belong to the scrape orchestrator
+ * (`ScrapeRunService`).
  */
 @Injectable()
 export class JobOfferStore {
@@ -191,6 +195,60 @@ export class JobOfferStore {
         return this.insertOffer(tx, job, seenAt);
       }
       return this.updateOffer(tx, existing, job, seenAt);
+    });
+  }
+
+  /**
+   * Returns the stored posting and its locations, or `null` when the source and id are unknown.
+   * The orchestrator uses its detail and publication state to decide whether to fetch.
+   */
+  async findDetailState(source: string, externalId: string): Promise<StoredJobOffer | null> {
+    return this.prisma.jobOffer.findUnique({
+      where: { source_externalId: { source, externalId } },
+      include: { locations: true },
+    });
+  }
+
+  /** Stores a newly observed gone posting atomically, without exposing a live row. */
+  async insertUnpublished(
+    job: NormalizedJob,
+    at: Date,
+  ): Promise<UpsertJobOfferResult & { changed: boolean }> {
+    return this.runSerializableTransaction(async (tx) => {
+      const existing = await tx.jobOffer.findUnique({
+        where: { source_externalId: { source: job.source, externalId: job.externalId } },
+        include: { locations: true },
+      });
+      const result =
+        existing === null
+          ? await this.insertOffer(tx, job, at)
+          : { status: 'updated' as const, jobOffer: existing };
+      const jobOffer = await tx.jobOffer.update({
+        where: { id: result.jobOffer.id },
+        data: { unpublishedAt: existing?.unpublishedAt ?? at, unpublishedCheckedAt: at },
+        include: { locations: true },
+      });
+      return { status: result.status, jobOffer, changed: existing?.unpublishedAt == null };
+    });
+  }
+
+  /**
+   * Records that the source confirmed a stored posting is no longer published (for example a
+   * `404` from `fetchDetail()`). Keeps the first `unpublishedAt` when it was already set. Resolves
+   * whether a row was changed.
+   */
+  async markUnpublished(source: string, externalId: string, at: Date): Promise<boolean> {
+    return this.runSerializableTransaction(async (tx) => {
+      const existing = await tx.jobOffer.findUnique({
+        where: { source_externalId: { source, externalId } },
+        select: { unpublishedAt: true },
+      });
+      if (existing === null) return false;
+      await tx.jobOffer.update({
+        where: { source_externalId: { source, externalId } },
+        data: { unpublishedAt: existing.unpublishedAt ?? at, unpublishedCheckedAt: at },
+      });
+      return existing.unpublishedAt === null;
     });
   }
 
@@ -321,6 +379,7 @@ export class JobOfferStore {
         firstSeenAt: seenAt,
         lastSeenAt: seenAt,
         unpublishedAt: null,
+        detailFetchedAt: job.detailLevel === 'full' ? seenAt : null,
         ...(locations.length > 0 ? { locations: { create: locations } } : {}),
       },
       include: { locations: true },
@@ -379,7 +438,16 @@ export class JobOfferStore {
       lastSeenAt,
       // Re-observing a posting in a scrape confirms it is published again.
       unpublishedAt: null,
+      unpublishedCheckedAt: null,
     };
+
+    // A listing never downgrades a row already stored at full detail.
+    if (job.detailLevel === 'full') {
+      updateData.detailFetchedAt =
+        existing.detailFetchedAt !== null && existing.detailFetchedAt.getTime() > seenAt.getTime()
+          ? existing.detailFetchedAt
+          : seenAt;
+    }
 
     // Clear any stale link when the posting drops out of its previous fingerprint group.
     if (fingerprint === null || fingerprint !== existing.fingerprint) {

@@ -104,6 +104,12 @@ model JobOffer {
   lastSeenAt    DateTime  @default(now())
   /// Set only when the source confirms the posting is no longer published (e.g. a 404 on its page).
   unpublishedAt DateTime?
+  /// Most recent confirmation that an unpublished posting is still gone.
+  unpublishedCheckedAt DateTime?
+  /// Last time the posting was stored at full detail (`NormalizedJob.detailLevel: 'full'`): a
+  /// single-phase search result or a merged `fetchDetail()` response. `null` while only a listing
+  /// card is stored, so the orchestrator knows which rows still need a detail fetch.
+  detailFetchedAt DateTime?
 
   /// Last change to the row. `firstSeenAt` doubles as the creation date.
   updatedAt DateTime @updatedAt
@@ -189,6 +195,8 @@ model ScrapeRun {
   inserted     Int     @default(0)
   /// Postings already stored and refreshed.
   updated      Int     @default(0)
+  /// Postings confirmed or previously known to be gone.
+  gone         Int     @default(0)
   /// Requests or postings that failed.
   errors       Int     @default(0)
   /// Summary of the failure when `status` is `failed` or `partial`.
