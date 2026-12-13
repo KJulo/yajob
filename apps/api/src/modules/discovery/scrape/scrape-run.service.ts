@@ -110,6 +110,8 @@ const UNPUBLISHED_RECHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 /** Error messages kept in `ScrapeRun.errorMessage` before summarizing the rest as a count. */
 const MAX_ERROR_MESSAGES = 5;
 const MAX_ERROR_MESSAGE_LENGTH = 2000;
+/** Maximum failed duplicate-root repair passes per process before waiting for the next process start. */
+const MAX_REPAIR_ATTEMPTS = 3;
 
 /**
  * The scrape orchestrator. Given a search profile and the sources to use, it runs each source in
@@ -133,10 +135,11 @@ const MAX_ERROR_MESSAGE_LENGTH = 2000;
 export class ScrapeRunService {
   private readonly logger = new Logger(ScrapeRunService.name);
   private repairDone = false;
+  private repairAttempts = 0;
   private activeRepair: {
     promise: Promise<void>;
     readonly controller: AbortController;
-    readonly signals: Set<AbortSignal>;
+    waiters: number;
   } | null = null;
 
   constructor(
@@ -265,18 +268,28 @@ export class ScrapeRunService {
       if (repair === null) {
         repair = {
           controller: new AbortController(),
-          signals: new Set<AbortSignal>(),
+          waiters: 0,
           promise: Promise.resolve(),
         };
         this.activeRepair = repair;
       }
 
       const current = repair;
-      current.signals.add(signal);
+      current.waiters += 1;
+      let released = false;
+      let leaveEarly!: () => void;
+      const wait = new Promise<void>((resolve) => {
+        leaveEarly = resolve;
+      });
       const onAbort = (): void => {
-        if ([...current.signals].every((waiter) => waiter.aborted)) {
+        if (released) return;
+        released = true;
+        current.waiters -= 1;
+        if (current.waiters === 0) {
           current.controller.abort();
+          return;
         }
+        leaveEarly();
       };
       signal.addEventListener('abort', onAbort, { once: true });
 
@@ -288,25 +301,47 @@ export class ScrapeRunService {
         });
       }
 
-      try {
-        await current.promise;
-      } finally {
+      void current.promise.finally(() => {
         signal.removeEventListener('abort', onAbort);
-        current.signals.delete(signal);
-      }
+        if (!released) {
+          released = true;
+          current.waiters -= 1;
+        }
+        leaveEarly();
+      });
+
+      await wait;
       return;
     }
   }
 
   private async runRepair(signal: AbortSignal): Promise<void> {
     try {
-      const { repaired, failed, retryable } = await this.jobOffers.repairUnpublishedRoots(signal);
+      const { repaired, failed } = await this.jobOffers.repairUnpublishedRoots(signal);
       const message = `Repaired ${String(repaired)} duplicate groups with unpublished roots, ${String(failed)} failed`;
       if (failed > 0) this.logger.warn(message);
       else if (repaired > 0) this.logger.log(message);
-      if (!retryable && !signal.aborted) this.repairDone = true;
+      if (signal.aborted) return;
+      if (failed === 0) {
+        this.repairDone = true;
+        return;
+      }
+      this.recordRepairAttempt();
     } catch (error) {
       this.logger.warn(`Could not repair duplicate groups: ${messageOf(error)}`);
+      if (!signal.aborted) {
+        this.recordRepairAttempt();
+      }
+    }
+  }
+
+  private recordRepairAttempt(): void {
+    this.repairAttempts += 1;
+    if (this.repairAttempts >= MAX_REPAIR_ATTEMPTS) {
+      this.repairDone = true;
+      this.logger.warn(
+        `Stopping duplicate group repair after ${String(this.repairAttempts)} failed attempts; remaining groups wait for the next process start`,
+      );
     }
   }
 

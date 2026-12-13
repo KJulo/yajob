@@ -21,13 +21,6 @@ export interface UpsertJobOfferResult {
   readonly jobOffer: StoredJobOffer;
 }
 
-export interface RepairUnpublishedRootsResult {
-  readonly repaired: number;
-  readonly failed: number;
-  /** `true` when repair did not finish cleanly (aborted, query error, or database unavailable) and should run again. */
-  readonly retryable: boolean;
-}
-
 const PEER_SELECT = {
   id: true,
   source: true,
@@ -286,12 +279,12 @@ export class JobOfferStore {
   async repairUnpublishedRoots(
     signal?: AbortSignal,
     chunkSize = REPAIR_CHUNK_SIZE,
-  ): Promise<RepairUnpublishedRootsResult> {
-    const counts = { repaired: 0, failed: 0, retryable: false };
-    if (signal?.aborted) {
-      counts.retryable = true;
-      return counts;
+  ): Promise<{ repaired: number; failed: number }> {
+    if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) {
+      throw new RangeError('chunkSize must be a positive integer');
     }
+    const counts = { repaired: 0, failed: 0 };
+    if (signal?.aborted) return counts;
     let consecutiveDatabaseFailures = 0;
     let lastFingerprint: string | undefined;
 
@@ -310,7 +303,6 @@ export class JobOfferStore {
         candidates = rows;
       } catch (error) {
         counts.failed++;
-        counts.retryable = true;
         this.logger.warn(
           `Could not query duplicate groups for repair: ${error instanceof Error ? error.message : String(error)}`,
         );
@@ -323,10 +315,7 @@ export class JobOfferStore {
       if (fingerprints.length === 0) break;
       lastFingerprint = fingerprints[fingerprints.length - 1];
 
-      if (signal?.aborted) {
-        counts.retryable = true;
-        break;
-      }
+      if (signal?.aborted) break;
 
       let liveGroups: { fingerprint: string | null }[];
       try {
@@ -338,18 +327,16 @@ export class JobOfferStore {
           select: { fingerprint: true },
           distinct: ['fingerprint'],
         });
+        consecutiveDatabaseFailures = 0;
       } catch (error) {
         counts.failed += fingerprints.length;
-        counts.retryable = true;
         if (isDatabaseUnavailable(error)) {
           consecutiveDatabaseFailures++;
         }
         this.logger.warn(
           `Could not query live duplicate groups for repair: ${error instanceof Error ? error.message : String(error)}`,
         );
-        if (signal?.aborted) {
-          break;
-        }
+        if (signal?.aborted) break;
         if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
           this.logger.warn(
             `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} consecutive database failures`,
@@ -361,10 +348,7 @@ export class JobOfferStore {
       }
 
       for (const { fingerprint } of liveGroups) {
-        if (signal?.aborted) {
-          counts.retryable = true;
-          return counts;
-        }
+        if (signal?.aborted) return counts;
         if (fingerprint === null) continue;
         try {
           await this.reconcileGroup(fingerprint);
@@ -373,18 +357,12 @@ export class JobOfferStore {
         } catch (error) {
           counts.failed++;
           if (isDatabaseUnavailable(error)) {
-            counts.retryable = true;
             consecutiveDatabaseFailures++;
-          } else if (isRetryableTransactionError(error)) {
-            counts.retryable = true;
           }
           this.logger.warn(
             `Could not repair duplicate group ${fingerprint}: ${error instanceof Error ? error.message : String(error)}`,
           );
-          if (signal?.aborted) {
-            counts.retryable = true;
-            return counts;
-          }
+          if (signal?.aborted) return counts;
           if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
             this.logger.warn(
               `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} consecutive database failures`,
@@ -397,9 +375,6 @@ export class JobOfferStore {
       if (candidates.length < chunkSize) break;
     }
 
-    if (signal?.aborted) {
-      counts.retryable = true;
-    }
     return counts;
   }
 

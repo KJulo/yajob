@@ -301,7 +301,7 @@ describe('ScrapeRunService', () => {
     const controller = new AbortController();
     const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockImplementationOnce(() => {
       controller.abort();
-      return Promise.resolve({ repaired: 0, failed: 0, retryable: false });
+      return Promise.resolve({ repaired: 0, failed: 0 });
     });
     await service.scrape(profileId, { signal: controller.signal });
     await service.scrape(profileId);
@@ -311,20 +311,20 @@ describe('ScrapeRunService', () => {
     ).toBe(live.jobOffer.id);
   });
 
-  it('retries repair when retryable failures occurred', async () => {
+  it('retries repair when groups failed', async () => {
     const service = await boot([fakeProvider({ source: 'one' })]);
     const store = moduleRef?.get(JobOfferStore);
     if (store === undefined) throw new Error('Missing store');
     const repair = vi
       .spyOn(store, 'repairUnpublishedRoots')
-      .mockResolvedValueOnce({ repaired: 1, failed: 1, retryable: true });
+      .mockResolvedValueOnce({ repaired: 1, failed: 1 });
     await service.scrape(profileId);
     await service.scrape(profileId);
     await service.scrape(profileId);
     expect(repair).toHaveBeenCalledTimes(2);
   });
 
-  it('marks repair done when only non-database group failures occurred', async () => {
+  it('caps failed repair attempts per process and stops rescanning after three failed runs', async () => {
     const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
     const store = moduleRef?.get(JobOfferStore);
     if (store === undefined) throw new Error('Missing store');
@@ -342,11 +342,14 @@ describe('ScrapeRunService', () => {
     const warn = vi.spyOn(Logger.prototype, 'warn');
 
     await service.scrape(profileId);
-    const warningsAfterFirst = warn.mock.calls.length;
+    await service.scrape(profileId);
+    await service.scrape(profileId);
+    const warningsAfterThird = warn.mock.calls.length;
     await service.scrape(profileId);
 
-    expect(repair).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledTimes(warningsAfterFirst);
+    expect(repair).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('next process start'));
+    expect(warn).toHaveBeenCalledTimes(warningsAfterThird);
     warn.mockRestore();
   });
 
@@ -361,7 +364,7 @@ describe('ScrapeRunService', () => {
       await recoverStale();
       recovered += 1;
     });
-    let finishRepair!: (value: { repaired: number; failed: number; retryable: boolean }) => void;
+    let finishRepair!: (value: { repaired: number; failed: number }) => void;
     const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -376,7 +379,7 @@ describe('ScrapeRunService', () => {
       expect(recovered).toBe(2);
     });
     await Promise.resolve();
-    finishRepair({ repaired: 1, failed: 0, retryable: false });
+    finishRepair({ repaired: 1, failed: 0 });
 
     const [resultA, resultB] = await Promise.all([first, second]);
     expect(resultA.runs[0]?.status).toBe('succeeded');
@@ -434,7 +437,7 @@ describe('ScrapeRunService', () => {
     expect(reconcileSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps shared repair running while another concurrent scrape is active', async () => {
+  it('returns an aborted concurrent scrape immediately while keeping shared repair running for others', async () => {
     const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
     const store = moduleRef?.get(JobOfferStore);
     const runStore = moduleRef?.get(ScrapeRunStore);
@@ -446,7 +449,7 @@ describe('ScrapeRunService', () => {
       recovered += 1;
     });
     const seenSignals: AbortSignal[] = [];
-    let finishRepair!: (value: { repaired: number; failed: number; retryable: boolean }) => void;
+    let finishRepair!: (value: { repaired: number; failed: number }) => void;
     const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockImplementationOnce((signal) => {
       if (signal !== undefined) seenSignals.push(signal);
       return new Promise((resolve) => {
@@ -455,31 +458,27 @@ describe('ScrapeRunService', () => {
     });
 
     const controllerA = new AbortController();
-    let firstSettled = false;
-    const first = service.scrape(profileId, { signal: controllerA.signal }).then((res) => {
-      firstSettled = true;
-      return res;
-    });
+    const first = service.scrape(profileId, { signal: controllerA.signal });
     const second = service.scrape(profileId);
     await vi.waitFor(() => {
       expect(repair).toHaveBeenCalledTimes(1);
       expect(recovered).toBe(2);
     });
     await Promise.resolve();
-    controllerA.abort();
-    await Promise.resolve();
-    expect(seenSignals[0]?.aborted).toBe(false);
-    expect(firstSettled).toBe(false);
 
-    finishRepair({ repaired: 1, failed: 0, retryable: false });
-    const [resultA, resultB] = await Promise.all([first, second]);
-    expect(resultA.runs).toEqual([]);
+    controllerA.abort();
+    // Non-last waiter returns at once while shared repair stays active for the remaining waiter.
+    expect((await first).runs).toEqual([]);
+    expect(seenSignals[0]?.aborted).toBe(false);
+
+    finishRepair({ repaired: 1, failed: 0 });
+    const resultB = await second;
     expect(resultB.runs[0]?.status).toBe('succeeded');
     await service.scrape(profileId);
     expect(repair).toHaveBeenCalledTimes(1);
   });
 
-  it('cancels shared repair only once every concurrent scrape aborts and lets a later scrape run fresh', async () => {
+  it('cancels shared repair and awaits completion only on the last waiter to abort', async () => {
     const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
     const store = moduleRef?.get(JobOfferStore);
     const runStore = moduleRef?.get(ScrapeRunStore);
@@ -491,7 +490,7 @@ describe('ScrapeRunService', () => {
       recovered += 1;
     });
     const seenSignals: AbortSignal[] = [];
-    let finishFirst!: (value: { repaired: number; failed: number; retryable: boolean }) => void;
+    let finishFirst!: (value: { repaired: number; failed: number }) => void;
     const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockImplementationOnce((signal) => {
       if (signal !== undefined) seenSignals.push(signal);
       return new Promise((resolve) => {
@@ -501,12 +500,8 @@ describe('ScrapeRunService', () => {
 
     const controllerA = new AbortController();
     const controllerB = new AbortController();
-    let firstSettled = false;
     let secondSettled = false;
-    const first = service.scrape(profileId, { signal: controllerA.signal }).then((res) => {
-      firstSettled = true;
-      return res;
-    });
+    const first = service.scrape(profileId, { signal: controllerA.signal });
     const second = service.scrape(profileId, { signal: controllerB.signal }).then((res) => {
       secondSettled = true;
       return res;
@@ -518,10 +513,11 @@ describe('ScrapeRunService', () => {
     await Promise.resolve();
 
     controllerA.abort();
+    expect((await first).runs).toEqual([]);
     expect(seenSignals[0]?.aborted).toBe(false);
+
     controllerB.abort();
     expect(seenSignals[0]?.aborted).toBe(true);
-    expect(firstSettled).toBe(false);
     expect(secondSettled).toBe(false);
 
     const third = service.scrape(profileId);
@@ -529,14 +525,12 @@ describe('ScrapeRunService', () => {
       expect(recovered).toBe(3);
     });
     await Promise.resolve();
-    // Still unwinding first repair; aborted callers have not resolved early and third must not overlap it.
-    expect(firstSettled).toBe(false);
+    // Last waiter still awaits unwinding repair, and third does not overlap it.
     expect(secondSettled).toBe(false);
     expect(repair).toHaveBeenCalledTimes(1);
 
-    finishFirst({ repaired: 0, failed: 0, retryable: true });
-    const [resultA, resultB, resultC] = await Promise.all([first, second, third]);
-    expect(resultA.runs).toEqual([]);
+    finishFirst({ repaired: 0, failed: 0 });
+    const [resultB, resultC] = await Promise.all([second, third]);
     expect(resultB.runs).toEqual([]);
     expect(resultC.runs[0]?.status).toBe('succeeded');
     expect(repair).toHaveBeenCalledTimes(2);
