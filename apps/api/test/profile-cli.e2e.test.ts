@@ -109,6 +109,14 @@ describe('yajob profile', () => {
       ['profile', 'add', 'Overlap', '-i', 'React', '-x', 'react'],
       'yajob: A keyword cannot be both searched for and excluded: react.\n',
     ],
+    [
+      ['profile', 'add', 'Front\nend', '-i', 'React'],
+      'yajob: The name cannot contain control characters.\n',
+    ],
+    [
+      ['profile', 'add', 'Front\tend', '-i', 'React'],
+      'yajob: The name cannot contain control characters.\n',
+    ],
     [['profile', 'show', 'Nope'], 'yajob: Search profile "Nope" does not exist.\n'],
     [['profile', 'remove', 'Nope'], 'yajob: Search profile "Nope" does not exist.\n'],
   ])('fails cleanly: %j', async (args, message) => {
@@ -125,11 +133,41 @@ describe('yajob profile', () => {
     expect(shown.exitCode).toBe(1);
     expect(shown.stdout).toContain('Name:       Broken\nID:         ');
     expect(shown.stdout).toContain('Include:    "react"\n');
-    expect(shown.stderr).toMatch(/^yajob: Search profile "Broken" cannot be searched with: /);
+    expect(shown.stderr).toMatch(
+      /^yajob: Search profile "Broken" cannot be searched with: [^\n]+includeKeywords\n$/,
+    );
+  });
+
+  it('prints broken profile names containing $-replacement patterns verbatim', async () => {
+    const name = "Broken $& $' $$";
+    const row = await db.prisma.searchProfile.create({
+      data: { name, includeKeywords: 'react', excludeKeywords: [], workModes: [] },
+    });
+
+    const shown = await yajob('profile', 'show', name);
+    expect(shown.exitCode).toBe(1);
+    expect(shown.stderr).toMatch(
+      /^yajob: Search profile "Broken \$& \$' \$\$" cannot be searched with: [^\n]+\n$/,
+    );
+    expect(shown.stderr).not.toContain(row.id);
   });
 
   it('rejects a duplicate name, ignoring case', async () => {
     await yajob('profile', 'add', 'Frontend', '-i', 'React');
+    expect(await yajob('profile', 'add', 'frontend', '-i', 'Vue')).toEqual({
+      exitCode: 1,
+      stdout: '',
+      stderr: 'yajob: A search profile named "Frontend" already exists.\n',
+    });
+  });
+
+  it('rejects profile add with name taken when two stored names differ only in case', async () => {
+    for (const name of ['FRONTEND', 'Frontend']) {
+      await db.prisma.searchProfile.create({
+        data: { name, includeKeywords: ['React'], excludeKeywords: [], workModes: [] },
+      });
+    }
+
     expect(await yajob('profile', 'add', 'frontend', '-i', 'Vue')).toEqual({
       exitCode: 1,
       stdout: '',

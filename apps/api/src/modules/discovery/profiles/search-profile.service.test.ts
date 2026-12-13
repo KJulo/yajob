@@ -77,6 +77,16 @@ describe('SearchProfileService', () => {
     it.each([
       [{ name: ' ', includeKeywords: ['Go'] }, /name cannot be empty/],
       [{ name: 'x'.repeat(81), includeKeywords: ['Go'] }, /longer than 80/],
+      [{ name: 'Front\nend', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: 'Front\r\nend', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: 'Front\tend', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: '\tFrontend', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: 'Frontend\n', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: 'Front\u0000end', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: 'Front\u001Bend', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: 'Front\u007Fend', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: 'Front\u0085end', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: 'Front\u009Fend', includeKeywords: ['Go'] }, /control characters/],
       [{ name: 'No keywords', includeKeywords: [] }, /at least one include keyword/],
       [{ name: 'Blank keyword', includeKeywords: ['  '] }, /^A keyword cannot be empty\.$/],
       [
@@ -133,6 +143,19 @@ describe('SearchProfileService', () => {
         'A search profile named "Frontend" already exists.',
       );
       expect(await db.prisma.searchProfile.count()).toBe(1);
+    });
+
+    it('reports name taken even when two stored names differ only in case', async () => {
+      for (const name of ['FRONTEND', 'Frontend']) {
+        await db.prisma.searchProfile.create({
+          data: { name, includeKeywords: ['React'], excludeKeywords: [], workModes: [] },
+        });
+      }
+
+      const creating = profiles.create({ name: 'frontend', includeKeywords: ['Vue'] });
+      await expect(creating).rejects.toBeInstanceOf(SearchProfileNameTakenError);
+      await expect(creating).rejects.toThrow('A search profile named "Frontend" already exists.');
+      expect(await db.prisma.searchProfile.count()).toBe(2);
     });
   });
 

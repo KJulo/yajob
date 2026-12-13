@@ -11,11 +11,7 @@ import {
 
 import { PrismaService, type ScrapeRunStatus } from '../../../database/index.js';
 import { JobOfferStore } from '../deduplication/job-offer.store.js';
-import {
-  keyword,
-  overlappingKeywords,
-  uniqueIgnoringCase,
-} from '../profiles/search-profile.service.js';
+import { overlappingKeywords } from '../profiles/search-profile.service.js';
 import { consumeSearch } from '../providers/consume-search.js';
 import {
   isTwoPhaseProvider,
@@ -28,6 +24,7 @@ import {
 import { JobProviderError } from '../providers/job-provider.errors.js';
 import { JobProviderRegistry } from '../providers/job-provider.registry.js';
 import { mergeJobDetail } from '../providers/merge-job-detail.js';
+import { KeywordSchema as keyword, uniqueIgnoringCase } from '../shared/keyword.schema.js';
 import { createJobFilter, type JobFilter, type JobRejection } from './job-filter.js';
 import { ScrapeRunStore } from './scrape-run.store.js';
 import {

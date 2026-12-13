@@ -2,7 +2,6 @@ import { Injectable } from '@nestjs/common';
 import {
   compileKeywordMatcher,
   expandKeywords,
-  normalizeKeywords,
   type WorkMode,
   WorkModeSchema,
 } from '@yajob/shared';
@@ -16,29 +15,21 @@ import {
   parseSearchProfile,
   SearchProfileNotFoundError,
 } from '../scrape/search-profile.js';
+import { KeywordSchema, uniqueIgnoringCase } from '../shared/keyword.schema.js';
 
 const MAX_NAME_LENGTH = 80;
-const MAX_KEYWORD_LENGTH = 100;
-
-export const keyword = z
-  .string()
-  .trim()
-  .min(1, { error: 'A keyword cannot be empty.', abort: true })
-  // The keyword engine ignores punctuation; a keyword made only of it would match nothing.
-  .refine((word) => normalizeKeywords(word) !== '', {
-    error: (issue) => `Keyword "${String(issue.input).slice(0, 30)}" has no letters or digits.`,
-    abort: true,
-  })
-  .refine((word) => word.length <= MAX_KEYWORD_LENGTH, {
-    error: (issue) =>
-      `Keyword "${String(issue.input).slice(0, 30)}…" is longer than ${String(MAX_KEYWORD_LENGTH)} characters.`,
-  });
+/** C0 (U+0000–U+001F), DEL (U+007F) and C1 (U+0080–U+009F) control characters. */
+const CONTROL_CHARS = /\p{Cc}/u;
 
 /** What a new search profile is made of. Keywords are trimmed and de-duplicated (ignoring case). */
 export const SearchProfileInputSchema = z
   .object({
     name: z
       .string()
+      .refine((name) => !CONTROL_CHARS.test(name), {
+        error: 'The name cannot contain control characters.',
+        abort: true,
+      })
       .trim()
       .min(1, 'The name cannot be empty.')
       .max(
@@ -46,10 +37,10 @@ export const SearchProfileInputSchema = z
         `The name cannot be longer than ${String(MAX_NAME_LENGTH)} characters.`,
       ),
     includeKeywords: z
-      .array(keyword)
+      .array(KeywordSchema)
       .transform(uniqueIgnoringCase)
       .pipe(z.array(z.string()).min(1, 'A profile needs at least one include keyword.')),
-    excludeKeywords: z.array(keyword).default([]).transform(uniqueIgnoringCase),
+    excludeKeywords: z.array(KeywordSchema).default([]).transform(uniqueIgnoringCase),
     location: z
       .string()
       .trim()
@@ -155,8 +146,8 @@ export class SearchProfileService {
     const data = parsed.data;
     try {
       const row = await this.prisma.$transaction(async (tx) => {
-        const taken = await findByNameIgnoringCase(tx, data.name);
-        if (taken !== null) {
+        const [taken] = await findNameMatchesIgnoringCase(tx, data.name);
+        if (taken !== undefined) {
           throw new SearchProfileNameTakenError(taken.name);
         }
         // A name equal to another profile's id (names are compared ignoring case) would make
@@ -268,31 +259,32 @@ function foldCase(text: string): string {
   return text.toLocaleLowerCase('en-US');
 }
 
-/** Keeps the first of the keywords the keyword engine reads as the same (case, accents, punctuation). */
-export function uniqueIgnoringCase(words: readonly string[]): string[] {
-  const seen = new Set<string>();
-  return words.filter((word) => {
-    const key = normalizeKeywords(word);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
-
 /**
  * Name lookup ignoring case. Comparing in the database would need a collation, which is not
  * portable between SQLite and PostgreSQL (`docs/data-model.md`), and there are only a handful of
  * profiles, so names are compared here.
  */
+async function findNameMatchesIgnoringCase(
+  prisma: Pick<Prisma.TransactionClient, 'searchProfile'>,
+  name: string,
+): Promise<{ id: string; name: string }[]> {
+  const exact = await prisma.searchProfile.findUnique({
+    where: { name },
+    select: { id: true, name: true },
+  });
+  if (exact !== null) return [exact];
+  const wanted = foldCase(name);
+  const rows = await prisma.searchProfile.findMany({ select: { id: true, name: true } });
+  return rows
+    .filter((row) => foldCase(row.name) === wanted)
+    .sort((a, b) => NAME_ORDER.compare(a.name, b.name));
+}
+
 async function findByNameIgnoringCase(
   prisma: Pick<Prisma.TransactionClient, 'searchProfile'>,
   name: string,
 ): Promise<SearchProfile | null> {
-  const exact = await prisma.searchProfile.findUnique({ where: { name } });
-  if (exact !== null) return exact;
-  const wanted = foldCase(name);
-  const rows = await prisma.searchProfile.findMany({ select: { id: true, name: true } });
-  const matches = rows.filter((row) => foldCase(row.name) === wanted);
+  const matches = await findNameMatchesIgnoringCase(prisma, name);
   // Two names that differ only in case (possible after a race between processes): refuse to
   // guess which one was meant.
   if (matches.length > 1) {

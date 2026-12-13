@@ -157,7 +157,9 @@ export class ProfileShowCommand extends CommandRunner {
       this.output.line(`Work modes: ${JSON.stringify(row.workModes)}`);
       // The service names the profile by id; the user typed its name.
       throw new CliError(
-        error.message.replace(`Search profile "${row.id}"`, `Search profile "${row.name}"`),
+        error.message
+          .replace(`Search profile "${row.id}"`, () => `Search profile "${row.name}"`)
+          .replace(/\s*\n\s*/g, ' '),
       );
     }
     printProfile(this.output, profile);
