@@ -190,7 +190,7 @@ describe('yajob scrape', () => {
   });
   it('prints the summary and exits 130 on interruption', async () => {
     await profile();
-    let interrupt: (() => void) | undefined;
+    let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
     const cleanup = vi.fn();
     const exit = vi.spyOn(ScrapeSignals.prototype, 'exit').mockImplementation(() => undefined);
     vi.spyOn(ScrapeSignals.prototype, 'listen').mockImplementation((handler) => {
@@ -201,7 +201,7 @@ describe('yajob scrape', () => {
       async function* (_query, context) {
         await Promise.resolve();
         yield alpha;
-        interrupt?.();
+        interrupt?.('SIGINT');
         context.signal.throwIfAborted();
         return { complete: true };
       },
@@ -213,9 +213,27 @@ describe('yajob scrape', () => {
     expect(exit).not.toHaveBeenCalled();
     expect(cleanup).toHaveBeenCalledOnce();
   });
+  it('handles SIGTERM with a summary and exit code 143', async () => {
+    await profile();
+    vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(
+      async function* (_query, context) {
+        await Promise.resolve();
+        process.emit('SIGTERM');
+        context.signal.throwIfAborted();
+        yield alpha;
+        return { complete: true };
+      },
+    );
+    const before = process.listenerCount('SIGTERM');
+    const result = await cli('scrape', '--source', 'fake-alpha');
+    expect(result.exitCode).toBe(143);
+    expect(result.stdout).toContain('TOTAL');
+    expect(result.stderr).toContain('Interrupted:');
+    expect(process.listenerCount('SIGTERM')).toBe(before);
+  });
   it('keeps exit 0 when an interrupt arrives after the last source finishes', async () => {
     await profile();
-    let interrupt: (() => void) | undefined;
+    let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
     const cleanup = vi.fn();
     vi.spyOn(ScrapeSignals.prototype, 'listen').mockImplementation((handler) => {
       interrupt = handler;
@@ -224,7 +242,7 @@ describe('yajob scrape', () => {
     vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(async function* () {
       await Promise.resolve();
       yield alpha;
-      interrupt?.();
+      interrupt?.('SIGINT');
       return { complete: true };
     });
     const result = await cli('scrape', '--source', 'fake-alpha');
@@ -233,9 +251,9 @@ describe('yajob scrape', () => {
     expect(result.stderr).not.toContain('Interrupted:');
     expect(cleanup).toHaveBeenCalledOnce();
   });
-  it('removes the handler and exits immediately on a second interrupt', async () => {
+  it('removes the handler and attempts cleanup on a second interrupt', async () => {
     await profile();
-    let interrupt: (() => void) | undefined;
+    let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
     const cleanup = vi.fn();
     const exit = vi.spyOn(ScrapeSignals.prototype, 'exit').mockImplementation(() => undefined);
     vi.spyOn(ScrapeSignals.prototype, 'listen').mockImplementation((handler) => {
@@ -245,8 +263,9 @@ describe('yajob scrape', () => {
     vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(
       async function* (_query, context) {
         await Promise.resolve();
-        interrupt?.();
-        interrupt?.();
+        interrupt?.('SIGINT');
+        interrupt?.('SIGINT');
+        await new Promise((resolve) => setTimeout(resolve, 100));
         context.signal.throwIfAborted();
         yield alpha;
         return { complete: true };
@@ -257,6 +276,33 @@ describe('yajob scrape', () => {
     expect(cleanup).toHaveBeenCalledOnce();
     expect(cleanup.mock.invocationCallOrder[0]).toBeLessThan(exit.mock.invocationCallOrder[0] ?? 0);
     expect(result.exitCode).toBe(130);
+    const run = await db.prisma.scrapeRun.findFirstOrThrow();
+    expect(run).toMatchObject({
+      status: 'failed',
+      errorMessage: 'Interrupted (forced exit)',
+    });
+    expect(run.finishedAt).toBeInstanceOf(Date);
+  });
+  it('forces exit when cleanup never resolves', async () => {
+    await profile();
+    let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
+    vi.spyOn(ScrapeSignals.prototype, 'listen').mockImplementation((handler) => {
+      interrupt = handler;
+      return () => undefined;
+    });
+    const exit = vi.spyOn(ScrapeSignals.prototype, 'exit').mockImplementation(() => undefined);
+    vi.spyOn(ScrapeRunService.prototype, 'failInterrupted').mockImplementation(
+      () => new Promise<void>(() => undefined),
+    );
+    vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(async function* () {
+      interrupt?.('SIGINT');
+      interrupt?.('SIGINT');
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      expect(exit).toHaveBeenCalledExactlyOnceWith(130);
+      yield alpha;
+      return { complete: true };
+    });
+    await cli('scrape', '--source', 'fake-alpha');
   });
   it('prints the restriction notice before running an opt-in restricted source', async () => {
     await profile();

@@ -1,6 +1,7 @@
 import { Test, type TestingModule } from '@nestjs/testing';
 import { type FullJob, jobSource, type JobSourceMetadata, type SearchQuery } from '@yajob/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { hostname } from 'node:os';
 
 import { applyMigrations } from '../../../../test/database.js';
 import {
@@ -122,6 +123,31 @@ describe('ScrapeRunService', () => {
 
   afterEach(async () => {
     await moduleRef?.close();
+  });
+
+  it('recovers a dead local owner without closing live, remote, or unknown owners', async () => {
+    const service = await boot([]);
+    const create = (ownerPid: number | null, ownerHostname: string | null) =>
+      prisma.scrapeRun.create({
+        data: { source: 'test', ownerPid, ownerHostname },
+      });
+    const dead = await create(2147483647, hostname());
+    const live = await create(process.pid, hostname());
+    const remote = await create(2147483647, 'another-host');
+    const unknown = await create(null, null);
+    await service.scrape(profileId);
+    const recovered = await prisma.scrapeRun.findUniqueOrThrow({ where: { id: dead.id } });
+    expect(recovered).toMatchObject({
+      status: 'failed',
+      errorMessage: 'Scrape owner process no longer exists',
+    });
+    expect(recovered.finishedAt).toBeInstanceOf(Date);
+    for (const run of [live, remote, unknown]) {
+      expect(await prisma.scrapeRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
+        status: 'running',
+        finishedAt: null,
+      });
+    }
   });
 
   it('runs every enabled source when none are named', async () => {

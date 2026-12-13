@@ -33,9 +33,7 @@ interface Options {
 }
 
 /**
- * Installs an interrupt handler for the lifetime of a scrape. A first `SIGINT` aborts gracefully;
- * a second forces an immediate exit (code 130) without closing the open `ScrapeRun`, leaving it in
- * `running` status (`yajob list --new` ignores `running` runs).
+ * Installs interrupt handlers for the lifetime of a scrape.
  */
 @Injectable()
 export class ScrapeSignals {
@@ -43,10 +41,18 @@ export class ScrapeSignals {
     process.exit(code);
   }
 
-  listen(handler: () => void): () => void {
-    process.on('SIGINT', handler);
+  listen(handler: (signal: 'SIGINT' | 'SIGTERM') => void): () => void {
+    const onInt = () => {
+      handler('SIGINT');
+    };
+    const onTerm = () => {
+      handler('SIGTERM');
+    };
+    process.on('SIGINT', onInt);
+    process.on('SIGTERM', onTerm);
     return () => {
-      process.removeListener('SIGINT', handler);
+      process.removeListener('SIGINT', onInt);
+      process.removeListener('SIGTERM', onTerm);
     };
   }
 }
@@ -114,18 +120,38 @@ export class ScrapeCommand extends CommandRunner {
     }
     const sources = providers.map((provider) => provider.metadata.source);
     const controller = new AbortController();
+    let currentRunId: string | undefined;
+    let interruptCode = 130;
     let unregister: (() => void) | undefined;
     const removeListener = () => {
       const cleanup = unregister;
       unregister = undefined;
       cleanup?.();
     };
-    const abort = () => {
+    const abort = (signal: 'SIGINT' | 'SIGTERM') => {
       if (controller.signal.aborted) {
         removeListener();
-        this.signals.exit(130);
+        const cleanup =
+          currentRunId === undefined
+            ? Promise.resolve()
+            : this.scraper.failInterrupted(currentRunId);
+        let exited = false;
+        const exit = () => {
+          if (!exited) {
+            exited = true;
+            this.signals.exit(signal === 'SIGTERM' ? 143 : 130);
+          }
+        };
+        const timer = setTimeout(exit, 1000);
+        void cleanup
+          .catch(() => undefined)
+          .then(() => {
+            clearTimeout(timer);
+            exit();
+          });
         return;
       }
+      interruptCode = signal === 'SIGTERM' ? 143 : 130;
       controller.abort();
     };
     unregister = this.signals.listen(abort);
@@ -136,6 +162,9 @@ export class ScrapeCommand extends CommandRunner {
         overrides,
         fetchDetails: options.details !== false,
         signal: controller.signal,
+        onRunStarted: (runId) => {
+          currentRunId = runId;
+        },
         onStart: (query, effectiveProfile, matchesSaved) => {
           if (since !== undefined && since % 86_400_000 !== 0)
             this.output.warn(`--since ${options.since ?? ''} rounded up to ${String(days)} days`);
@@ -188,7 +217,7 @@ export class ScrapeCommand extends CommandRunner {
       controller.signal.aborted &&
       (runs.length < sources.length ||
         runs.some((run) => !run.outcome.complete && run.outcome.reason === 'aborted'));
-    if (interrupted) throw new CliError('Interrupted: scrape cancelled.', 130);
+    if (interrupted) throw new CliError('Interrupted: scrape cancelled.', interruptCode);
     if (runs.length === 0 || runs.some((run) => run.status === 'failed'))
       throw new CliError(runs.length === 0 ? 'No sources ran.' : 'One or more sources failed.');
   }
