@@ -4,6 +4,7 @@ import {
   type NormalizedJob,
   NormalizedJobSchema,
   type SearchQuery,
+  type WorkMode,
 } from '@yajob/shared';
 
 import { PrismaService, type ScrapeRunStatus } from '../../../database/index.js';
@@ -36,6 +37,13 @@ export interface ScrapeOptions {
    * `JobSourceDisabledError`), so a restricted source never runs by accident.
    */
   readonly sources?: readonly string[];
+  readonly overrides?: {
+    readonly includeKeywords?: readonly string[];
+    readonly location?: string | null;
+    readonly workModes?: readonly WorkMode[];
+    readonly postedWithinDays?: number;
+  };
+  readonly fetchDetails?: boolean;
   /** Cancels the scrape: the current source stops promptly and later sources do not start. */
   readonly signal?: AbortSignal;
 }
@@ -58,6 +66,7 @@ export interface SourceRunResult {
   readonly inserted: number;
   /** Postings already stored and refreshed. */
   readonly updated: number;
+  readonly duplicates: number;
   /** `fetchDetail()` calls that answered (found or gone). */
   readonly detailsFetched: number;
   /** Stored postings the source confirmed as gone (`JobOffer.unpublishedAt` set). */
@@ -116,8 +125,8 @@ export class ScrapeRunService {
     if (row === null) {
       throw new SearchProfileNotFoundError(searchProfileId);
     }
-    const profile = parseSearchProfile(row);
-    const query = buildSearchQuery(profile);
+    const profile = { ...parseSearchProfile(row), ...options.overrides };
+    const query = buildSearchQuery(profile, options.overrides?.postedWithinDays ?? null);
     const providers =
       options.sources === undefined
         ? this.registry.enabledProviders()
@@ -129,7 +138,9 @@ export class ScrapeRunService {
       if (signal.aborted) {
         break;
       }
-      results.push(await this.runSourceSafely(provider, profile, query, signal));
+      results.push(
+        await this.runSourceSafely(provider, profile, query, signal, options.fetchDetails ?? true),
+      );
     }
     return { searchProfileId: profile.id, query, runs: results };
   }
@@ -140,6 +151,7 @@ export class ScrapeRunService {
     profile: ParsedSearchProfile,
     query: SearchQuery,
     signal: AbortSignal,
+    fetchDetails: boolean,
   ): Promise<SourceRunResult> {
     const { source } = provider.metadata;
     let runId: string | null = null;
@@ -147,7 +159,16 @@ export class ScrapeRunService {
     try {
       const startedAt = new Date();
       runId = await this.runs.start(source, profile.id, startedAt);
-      return await this.runSource(provider, profile, query, signal, runId, startedAt, tally);
+      return await this.runSource(
+        provider,
+        profile,
+        query,
+        signal,
+        runId,
+        startedAt,
+        tally,
+        fetchDetails,
+      );
     } catch (error) {
       tally.error(`Run failed: ${messageOf(error)}`);
       this.logger.error(`Scrape run of "${source}" failed: ${messageOf(error)}`);
@@ -168,6 +189,7 @@ export class ScrapeRunService {
     runId: string,
     startedAt: Date,
     tally: RunTally,
+    fetchDetails: boolean,
   ): Promise<SourceRunResult> {
     const { source, serverFilters } = provider.metadata;
     const context: SearchContext = { signal };
@@ -175,7 +197,7 @@ export class ScrapeRunService {
       source,
       profileId: profile.id,
       filter: createJobFilter(profile, query, serverFilters),
-      detailProvider: isTwoPhaseProvider(provider) ? provider : null,
+      detailProvider: fetchDetails && isTwoPhaseProvider(provider) ? provider : null,
       context,
       seenAt: startedAt,
       jobOffers: this.jobOffers,
@@ -311,8 +333,12 @@ class JobPipeline {
         // Keep fetched detail for later runs and other profiles, without creating a match.
         if (current.detailLevel === 'full' || detailed.stored) {
           try {
-            const { status } = await this.options.jobOffers.upsert(current, this.options.seenAt);
+            const { status, jobOffer } = await this.options.jobOffers.upsert(
+              current,
+              this.options.seenAt,
+            );
             tally[status] += 1;
+            if (jobOffer.duplicateOfId !== null) tally.duplicates += 1;
           } catch (error) {
             tally.error(`Could not store ${describe(current)}: ${messageOf(error)}`);
           }
@@ -328,6 +354,7 @@ class JobPipeline {
         this.options.seenAt,
       );
       tally[status] += 1;
+      if (jobOffer.duplicateOfId !== null) tally.duplicates += 1;
       await this.options.runs.upsertMatch(
         jobOffer.id,
         this.options.profileId,
@@ -398,8 +425,9 @@ class JobPipeline {
     tally.detailsFetched += 1;
     if (result.status === 'gone') {
       if (stored === null) {
-        const { status, changed } = await jobOffers.insertUnpublished(listing, seenAt);
+        const { status, changed, jobOffer } = await jobOffers.insertUnpublished(listing, seenAt);
         tally[status] += 1;
+        if (jobOffer.duplicateOfId !== null) tally.duplicates += 1;
         if (changed) tally.unpublished += 1;
       } else if (await jobOffers.markUnpublished(listing.source, listing.externalId, seenAt)) {
         tally.unpublished += 1;
@@ -443,6 +471,7 @@ class RunTally {
   matched = 0;
   inserted = 0;
   updated = 0;
+  duplicates = 0;
   detailsFetched = 0;
   unpublished = 0;
   gone = 0;
@@ -487,6 +516,7 @@ class RunTally {
       rejected: { ...this.rejected },
       inserted: this.inserted,
       updated: this.updated,
+      duplicates: this.duplicates,
       detailsFetched: this.detailsFetched,
       unpublished: this.unpublished,
       gone: this.gone,

@@ -134,7 +134,7 @@ showing the warning before a run is the CLI's job.
 
 ## Scrape runs
 
-`ScrapeRunService.scrape(searchProfileId, { sources?, signal? })`, exported from the discovery
+`ScrapeRunService.scrape(searchProfileId, { sources?, signal?, overrides?, fetchDetails? })`, exported from the discovery
 module, is the orchestrator the CLI and the scheduler call. For one search profile it:
 
 1. validates the profile and builds the `SearchQuery` (include keywords expanded with
@@ -149,6 +149,12 @@ module, is the orchestrator the CLI and the scheduler call. For one search profi
    whose titles do not match; on rate-limited providers this can exhaust the request budget sooner;
 4. closes the run with its status and metrics (see
    [data-model.md](data-model.md#scrape-runs)) and returns a summary per source.
+
+Overrides replace include keywords, location, work modes or the posted-within age for this run only;
+they apply to both the query and the filters. `fetchDetails` defaults to true; when false, two-phase
+listings are filtered and stored without fetching detail, so gone postings are not detected and keyword
+matching sees only listing data. Each result also counts stored cross-source duplicates; this count
+is not persisted on `ScrapeRun`.
 
 The core filters are the keyword matcher (YAJ-13), the work modes, the age (`postedWithinDays`) and,
 when the source does not apply it on its side, the location (whole-token matches within the same place). A job whose

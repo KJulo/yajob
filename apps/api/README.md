@@ -45,6 +45,22 @@ pnpm yajob profile remove frontend # alias: rm; deletes its matches, keeps its s
 `--include`, `--exclude` and `--work-mode` take comma-separated values and can be repeated. A
 profile needs at least one include keyword, and a keyword cannot be both included and excluded.
 
+### Scraping
+
+```sh
+pnpm yajob scrape --profile Frontend --source getonbrd
+pnpm yajob scrape --profile Frontend --source linkedin,getonbrd --keywords "fullstack,frontend" \
+  --location Chile --remote --since 24h --with-details
+```
+
+With one saved profile it is selected automatically; with several, choose one with `--profile`.
+Without `--source`, all enabled sources run. See `yajob sources` and `ENABLED_JOB_SOURCES` to
+configure restricted sources. Overrides apply only to this run; exclude keywords stay in effect.
+Durations use minutes, hours, days or weeks (for example `30m`, `24h`, `7d`, `2w`).
+Without `--with-details`, two-phase listings are stored and filtered using listing data only:
+the keyword filter sees only the listing and gone postings are not detected. The summary reports
+counts per source and in total; a failed source or no runs exits with code 1.
+
 `pnpm yajob` runs the compiled `dist/cli.js`, so rebuild after changing the code. The package also
 declares it as its `yajob` binary.
 
