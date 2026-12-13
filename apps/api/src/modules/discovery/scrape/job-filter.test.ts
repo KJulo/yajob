@@ -92,7 +92,7 @@ describe('createJobFilter', () => {
           fakeJob('one', {
             workMode: 'onsite',
             locationRaw: null,
-            locations: [{ city: 'Santiago', region: null, country: 'Chile' }],
+            locations: [{ city: 'Santiago', region: 'Región Metropolitana', country: 'Chile' }],
           }),
         ).accepted,
       ).toBe(true);

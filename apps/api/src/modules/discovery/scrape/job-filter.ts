@@ -30,8 +30,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  *   discards a job for data its source does not publish.
  * - **Posted within:** a job whose publication date is known must be recent enough.
  * - **Location:** only when the source does not apply it on its side (its search semantics are
- *   better than text matching). The query location must appear as a whole phrase, accent- and
- *   case-insensitive, in the job's location text or parsed places. Jobs without location data are
+ *   better than text matching). Comma-separated query parts must appear as whole phrases, accent- and case-insensitive, in
+ *   the job's location text or in a single parsed place. Jobs without location data are
  *   kept, and so are remote jobs, whose places list who may apply rather than where the job is.
  */
 export function createJobFilter(
@@ -45,7 +45,7 @@ export function createJobFilter(
   const location =
     query.location === null || serverFilters.includes('location')
       ? null
-      : normalizeKeywords(query.location);
+      : query.location.split(',').map(normalizeKeywords).filter(Boolean);
 
   return (job, skipIncludes = false) => {
     if (job.workMode !== null && workModes.size > 0 && !workModes.has(job.workMode)) {
@@ -58,7 +58,7 @@ export function createJobFilter(
     ) {
       return { accepted: false, reason: 'posted_within' };
     }
-    if (location !== null && location !== '' && !matchesLocation(job, location)) {
+    if (location !== null && location.length > 0 && !matchesLocation(job, location)) {
       return { accepted: false, reason: 'location' };
     }
     const match = matcher(job);
@@ -69,23 +69,17 @@ export function createJobFilter(
   };
 }
 
-function matchesLocation(job: NormalizedJob, location: string): boolean {
-  if (job.workMode === 'remote') {
-    return true;
-  }
-  const texts = [
-    job.locationRaw,
-    ...job.locations.flatMap((place) => [
-      place.city,
-      place.region,
-      place.country,
-      [place.city, place.region, place.country].filter(Boolean).join(' '),
-    ]),
-  ]
-    .filter((text): text is string => text !== null)
-    .map((text) => ` ${normalizeKeywords(text)} `);
-  if (texts.every((text) => text.trim() === '')) {
-    return true;
-  }
-  return texts.some((text) => text.includes(` ${location} `));
+function matchesLocation(job: NormalizedJob, parts: readonly string[]): boolean {
+  if (job.workMode === 'remote') return true;
+  const groups = [
+    [job.locationRaw],
+    ...job.locations.map((place) => [place.city, place.region, place.country]),
+  ].map((group) => {
+    const fields = group.filter((text): text is string => text !== null);
+    return [...fields, fields.join(' ')].map((text) => ` ${normalizeKeywords(text)} `);
+  });
+  if (groups.every((group) => group.every((text) => text.trim() === ''))) return true;
+  return groups.some((group) =>
+    parts.every((part) => group.some((text) => text.includes(` ${part} `))),
+  );
 }

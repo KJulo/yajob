@@ -228,8 +228,8 @@ describe('scrape orchestrator (end to end)', () => {
       })),
     ).toEqual([
       { source: 'fake-alpha', status: 'succeeded', inserted: 0, updated: 2, detailsFetched: 0 },
-      // Both beta details are cached, including the rejected posting.
-      { source: 'fake-beta', status: 'succeeded', inserted: 0, updated: 1, detailsFetched: 0 },
+      // The gone beta posting is rechecked when it reappears.
+      { source: 'fake-beta', status: 'succeeded', inserted: 0, updated: 1, detailsFetched: 1 },
     ]);
     expect(await prisma.jobOffer.count()).toBe(4);
     expect(await prisma.scrapeRun.count()).toBe(4);

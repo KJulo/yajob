@@ -382,16 +382,71 @@ describe('ScrapeRunService', () => {
     expect(provider.detailRequests).toEqual(['job-1']);
   });
 
-  it('records new gone postings and counts them on subsequent runs without refetching', async () => {
+  it('records gone postings and rechecks them when they reappear', async () => {
     const job = fakeJob('two');
     const provider = fakeProvider({ source: 'two', jobs: [fakeListing(job)], details: {} });
     const service = await boot([provider]);
     const [first] = (await service.scrape(profileId)).runs;
     const [second] = (await service.scrape(profileId)).runs;
     expect(first).toMatchObject({ gone: 1, unpublished: 1, detailsFetched: 1 });
-    expect(second).toMatchObject({ gone: 1, unpublished: 0, detailsFetched: 0 });
-    expect(provider.detailRequests).toEqual(['job-1']);
+    expect(second).toMatchObject({ gone: 1, unpublished: 0, detailsFetched: 1 });
+    expect(provider.detailRequests).toEqual(['job-1', 'job-1']);
+    expect((await prisma.scrapeRun.findMany()).every((run) => run.gone === 1)).toBe(true);
     expect((await prisma.jobOffer.findFirstOrThrow()).unpublishedAt).not.toBeNull();
+  });
+
+  it('republishes a previously gone posting when its detail returns', async () => {
+    const job = fakeJob('two');
+    const gone = fakeProvider({ source: 'two', jobs: [fakeListing(job)], details: {} });
+    const service = await boot([gone]);
+    await service.scrape(profileId);
+    const back = fakeProvider({
+      source: 'two',
+      jobs: [fakeListing(job)],
+      details: { 'job-1': job },
+    });
+    const registry = moduleRef?.get(JobProviderRegistry);
+    if (registry === undefined) throw new Error('not booted');
+    vi.spyOn(registry, 'enabledProviders').mockReturnValue([back]);
+    expect((await service.scrape(profileId)).runs[0]).toMatchObject({ matched: 1, gone: 0 });
+    expect(back.detailRequests).toEqual(['job-1']);
+    expect((await prisma.jobOffer.findFirstOrThrow()).unpublishedAt).toBeNull();
+  });
+
+  it('does not store a match when marking a gone posting fails', async () => {
+    const job = fakeJob('two');
+    const provider = fakeProvider({ source: 'two', jobs: [fakeListing(job)], details: {} });
+    const service = await boot([provider]);
+    const store = moduleRef?.get(JobOfferStore);
+    if (store === undefined) throw new Error('not booted');
+    await store.upsert(fakeListing(job));
+    vi.spyOn(store, 'markUnpublished').mockRejectedValue(new Error('disk full'));
+    const [run] = (await service.scrape(profileId)).runs;
+    expect(run).toMatchObject({ errors: 1, matched: 0 });
+    expect(run?.errorMessage).toContain('Could not store or read');
+    expect(await prisma.jobOfferMatch.count()).toBe(0);
+  });
+
+  it('refreshes lastSeenAt for rejected cached details', async () => {
+    const job = fakeJob('two', {
+      title: 'Accountant',
+      tags: [],
+      description: { html: '<p>Finance</p>', text: null },
+    });
+    const provider = fakeProvider({
+      source: 'two',
+      jobs: [fakeListing(job)],
+      details: { 'job-1': job },
+    });
+    const service = await boot([provider]);
+    await service.scrape(profileId);
+    const old = new Date('2020-01-01T00:00:00Z');
+    await prisma.jobOffer.updateMany({ data: { lastSeenAt: old } });
+    await service.scrape(profileId);
+    expect((await prisma.jobOffer.findFirstOrThrow()).lastSeenAt.getTime()).toBeGreaterThan(
+      old.getTime(),
+    );
+    expect(provider.detailRequests).toEqual(['job-1']);
   });
 
   it('stops after an abort: the current run is cut short and later sources do not start', async () => {

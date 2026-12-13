@@ -177,7 +177,6 @@ export class ScrapeRunService {
       context,
       seenAt: startedAt,
       jobOffers: this.jobOffers,
-      prisma: this.prisma,
       runs: this.runs,
       tally,
     });
@@ -224,6 +223,7 @@ export class ScrapeRunService {
           found: result.found,
           inserted: result.inserted,
           updated: result.updated,
+          gone: result.gone,
           errors: result.errors,
           errorMessage: result.errorMessage,
         },
@@ -259,7 +259,6 @@ interface JobPipelineOptions {
   readonly context: SearchContext;
   readonly seenAt: Date;
   readonly jobOffers: JobOfferStore;
-  readonly prisma: PrismaService;
   readonly runs: ScrapeRunStore;
   readonly tally: RunTally;
 }
@@ -290,7 +289,14 @@ class JobPipeline {
     }
 
     if (needsDetail) {
-      const detailed = await this.withDetail(current, this.detailProvider);
+      let detailed: NormalizedJob | 'gone';
+      try {
+        detailed = await this.withDetail(current, this.detailProvider);
+      } catch (error) {
+        if (this.options.context.signal.aborted) throw error;
+        tally.error(`Could not store or read ${describe(current)}: ${messageOf(error)}`);
+        return;
+      }
       if (detailed === 'gone') {
         tally.gone += 1;
         return;
@@ -300,7 +306,7 @@ class JobPipeline {
       if (!filtered.accepted) {
         tally.rejected[filtered.reason] += 1;
         // Keep fetched detail for later runs and other profiles, without creating a match.
-        if (current.detailLevel === 'full') {
+        if (current.detailLevel === 'full' || current !== listing) {
           try {
             const { status } = await this.options.jobOffers.upsert(current, this.options.seenAt);
             tally[status] += 1;
@@ -341,60 +347,34 @@ class JobPipeline {
     provider: TwoPhaseJobProvider,
   ): Promise<NormalizedJob | 'gone'> {
     const { tally, context, jobOffers, seenAt } = this.options;
+    const stored = await jobOffers.findDetailState(listing.source, listing.externalId);
+    const unpublished = stored?.unpublishedAt != null;
+    if (!unpublished && stored?.detailFetchedAt != null) {
+      return {
+        ...listing,
+        description:
+          stored.description === null
+            ? listing.description
+            : { html: stored.description, text: null },
+        tags:
+          listing.tags.length > 0
+            ? listing.tags
+            : Array.isArray(stored.tags)
+              ? stored.tags.filter((tag): tag is string => typeof tag === 'string')
+              : [],
+        workMode: listing.workMode ?? stored.workMode,
+        locationRaw: listing.locationRaw ?? stored.locationRaw,
+        locations: listing.locations.length > 0 ? listing.locations : stored.locations,
+      };
+    }
+    if (this.detailRequestsStopped) {
+      return unpublished ? 'gone' : listing;
+    }
+    let result: Awaited<ReturnType<TwoPhaseJobProvider['fetchDetail']>>;
     try {
-      const stored = await this.options.prisma.jobOffer.findUnique({
-        where: { source_externalId: { source: listing.source, externalId: listing.externalId } },
-        include: { locations: true },
-      });
-      if (stored?.unpublishedAt != null) {
-        return 'gone';
-      }
-      if (stored?.detailFetchedAt != null) {
-        return {
-          ...listing,
-          description:
-            stored.description === null
-              ? listing.description
-              : { html: stored.description, text: null },
-          tags:
-            listing.tags.length > 0
-              ? listing.tags
-              : Array.isArray(stored.tags)
-                ? stored.tags.filter((tag): tag is string => typeof tag === 'string')
-                : [],
-          workMode: listing.workMode ?? stored.workMode,
-          locationRaw: listing.locationRaw ?? stored.locationRaw,
-          locations: listing.locations.length > 0 ? listing.locations : stored.locations,
-        };
-      }
-      if (this.detailRequestsStopped) {
-        return listing;
-      }
-      const result = await provider.fetchDetail(listing.externalId, context);
-      tally.detailsFetched += 1;
-      if (result.status === 'gone') {
-        if (stored === null) {
-          const { status } = await jobOffers.upsert(listing, seenAt);
-          tally[status] += 1;
-        }
-        if (await jobOffers.markUnpublished(listing.source, listing.externalId, seenAt)) {
-          tally.unpublished += 1;
-        }
-        return 'gone';
-      }
-      const detail = this.validate(result.job, 'detail');
-      if (detail === null) {
-        return listing;
-      }
-      if (detail.detailLevel !== 'full') {
-        tally.error(`Invalid detail ${describe(listing)}: fetchDetail() returned a listing.`);
-        return listing;
-      }
-      return mergeJobDetail(listing, { ...detail, detailLevel: 'full' });
+      result = await provider.fetchDetail(listing.externalId, context);
     } catch (error) {
-      if (context.signal.aborted) {
-        throw error;
-      }
+      if (context.signal.aborted) throw error;
       tally.error(`Could not fetch the detail of ${describe(listing)}: ${messageOf(error)}`);
       if (
         error instanceof JobProviderError &&
@@ -403,8 +383,26 @@ class JobPipeline {
         this.detailRequestsStopped = true;
         tally.note(`Detail fetches stopped for the rest of the run (${error.kind}).`);
       }
-      return listing;
+      return unpublished ? 'gone' : listing;
     }
+    tally.detailsFetched += 1;
+    if (result.status === 'gone') {
+      if (stored === null) {
+        const { status } = await jobOffers.insertUnpublished(listing, seenAt);
+        tally[status] += 1;
+        tally.unpublished += 1;
+      } else if (await jobOffers.markUnpublished(listing.source, listing.externalId, seenAt)) {
+        tally.unpublished += 1;
+      }
+      return 'gone';
+    }
+    const detail = this.validate(result.job, 'detail');
+    if (detail === null) return unpublished ? 'gone' : listing;
+    if (detail.detailLevel !== 'full') {
+      tally.error(`Invalid detail ${describe(listing)}: fetchDetail() returned a listing.`);
+      return unpublished ? 'gone' : listing;
+    }
+    return mergeJobDetail(listing, { ...detail, detailLevel: 'full' });
   }
 
   /** A job that breaks the contract counts as an error of the run instead of reaching the database. */

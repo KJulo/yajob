@@ -314,7 +314,7 @@ describe('JobOfferStore', () => {
 
       const listing = await store.upsert(fakeListing(job), T1);
       expect(listing.jobOffer.detailFetchedAt).toBeNull();
-      expect(await store.findDetailState('linkedin', '42')).toEqual({
+      expect(await store.findDetailState('linkedin', '42')).toMatchObject({
         id: listing.jobOffer.id,
         detailFetchedAt: null,
       });

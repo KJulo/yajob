@@ -193,6 +193,8 @@ model ScrapeRun {
   inserted     Int     @default(0)
   /// Postings already stored and refreshed.
   updated      Int     @default(0)
+  /// Postings confirmed or previously known to be gone.
+  gone         Int     @default(0)
   /// Requests or postings that failed.
   errors       Int     @default(0)
   /// Summary of the failure when `status` is `failed` or `partial`.

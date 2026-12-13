@@ -144,12 +144,15 @@ module, is the orchestrator the CLI and the scheduler call. For one search profi
 3. for each source, opens a `ScrapeRun`, reads the search with `consumeSearch()` and puts each job
    through contract validation and the profile's filters. For two-phase listings, include-keyword
    matching waits for the detail fetch; other available filters run first. Full detail is cached
-   even when the merged job is rejected, and accepted jobs receive a `JobOfferMatch`;
+   even when the merged job is rejected, and accepted jobs receive a `JobOfferMatch`. Deferring
+   include matching can require a detail request for every eligible listing, including listings
+   whose titles do not match; on rate-limited providers this can exhaust the request budget sooner;
 4. closes the run with its status and metrics (see
    [data-model.md](data-model.md#scrape-runs)) and returns a summary per source.
 
 The core filters are the keyword matcher (YAJ-13), the work modes, the age (`postedWithinDays`) and,
-when the source does not apply it on its side, the location (whole-phrase text match). A job whose
+when the source does not apply it on its side, the location (comma-separated whole-phrase matches
+within the same place). A job whose
 work mode, date or location is unknown is kept, and so is a remote job for the location filter:
 YaJob never drops a job for data its source does not publish.
 
@@ -157,8 +160,12 @@ Failures stay where they happen. A job that fails validation, its detail fetch o
 as an error of its run and the search goes on; a provider that throws or fails only fails its own
 run, and the next source still runs. A rate limit or block on `fetchDetail()` stops detail fetches
 for the rest of that run (matching listings are still stored). `fetchDetail()` answering `gone`
-stores the posting with `unpublishedAt`; subsequent runs count it as gone without fetching again. Aborting `signal` cuts the
+stores the posting with `unpublishedAt`; a later appearance in search triggers a detail recheck,
+allowing it to become published again. Aborting `signal` cuts the
 current run short (`partial`, or `failed` if nothing was found) and skips the remaining sources.
+
+The `inserted` and `updated` metrics count stored postings, including cached rejected and newly
+gone postings; `gone` counts postings confirmed or still known to be gone and is persisted on the run.
 
 Staleness (`staleAfterHours`) and ending matches after complete searches are not applied yet.
 

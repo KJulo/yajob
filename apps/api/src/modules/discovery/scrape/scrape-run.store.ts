@@ -9,6 +9,7 @@ export interface ScrapeRunMetrics {
   readonly found: number;
   readonly inserted: number;
   readonly updated: number;
+  readonly gone: number;
   readonly errors: number;
   readonly errorMessage: string | null;
 }

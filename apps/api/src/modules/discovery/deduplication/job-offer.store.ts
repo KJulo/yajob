@@ -202,13 +202,30 @@ export class JobOfferStore {
    * Where a stored posting stands, or `null` when `(source, externalId)` is not stored. The
    * orchestrator reads it to decide whether a listing still needs a detail fetch.
    */
-  async findDetailState(
-    source: string,
-    externalId: string,
-  ): Promise<{ readonly id: string; readonly detailFetchedAt: Date | null } | null> {
+  async findDetailState(source: string, externalId: string): Promise<StoredJobOffer | null> {
     return this.prisma.jobOffer.findUnique({
       where: { source_externalId: { source, externalId } },
-      select: { id: true, detailFetchedAt: true },
+      include: { locations: true },
+    });
+  }
+
+  /** Stores a newly observed gone posting atomically, without exposing a live row. */
+  async insertUnpublished(job: NormalizedJob, at: Date): Promise<UpsertJobOfferResult> {
+    return this.runSerializableTransaction(async (tx) => {
+      const existing = await tx.jobOffer.findUnique({
+        where: { source_externalId: { source: job.source, externalId: job.externalId } },
+        include: { locations: true },
+      });
+      const result =
+        existing === null
+          ? await this.insertOffer(tx, job, at)
+          : { status: 'updated' as const, jobOffer: existing };
+      const jobOffer = await tx.jobOffer.update({
+        where: { id: result.jobOffer.id },
+        data: { unpublishedAt: existing?.unpublishedAt ?? at },
+        include: { locations: true },
+      });
+      return { status: result.status, jobOffer };
     });
   }
 
