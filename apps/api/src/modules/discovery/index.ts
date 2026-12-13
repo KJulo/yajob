@@ -17,6 +17,13 @@ export {
   normalizeJobLocation,
   normalizeJobTitle,
 } from './deduplication/normalize.js';
+// Stored job offer queries for the CLI and API.
+export {
+  type JobOfferQueryFilter,
+  type JobOfferQueryResult,
+  JobOfferQueryService,
+  type QueriedJobOffer,
+} from './offers/job-offer-query.service.js';
 // The job provider contract: implemented by source modules, used by the CLI and the orchestrator.
 export { consumeSearch } from './providers/consume-search.js';
 export {

@@ -22,9 +22,11 @@ root (or from `apps/api`):
 
 ```sh
 pnpm build
-pnpm yajob --help          # list the commands
-pnpm yajob help <command>  # one command's options
-pnpm yajob sources         # job sources and whether they are enabled
+pnpm yajob --help                             # list the commands
+pnpm yajob help <command>                     # one command's options
+pnpm yajob sources                            # job sources and whether they are enabled
+pnpm yajob list --since 7d --keyword react    # list stored offers as a table
+pnpm yajob export --format csv --out jobs.csv # export stored offers to CSV or JSON
 ```
 
 `pnpm yajob` runs the compiled `dist/cli.js`, so rebuild after changing the code. The package also
@@ -37,6 +39,31 @@ declares it as its `yajob` binary.
   `yajob: <message>` line.
 - **Configuration.** The same variables as the API (see [Configuration](#configuration)), including
   `DATABASE_URL` and `ENABLED_JOB_SOURCES`.
+
+### Listing and exporting offers
+
+Both `yajob list` and `yajob export` sort newest first (`firstSeenAt` descending) and hide
+cross-source duplicates (`duplicateOfId != null`) and unpublished offers (`unpublishedAt != null`)
+by default; pass `--all` to include them.
+
+```sh
+pnpm yajob list [--source a,b] [--since 7d] [--keyword text] [--new] [--limit 50] [--all]
+pnpm yajob export --format csv|json [--out file] [--source a,b] [--since 7d] [--keyword text] [--new] [--limit n] [--all]
+```
+
+- `--source`: comma-separated or repeatable registered source ids (for example `getonbrd,linkedin`).
+- `--since`: offers first seen within a duration (`30m`, `24h`, `7d`, `2w`).
+- `--keyword`: repeatable or comma-separated case- and accent-insensitive filter matched against
+  title, company or tags (an offer matches if any keyword matches).
+- `--new`: offers first seen in the most recent `ScrapeRun` of their source
+  (`firstSeenAt >= max(ScrapeRun.startedAt)` per source; sources with no runs match nothing).
+- `--limit`: positive integer (`list` defaults to `50` and prints a `Showing N of M offers` notice
+  on stderr when truncated; `export` has no limit by default).
+- `export --format csv`: RFC 4180 CSV with CRLF line endings, a leading UTF-8 BOM (`\uFEFF`) so
+  Excel and Google Sheets open accented text cleanly, and formula-injection guarding (`'` prefix on
+  cells starting with `=`, `+`, `-`, `@`, tab or CR). `export --format json` writes a pretty-printed
+  UTF-8 JSON array without a BOM, with ISO-8601 dates. Without `--out`, output goes to stdout; with
+  `--out`, the parent directory must exist and a summary line is written to stderr.
 
 ### Adding a command
 

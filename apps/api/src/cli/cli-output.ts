@@ -29,6 +29,11 @@ export class CliOutput {
     this.streams.out(`${text}\n`);
   }
 
+  /** Writes raw text to stdout without adding a newline (e.g. CSV or JSON export). */
+  write(text: string): void {
+    this.streams.out(text);
+  }
+
   /** Prints one line of diagnostics (a warning, a notice) to stderr. */
   warn(text: string): void {
     this.streams.err(`${text}\n`);

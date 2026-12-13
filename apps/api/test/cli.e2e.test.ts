@@ -59,7 +59,14 @@ describe('yajob --help', () => {
     expect(stdout).toContain('Run "yajob help <command>"');
   });
 
-  it.each([['--help'], ['help', 'sources'], ['sources', '--help'], ['--version']])(
+  it.each([
+    ['--help'],
+    ['help', 'sources'],
+    ['sources', '--help'],
+    ['list', '--help'],
+    ['export', '--help'],
+    ['--version'],
+  ])(
     'serves %s without validating configuration or connecting to the database',
     async (...args) => {
       process.env.PORT = 'abc';
@@ -78,7 +85,7 @@ describe('yajob --help', () => {
     const commandNames = [...stdout.matchAll(/^ {2}([a-z][\w-]*)\b/gm)].map((match) => match[1]);
 
     // One `@Command()` per command module, plus commander's own `help`.
-    expect(commandNames).toEqual(expect.arrayContaining(['help', 'sources']));
+    expect(commandNames).toEqual(expect.arrayContaining(['export', 'help', 'list', 'sources']));
     expect(commandNames).toHaveLength(CLI_COMMAND_MODULES.length + 1);
   });
 
