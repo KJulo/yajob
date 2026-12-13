@@ -167,6 +167,18 @@ describe('ScrapeRunService', () => {
     expect(result.runs[0]?.status).toBe('succeeded');
   });
 
+  it('skips repair when already aborted', async () => {
+    const service = await boot([fakeProvider({ source: 'one' })]);
+    const store = moduleRef?.get(JobOfferStore);
+    if (store === undefined) throw new Error('Missing store');
+    const repair = vi.spyOn(store, 'repairUnpublishedRoots');
+    const controller = new AbortController();
+    controller.abort();
+    const result = await service.scrape(profileId, { signal: controller.signal });
+    expect(repair).not.toHaveBeenCalled();
+    expect(result.runs).toEqual([]);
+  });
+
   it('passes the expanded profile query to every provider', async () => {
     const provider = fakeProvider({ source: 'one' });
     const service = await boot([provider]);

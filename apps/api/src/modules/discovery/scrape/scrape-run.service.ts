@@ -87,6 +87,7 @@ const MAX_ERROR_MESSAGE_LENGTH = 2000;
  * The scrape orchestrator. Given a search profile and the sources to use, it runs each source in
  * turn, recording one `ScrapeRun` per source:
  *
+ * Before starting sources, repairs legacy groups linked to unpublished roots.
  * 1. opens the run (`running`);
  * 2. reads the provider's search with `consumeSearch()`; each normalized job is validated, goes
  *    through the profile's filters (keywords, work mode, location, age), gets its detail fetched
@@ -97,8 +98,8 @@ const MAX_ERROR_MESSAGE_LENGTH = 2000;
  * Failures are isolated: a failing job only counts as an error of its run, and a failing source
  * only fails its own run, so the other sources still run. A partial search only adds and refreshes
  * the jobs it yielded; nothing here ends a match or unpublishes a job the search did not return
- * (see docs/job-providers.md). Sources run one after another, so the cross-source canonical row
- * (earliest `firstSeenAt`) is deterministic.
+ * (see docs/job-providers.md). The canonical row is the earliest live posting and can change when
+ * a posting goes or comes back; ties are resolved deterministically by id.
  */
 @Injectable()
 export class ScrapeRunService {
@@ -124,12 +125,14 @@ export class ScrapeRunService {
         : [...new Set(options.sources)].map((source) => this.registry.resolve(source));
     const signal = options.signal ?? new AbortController().signal;
 
-    try {
-      const repaired = await this.jobOffers.repairUnpublishedRoots();
-      if (repaired > 0)
-        this.logger.log(`Repaired ${String(repaired)} duplicate groups with unpublished roots`);
-    } catch (error) {
-      this.logger.warn(`Could not repair duplicate groups: ${messageOf(error)}`);
+    if (!signal.aborted) {
+      try {
+        const repaired = await this.jobOffers.repairUnpublishedRoots(signal);
+        if (repaired > 0)
+          this.logger.log(`Repaired ${String(repaired)} duplicate groups with unpublished roots`);
+      } catch (error) {
+        this.logger.warn(`Could not repair duplicate groups: ${messageOf(error)}`);
+      }
     }
 
     const results: SourceRunResult[] = [];

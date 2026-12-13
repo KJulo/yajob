@@ -240,22 +240,34 @@ export class JobOfferStore {
   }
 
   /** Repairs legacy groups with live postings linked to unpublished roots. */
-  async repairUnpublishedRoots(): Promise<number> {
-    const roots = await this.prisma.jobOffer.findMany({
+  async repairUnpublishedRoots(signal?: AbortSignal): Promise<number> {
+    if (signal?.aborted) return 0;
+    const candidates = await this.prisma.jobOffer.findMany({
       where: {
-        unpublishedAt: { not: null },
         fingerprint: { not: null },
-        duplicates: { some: { unpublishedAt: null } },
+        duplicateOf: { unpublishedAt: { not: null } },
       },
       select: { fingerprint: true },
+      distinct: ['fingerprint'],
     });
-    const fingerprints = new Set(
-      roots.flatMap(({ fingerprint }) => (fingerprint === null ? [] : [fingerprint])),
+    const fingerprints = candidates.flatMap(({ fingerprint }) =>
+      fingerprint === null ? [] : [fingerprint],
     );
-    for (const fingerprint of fingerprints) {
-      await this.reconcileGroup(fingerprint);
+    if (fingerprints.length === 0 || signal?.aborted) return 0;
+    const liveGroups = await this.prisma.jobOffer.findMany({
+      where: { fingerprint: { in: fingerprints }, unpublishedAt: null },
+      select: { fingerprint: true },
+      distinct: ['fingerprint'],
+    });
+    let repaired = 0;
+    for (const { fingerprint } of liveGroups) {
+      if (signal?.aborted) break;
+      if (fingerprint !== null) {
+        await this.reconcileGroup(fingerprint);
+        repaired++;
+      }
     }
-    return fingerprints.size;
+    return repaired;
   }
 
   /**

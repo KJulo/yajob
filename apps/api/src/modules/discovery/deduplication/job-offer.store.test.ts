@@ -1,6 +1,6 @@
 import { Test, type TestingModule } from '@nestjs/testing';
 import { type FullJob, jobSource, type NormalizedJob, type SearchQuery } from '@yajob/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestDatabase, type TestDatabase } from '../../../../test/database.js';
 import {
@@ -503,6 +503,42 @@ describe('JobOfferStore', () => {
       expect(links.get(live.jobOffer.id)).toBeNull();
       expect(links.get(goneA.jobOffer.id)).toBeNull();
       expect(links.get(goneB.jobOffer.id)).toBe(goneA.jobOffer.id);
+    });
+
+    it('repairs a gone root with a live same-source member and a gone duplicate', async () => {
+      const root = await store.upsert(fakeJob('getonbrd', { externalId: 'a' }), T1);
+      const live = await store.upsert(fakeJob('getonbrd', { externalId: 'b' }), T2);
+      const gone = await store.upsert(fakeJob('linkedin', { externalId: 'c' }), T3);
+      await database.prisma.jobOffer.updateMany({
+        where: { id: { in: [root.jobOffer.id, gone.jobOffer.id] } },
+        data: { unpublishedAt: T4 },
+      });
+
+      expect(await store.repairUnpublishedRoots()).toBe(1);
+      const rows = await database.prisma.jobOffer.findMany({ orderBy: { firstSeenAt: 'asc' } });
+      expect(rows.map((row) => row.duplicateOfId)).toEqual([null, null, live.jobOffer.id]);
+      expect(await store.repairUnpublishedRoots()).toBe(0);
+    });
+
+    it('stops repairing between fingerprint groups when aborted', async () => {
+      for (const title of ['First title', 'Second title']) {
+        const root = await store.upsert(fakeJob('getonbrd', { externalId: title, title }), T1);
+        await store.upsert(fakeJob('linkedin', { externalId: title, title }), T2);
+        await database.prisma.jobOffer.update({
+          where: { id: root.jobOffer.id },
+          data: { unpublishedAt: T3 },
+        });
+      }
+      const controller = new AbortController();
+      const reconcile = store.reconcileGroup.bind(store);
+      const spy = vi.spyOn(store, 'reconcileGroup').mockImplementation(async (fingerprint, tx) => {
+        await reconcile(fingerprint, tx);
+        controller.abort();
+      });
+      expect(await store.repairUnpublishedRoots(controller.signal)).toBe(1);
+      expect(spy).toHaveBeenCalledTimes(1);
+      spy.mockRestore();
+      expect(await store.repairUnpublishedRoots()).toBe(1);
     });
 
     it('excludes an unpublished same-source row from canonical offers', async () => {
