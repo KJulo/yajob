@@ -82,11 +82,16 @@ export interface SourceRunResult {
   readonly detailsFetched: number;
   /** Stored postings the source confirmed as gone (`JobOffer.unpublishedAt` set). */
   readonly unpublished: number;
-  /** Postings known to be gone, including those already unpublished. */
+  /** Postings confirmed gone on this run or already unpublished within their 24-hour cooldown. */
   readonly gone: number;
+  /** Distinct previously-unpublished postings past cooldown skipped when detail requests were disabled or stopped. */
+  readonly unrecheckedUnpublished: number;
   /** Requests or postings that failed. */
   readonly errors: number;
+  /** Summary of problems or early stops persisted to `ScrapeRun.errorMessage` (`null` on `succeeded` runs). */
   readonly errorMessage: string | null;
+  /** Informational run note not persisted to `ScrapeRun.errorMessage` (for example, when detail fetching is disabled). */
+  readonly note: string | null;
 }
 
 export interface ScrapeResult {
@@ -440,6 +445,9 @@ export class ScrapeRunService {
     this.logger.log(
       `Scrape run of "${source}" for profile "${profile.name}": ${result.status}, found ${String(result.found)}, matched ${String(result.matched)}, inserted ${String(result.inserted)}, updated ${String(result.updated)}, errors ${String(result.errors)}`,
     );
+    if (result.note !== null) {
+      this.logger.log(`Scrape run of "${source}" for profile "${profile.name}": ${result.note}`);
+    }
     return result;
   }
 
@@ -617,7 +625,7 @@ class JobPipeline {
     }
     if (this.detailRequestsStopped) {
       if (!unpublished) return fallback;
-      tally.unrecheckedUnpublished += 1;
+      tally.unrecheckedUnpublished.add(listing.externalId);
       return 'unknown';
     }
     let result: Awaited<ReturnType<TwoPhaseJobProvider['fetchDetail']>>;
@@ -688,7 +696,7 @@ class RunTally {
   unpublished = 0;
   gone = 0;
   errors = 0;
-  unrecheckedUnpublished = 0;
+  readonly unrecheckedUnpublished = new Set<string>();
   detailsDisabled = false;
   readonly rejected: Record<JobRejection, number> = {
     keywords: 0,
@@ -734,16 +742,21 @@ class RunTally {
       detailsFetched: this.detailsFetched,
       unpublished: this.unpublished,
       gone: this.gone,
+      unrecheckedUnpublished: this.unrecheckedUnpublished.size,
       errors: this.errors,
-      errorMessage: this.errorMessage(),
+      errorMessage: status === 'succeeded' ? null : this.errorMessage(),
+      note: this.noteMessage(),
     };
   }
 
   private errorMessage(): string | null {
     const recheckNote =
-      this.unrecheckedUnpublished === 0
-        ? ''
-        : `${String(this.unrecheckedUnpublished)} previously-unpublished postings could not be rechecked; ${this.detailsDisabled ? 'run without --no-details' : 'try again later after the rate limit or block'}.`;
+      !this.detailsDisabled && this.unrecheckedUnpublished.size > 0
+        ? formatUnrecheckedUnpublished(
+            this.unrecheckedUnpublished.size,
+            'try again later after the rate limit or block',
+          )
+        : '';
     if (this.messages.length === 0 && !recheckNote) {
       return null;
     }
@@ -753,6 +766,20 @@ class RunTally {
       ? `${message.slice(0, MAX_ERROR_MESSAGE_LENGTH - 1)}…`
       : message;
   }
+
+  private noteMessage(): string | null {
+    if (!this.detailsDisabled || this.unrecheckedUnpublished.size === 0) {
+      return null;
+    }
+    return formatUnrecheckedUnpublished(
+      this.unrecheckedUnpublished.size,
+      'detail fetching is disabled',
+    );
+  }
+}
+
+function formatUnrecheckedUnpublished(count: number, reason: string): string {
+  return `${String(count)} previously-unpublished ${count === 1 ? 'posting' : 'postings'} could not be rechecked; ${reason}.`;
 }
 
 function sameProfileCriteria(stored: ParsedSearchProfile, effective: ParsedSearchProfile): boolean {

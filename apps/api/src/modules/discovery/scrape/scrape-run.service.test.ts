@@ -1228,7 +1228,7 @@ describe('ScrapeRunService', () => {
     const third = fakeJob('two', { externalId: 'c' });
     const provider = fakeProvider({
       source: 'two',
-      jobs: [fakeListing(first), fakeListing(second), fakeListing(third)],
+      jobs: [fakeListing(first), fakeListing(second), fakeListing(second), fakeListing(third)],
       detailErrors: { a: new JobProviderError(jobSource('two'), 'rate_limited', 'HTTP 429') },
     });
     const service = await boot([provider]);
@@ -1237,14 +1237,84 @@ describe('ScrapeRunService', () => {
     await store.insertUnpublished(fakeListing(second), new Date(0));
     await store.insertUnpublished(fakeListing(third), new Date(0));
     const [run] = (await service.scrape(profileId)).runs;
-    expect(run).toMatchObject({ found: 3, errors: 1, gone: 0, matched: 1, updated: 0 });
+    expect(run).toMatchObject({
+      found: 4,
+      errors: 1,
+      gone: 0,
+      unrecheckedUnpublished: 2,
+      matched: 1,
+      updated: 0,
+      note: null,
+    });
     expect(run?.errorMessage).toContain(
-      '2 previously-unpublished postings could not be rechecked; try again later',
+      '2 previously-unpublished postings could not be rechecked; try again later after the rate limit or block.',
     );
     expect(
       (await prisma.jobOffer.findFirstOrThrow({ where: { externalId: 'b' } })).unpublishedAt,
     ).not.toBeNull();
     expect(provider.detailRequests).toEqual(['a']);
+  });
+
+  it('deduplicates and singularizes unrechecked unpublished postings without persisting errorMessage on succeeded runs', async () => {
+    const job = fakeJob('two', { externalId: 'dup-id' });
+    const provider = fakeProvider({
+      source: 'two',
+      jobs: [fakeListing(job), fakeListing(job)],
+    });
+    const service = await boot([provider]);
+    const store = moduleRef?.get(JobOfferStore);
+    if (store === undefined) throw new Error('not booted');
+    await store.insertUnpublished(fakeListing(job), new Date(0));
+    const logSpy = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+    const [run] = (await service.scrape(profileId, { fetchDetails: false })).runs;
+
+    expect(run).toMatchObject({
+      status: 'succeeded',
+      found: 2,
+      gone: 0,
+      unrecheckedUnpublished: 1,
+      matched: 0,
+      errors: 0,
+      errorMessage: null,
+      note: '1 previously-unpublished posting could not be rechecked; detail fetching is disabled.',
+    });
+    expect(run?.note).not.toContain('--no-details');
+    expect((await prisma.scrapeRun.findFirstOrThrow()).errorMessage).toBeNull();
+    expect(logSpy).toHaveBeenCalledWith(
+      expect.stringContaining(
+        '1 previously-unpublished posting could not be rechecked; detail fetching is disabled.',
+      ),
+    );
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('keeps disabled-detail recheck note separate from partial-run errorMessage', async () => {
+    const first = fakeJob('two', { externalId: 'a' });
+    const second = fakeJob('two', { externalId: 'b' });
+    const provider = fakeProvider({
+      source: 'two',
+      jobs: [fakeListing(first), fakeListing(second), fakeListing(second)],
+      end: searchStopped('budget'),
+    });
+    const service = await boot([provider]);
+    const store = moduleRef?.get(JobOfferStore);
+    if (store === undefined) throw new Error('not booted');
+    await store.insertUnpublished(fakeListing(first), new Date(0));
+    await store.insertUnpublished(fakeListing(second), new Date(0));
+
+    const [run] = (await service.scrape(profileId, { fetchDetails: false })).runs;
+
+    expect(run).toMatchObject({
+      status: 'partial',
+      unrecheckedUnpublished: 2,
+      errorMessage: 'Stopped early: the source request budget ran out.',
+      note: '2 previously-unpublished postings could not be rechecked; detail fetching is disabled.',
+    });
+    expect((await prisma.scrapeRun.findFirstOrThrow()).errorMessage).toBe(
+      'Stopped early: the source request budget ran out.',
+    );
   });
 
   it('refreshes a stored listing rejected after a detail request fails', async () => {

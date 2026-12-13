@@ -206,8 +206,13 @@ export class ScrapeCommand extends CommandRunner {
       ['TOTAL', '', ...totals],
     ]))
       this.output.line(line);
-    for (const run of runs)
+    for (const run of runs) {
       if (run.errorMessage !== null) this.output.warn(`${run.source}: ${run.errorMessage}`);
+      if (run.note !== null) {
+        const hint = options.details === false ? ' Run without --no-details to recheck.' : '';
+        this.output.warn(`${run.source}: ${run.note}${hint}`);
+      }
+    }
     const interrupted =
       controller.signal.aborted &&
       (runs.length < sources.length ||
