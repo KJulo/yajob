@@ -61,6 +61,7 @@ export {
   type JobRejection,
 } from './scrape/job-filter.js';
 export {
+  InvalidScrapeOverridesError,
   type ScrapeOptions,
   type ScrapeResult,
   ScrapeRunService,

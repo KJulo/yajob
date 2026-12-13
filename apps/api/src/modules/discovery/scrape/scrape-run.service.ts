@@ -9,6 +9,7 @@ import {
 
 import { PrismaService, type ScrapeRunStatus } from '../../../database/index.js';
 import { JobOfferStore } from '../deduplication/job-offer.store.js';
+import { overlappingKeywords } from '../profiles/search-profile.service.js';
 import { consumeSearch } from '../providers/consume-search.js';
 import {
   isTwoPhaseProvider,
@@ -66,6 +67,8 @@ export interface SourceRunResult {
   readonly inserted: number;
   /** Postings already stored and refreshed. */
   readonly updated: number;
+  /** Postings of this run that duplicate another source's posting (hidden in views that hide
+   * duplicates), counted on every run that sees them. */
   readonly duplicates: number;
   /** `fetchDetail()` calls that answered (found or gone). */
   readonly detailsFetched: number;
@@ -84,6 +87,11 @@ export interface ScrapeResult {
   readonly query: SearchQuery;
   /** One entry per source that started, in run order. */
   readonly runs: readonly SourceRunResult[];
+}
+
+/** Invalid run-only filter overrides. */
+export class InvalidScrapeOverridesError extends Error {
+  override readonly name = 'InvalidScrapeOverridesError';
 }
 
 /** Minimum time between definitive checks of an unpublished posting. */
@@ -120,13 +128,39 @@ export class ScrapeRunService {
     private readonly runs: ScrapeRunStore,
   ) {}
 
-  async scrape(searchProfileId: string, options: ScrapeOptions = {}): Promise<ScrapeResult> {
+  /** Resolve the normalized profile and query used by a scrape. */
+  async resolveQuery(
+    searchProfileId: string,
+    overrides: ScrapeOptions['overrides'] = {},
+  ): Promise<{ profile: ParsedSearchProfile; query: SearchQuery }> {
     const row = await this.prisma.searchProfile.findUnique({ where: { id: searchProfileId } });
-    if (row === null) {
-      throw new SearchProfileNotFoundError(searchProfileId);
+    if (row === null) throw new SearchProfileNotFoundError(searchProfileId);
+    const stored = parseSearchProfile(row);
+    const includeKeywords = overrides.includeKeywords?.map((word) => word.trim()).filter(Boolean);
+    if (includeKeywords?.length === 0) {
+      throw new InvalidScrapeOverridesError('Include overrides need at least one keyword.');
     }
-    const profile = { ...parseSearchProfile(row), ...options.overrides };
-    const query = buildSearchQuery(profile, options.overrides?.postedWithinDays ?? null);
+    if (includeKeywords !== undefined) {
+      const both = overlappingKeywords(includeKeywords, stored.excludeKeywords);
+      if (both.length > 0)
+        throw new InvalidScrapeOverridesError(
+          `A keyword cannot be both searched for and excluded: ${both.join(', ')}.`,
+        );
+    }
+    const location = overrides.location?.trim();
+    const profile: ParsedSearchProfile = {
+      ...stored,
+      ...(includeKeywords !== undefined && { includeKeywords }),
+      ...(overrides.location !== undefined && {
+        location: location === '' ? null : (location ?? null),
+      }),
+      ...(overrides.workModes !== undefined && { workModes: overrides.workModes }),
+    };
+    return { profile, query: buildSearchQuery(profile, overrides.postedWithinDays ?? null) };
+  }
+
+  async scrape(searchProfileId: string, options: ScrapeOptions = {}): Promise<ScrapeResult> {
+    const { profile, query } = await this.resolveQuery(searchProfileId, options.overrides);
     const providers =
       options.sources === undefined
         ? this.registry.enabledProviders()

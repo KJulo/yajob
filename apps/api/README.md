@@ -56,10 +56,14 @@ pnpm yajob scrape --profile Frontend --source linkedin,getonbrd --keywords "full
 With one saved profile it is selected automatically; with several, choose one with `--profile`.
 Without `--source`, all enabled sources run. See `yajob sources` and `ENABLED_JOB_SOURCES` to
 configure restricted sources. Overrides apply only to this run; exclude keywords stay in effect.
-Durations use minutes, hours, days or weeks (for example `30m`, `24h`, `7d`, `2w`).
+Durations use minutes, hours, days or weeks, with a minimum of `24h`; durations that are not a
+whole number of days round up with a notice (for example `36h` becomes 2 days).
 Without `--with-details`, two-phase listings are stored and filtered using listing data only:
 the keyword filter sees only the listing and gone postings are not detected. The summary reports
-counts per source and in total; a failed source or no runs exits with code 1.
+counts per source and in total. DUPLICATES counts postings of this run that duplicate another
+source's posting (hidden in views that hide duplicates), counted on every run that sees them.
+A failed source or no runs exits with code 1; interrupting a scrape exits with code 130 after
+printing its summary.
 
 `pnpm yajob` runs the compiled `dist/cli.js`, so rebuild after changing the code. The package also
 declares it as its `yajob` binary.

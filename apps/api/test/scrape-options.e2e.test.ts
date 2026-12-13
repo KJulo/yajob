@@ -60,8 +60,8 @@ describe('scrape options', () => {
       const result = await app.get(ScrapeRunService).scrape(profile.id, {
         sources: ['fake-options'],
         overrides: {
-          includeKeywords: ['Backend'],
-          location: 'Chile',
+          includeKeywords: ['  Backend  ', '  '],
+          location: '  Chile  ',
           workModes: ['remote'],
           postedWithinDays: 1,
         },
@@ -122,9 +122,49 @@ describe('scrape options', () => {
         .scrape(profile.id, { sources: ['fake-first', 'fake-second'], fetchDetails: false });
       expect(detail).not.toHaveBeenCalled();
       expect(result.runs.map((run) => run.duplicates)).toEqual([0, 1]);
+      const again = await app
+        .get(ScrapeRunService)
+        .scrape(profile.id, { sources: ['fake-first', 'fake-second'], fetchDetails: false });
+      expect(again.runs.map((run) => [run.updated, run.duplicates])).toEqual([
+        [1, 0],
+        [1, 1],
+      ]);
       expect(
         (await db.prisma.jobOffer.findFirst({ where: { source: 'fake-second' } }))?.detailFetchedAt,
       ).toBeNull();
+    } finally {
+      await app.close();
+      await db.cleanup();
+    }
+  });
+  it('normalizes blank locations and rejects empty and overlapping keyword overrides', async () => {
+    const db = await createTestDatabase();
+    process.env.DATABASE_URL = db.url;
+    const module = await Test.createTestingModule({
+      imports: [CoreModule.forRoot({ logDestination: 'stderr' })],
+    }).compile();
+    const app = module.createNestApplication({ logger: false });
+    try {
+      await app.init();
+      const profile = await db.prisma.searchProfile.create({
+        data: {
+          name: 'Test',
+          includeKeywords: ['Backend'],
+          excludeKeywords: ['Full Stack Developer'],
+          location: 'Chile',
+          workModes: [],
+        },
+      });
+      const scraper = app.get(ScrapeRunService);
+      expect(
+        (await scraper.resolveQuery(profile.id, { location: '   ' })).query.location,
+      ).toBeNull();
+      await expect(
+        scraper.resolveQuery(profile.id, { includeKeywords: [' ', ''] }),
+      ).rejects.toThrow('at least one keyword');
+      await expect(
+        scraper.resolveQuery(profile.id, { includeKeywords: [' Fullstack Developer '] }),
+      ).rejects.toThrow('Full Stack Developer');
     } finally {
       await app.close();
       await db.cleanup();

@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ScrapeCommand } from '../src/cli/commands/scrape/scrape.command.js';
+import { ScrapeCommand, ScrapeSignals } from '../src/cli/commands/scrape/scrape.command.js';
 import { runCli } from '../src/cli/run-cli.js';
 import { DiscoveryModule } from '../src/modules/discovery/index.js';
 import { createTestDatabase, type TestDatabase } from './database.js';
@@ -20,7 +20,7 @@ const beta = fakeJob('fake-beta', { published: null });
     FakeJobSourceModule.register({ source: 'fake-down', jobs: [], end: new Error('offline') }),
     FakeJobSourceModule.register({ source: 'fake-disabled', restrictionNotice: 'Restricted' }),
   ],
-  providers: [ScrapeCommand],
+  providers: [ScrapeCommand, ScrapeSignals],
 })
 class TestCommandModule {}
 
@@ -108,8 +108,78 @@ describe('yajob scrape', () => {
       postedWithinDays: 1,
     });
     expect(search.mock.calls[0]?.[0].keywords).toContain('frontend');
+    const query = search.mock.calls[0]?.[0];
+    if (query === undefined) throw new Error('Provider did not receive a query');
+    expect(result.stderr).toContain(
+      `Filters: keywords ${query.keywords.join(', ')}; exclude none; location ${query.location ?? 'any'}; work modes ${query.workModes.join(', ')}; posted within ${String(query.postedWithinDays)} days`,
+    );
     expect(detail).not.toHaveBeenCalled();
     expect((await db.prisma.jobOffer.findFirst())?.detailFetchedAt).toBeNull();
+  });
+  it.each([
+    ['24h', 1],
+    ['36h', 2],
+    ['7d', 7],
+  ] as const)('handles --since %s as %i days', async (since, days) => {
+    await profile();
+    const search = vi.spyOn(FakeJobProvider.prototype, 'search');
+    const result = await cli('scrape', '--source', 'fake-alpha', '--since', since);
+    expect(result.exitCode).toBe(0);
+    expect(search.mock.calls[0]?.[0].postedWithinDays).toBe(days);
+    if (since === '36h') expect(result.stderr).toContain('--since 36h rounded up to 2 days');
+    else expect(result.stderr).not.toContain('rounded up');
+  });
+  it('rejects sub-day durations and empty keyword lists', async () => {
+    await profile();
+    const short = await cli('scrape', '--source', 'fake-alpha', '--since', '30m');
+    expect(short.exitCode).toBe(1);
+    expect(short.stderr).toContain('--since must be at least 24h: sources filter by whole days');
+    for (const keywords of ['', ',']) {
+      const result = await cli('scrape', '--source', 'fake-alpha', '--keywords', keywords);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain('--keywords needs at least one keyword');
+    }
+  });
+  it('prints the summary and exits 130 on interruption', async () => {
+    await profile();
+    let interrupt: (() => void) | undefined;
+    const cleanup = vi.fn();
+    vi.spyOn(ScrapeSignals.prototype, 'listen').mockImplementation((handler) => {
+      interrupt = handler;
+      return cleanup;
+    });
+    vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(async function* () {
+      await Promise.resolve();
+      interrupt?.();
+      yield alpha;
+      return { complete: true };
+    });
+    const result = await cli('scrape', '--source', 'fake-alpha');
+    expect(result.exitCode).toBe(130);
+    expect(result.stdout).toContain('TOTAL');
+    expect(result.stderr).toContain('Interrupted:');
+    expect(cleanup).toHaveBeenCalledOnce();
+  });
+  it('maps overlapping keyword overrides to a clean error', async () => {
+    await db.prisma.searchProfile.create({
+      data: {
+        name: 'Backend',
+        includeKeywords: ['Backend'],
+        excludeKeywords: ['Full Stack Developer'],
+        location: null,
+        workModes: [],
+      },
+    });
+    const result = await cli(
+      'scrape',
+      '--source',
+      'fake-alpha',
+      '--keywords',
+      'Fullstack Developer',
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('cannot be both searched for and excluded');
+    expect(result.stderr).not.toContain('\n    at ');
   });
   it('reports invalid sources and failed runs', async () => {
     await profile();

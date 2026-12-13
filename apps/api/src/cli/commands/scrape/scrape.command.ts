@@ -1,6 +1,7 @@
+import { Injectable } from '@nestjs/common';
 import { Command, CommandRunner, Option } from 'nest-commander';
 import {
-  buildSearchQuery,
+  InvalidScrapeOverridesError,
   JobProviderRegistry,
   JobSourceDisabledError,
   ScrapeRunService,
@@ -21,8 +22,19 @@ interface Options {
   keywords?: string[];
   location?: string;
   remote?: boolean;
-  since?: number;
+  since?: string;
   withDetails?: boolean;
+}
+
+/** Installs an interrupt handler for the lifetime of a scrape. */
+@Injectable()
+export class ScrapeSignals {
+  listen(handler: () => void): () => void {
+    process.on('SIGINT', handler);
+    return () => {
+      process.removeListener('SIGINT', handler);
+    };
+  }
 }
 
 @Command({ name: 'scrape', description: 'Search enabled job sources with a profile' })
@@ -32,6 +44,7 @@ export class ScrapeCommand extends CommandRunner {
     private readonly registry: JobProviderRegistry,
     private readonly scraper: ScrapeRunService,
     private readonly output: CliOutput,
+    private readonly signals: ScrapeSignals,
   ) {
     super();
   }
@@ -49,18 +62,27 @@ export class ScrapeCommand extends CommandRunner {
       options.profile === undefined && first?.ok
         ? first.profile
         : await this.profiles.find(options.profile ?? (first && !first.ok ? first.id : ''));
+    if (options.keywords?.length === 0) throw new CliError('--keywords needs at least one keyword');
+    const since = options.since === undefined ? undefined : parseDuration(options.since);
+    if (since !== undefined && since < 86_400_000)
+      throw new CliError('--since must be at least 24h: sources filter by whole days');
+    const days = since === undefined ? undefined : Math.ceil(since / 86_400_000);
+    if (since !== undefined && since % 86_400_000 !== 0)
+      this.output.warn(`--since ${options.since ?? ''} rounded up to ${String(days)} days`);
     const overrides: NonNullable<ScrapeOptions['overrides']> = {
       ...(options.keywords !== undefined && { includeKeywords: options.keywords }),
       ...(options.location !== undefined && { location: options.location }),
       ...(options.remote && { workModes: ['remote'] }),
-      ...(options.since !== undefined && {
-        postedWithinDays: Math.max(1, Math.ceil(options.since / 86_400_000)),
-      }),
+      ...(days !== undefined && { postedWithinDays: days }),
     };
-    const query = buildSearchQuery(
-      { ...profile, ...overrides },
-      overrides.postedWithinDays ?? null,
-    );
+    let resolved: Awaited<ReturnType<ScrapeRunService['resolveQuery']>>;
+    try {
+      resolved = await this.scraper.resolveQuery(profile.id, overrides);
+    } catch (error) {
+      if (error instanceof InvalidScrapeOverridesError) throw new CliError(error.message);
+      throw error;
+    }
+    const { query } = resolved;
     let sources: string[];
     try {
       sources =
@@ -79,13 +101,13 @@ export class ScrapeCommand extends CommandRunner {
     );
     this.output.warn(`Sources: ${sources.join(', ') || 'none'}`);
     this.output.warn(
-      `Filters: keywords ${query.keywords.join(', ')}; exclude ${profile.excludeKeywords.join(', ') || 'none'}; location ${query.location ?? 'any'}; work modes ${query.workModes.join(', ') || 'any'}; posted within ${query.postedWithinDays === null ? 'any time' : `${String(query.postedWithinDays)} days`}`,
+      `Filters: keywords ${query.keywords.join(', ')}; exclude ${resolved.profile.excludeKeywords.join(', ') || 'none'}; location ${query.location ?? 'any'}; work modes ${query.workModes.join(', ') || 'any'}; posted within ${query.postedWithinDays === null ? 'any time' : `${String(query.postedWithinDays)} days`}`,
     );
     const controller = new AbortController();
     const abort = () => {
       controller.abort();
     };
-    process.on('SIGINT', abort);
+    const removeListener = this.signals.listen(abort);
     let runs: readonly SourceRunResult[];
     try {
       ({ runs } = await this.scraper.scrape(profile.id, {
@@ -94,8 +116,11 @@ export class ScrapeCommand extends CommandRunner {
         fetchDetails: options.withDetails === true,
         signal: controller.signal,
       }));
+    } catch (error) {
+      if (error instanceof InvalidScrapeOverridesError) throw new CliError(error.message);
+      throw error;
     } finally {
-      process.removeListener('SIGINT', abort);
+      removeListener();
     }
     const keys = ['found', 'matched', 'inserted', 'updated', 'duplicates', 'errors'] as const;
     const rows = runs.map((run) => [
@@ -113,6 +138,7 @@ export class ScrapeCommand extends CommandRunner {
     for (const run of runs)
       if (run.status !== 'succeeded' && run.errorMessage !== null)
         this.output.warn(`${run.source}: ${run.errorMessage}`);
+    if (controller.signal.aborted) throw new CliError('Interrupted: scrape cancelled.', 130);
     if (runs.length === 0 || runs.some((run) => run.status === 'failed'))
       throw new CliError(runs.length === 0 ? 'No sources ran.' : 'One or more sources failed.');
   }
@@ -137,10 +163,13 @@ export class ScrapeCommand extends CommandRunner {
   @Option({ flags: '--remote', description: 'Only remote jobs' }) remote(): boolean {
     return true;
   }
-  @Option({ flags: '--since <duration>', description: 'Posted within a duration, e.g. 24h' }) since(
-    value: string,
-  ): number {
-    return parseDuration(value);
+  @Option({
+    flags: '--since <duration>',
+    description: 'Posted within a duration of at least 24h (rounded up to whole days)',
+  })
+  since(value: string): string {
+    parseDuration(value);
+    return value;
   }
   @Option({ flags: '--with-details', description: 'Fetch detail for two-phase listings' })
   withDetails(): boolean {
