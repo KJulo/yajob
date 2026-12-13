@@ -1,7 +1,9 @@
+import { hostname } from 'node:os';
+
+import { Logger } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { type FullJob, jobSource, type JobSourceMetadata, type SearchQuery } from '@yajob/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { hostname } from 'node:os';
 
 import { applyMigrations } from '../../../../test/database.js';
 import {
@@ -299,7 +301,7 @@ describe('ScrapeRunService', () => {
     const controller = new AbortController();
     const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockImplementationOnce(() => {
       controller.abort();
-      return Promise.resolve({ repaired: 0, failed: 0 });
+      return Promise.resolve({ repaired: 0, failed: 0, retryable: false });
     });
     await service.scrape(profileId, { signal: controller.signal });
     await service.scrape(profileId);
@@ -309,16 +311,159 @@ describe('ScrapeRunService', () => {
     ).toBe(live.jobOffer.id);
   });
 
-  it('retries repair when groups failed', async () => {
+  it('retries repair when retryable failures occurred', async () => {
     const service = await boot([fakeProvider({ source: 'one' })]);
     const store = moduleRef?.get(JobOfferStore);
     if (store === undefined) throw new Error('Missing store');
     const repair = vi
       .spyOn(store, 'repairUnpublishedRoots')
-      .mockResolvedValueOnce({ repaired: 1, failed: 1 });
+      .mockResolvedValueOnce({ repaired: 1, failed: 1, retryable: true });
     await service.scrape(profileId);
     await service.scrape(profileId);
     await service.scrape(profileId);
+    expect(repair).toHaveBeenCalledTimes(2);
+  });
+
+  it('marks repair done when only non-database group failures occurred', async () => {
+    const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
+    const store = moduleRef?.get(JobOfferStore);
+    if (store === undefined) throw new Error('Missing store');
+    const root = await store.upsert(
+      fakeJob('old-source', { externalId: 'root' }),
+      new Date('2026-01-01'),
+    );
+    await store.upsert(fakeJob('other-source', { externalId: 'live' }), new Date('2026-01-02'));
+    await prisma.jobOffer.update({
+      where: { id: root.jobOffer.id },
+      data: { unpublishedAt: new Date('2026-01-03') },
+    });
+    vi.spyOn(store, 'reconcileGroup').mockRejectedValue(new Error('bad group data'));
+    const repair = vi.spyOn(store, 'repairUnpublishedRoots');
+    const warn = vi.spyOn(Logger.prototype, 'warn');
+
+    await service.scrape(profileId);
+    const warningsAfterFirst = warn.mock.calls.length;
+    await service.scrape(profileId);
+
+    expect(repair).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(warningsAfterFirst);
+    warn.mockRestore();
+  });
+
+  it('shares a single in-flight repair across concurrent scrapes', async () => {
+    const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
+    const store = moduleRef?.get(JobOfferStore);
+    const runStore = moduleRef?.get(ScrapeRunStore);
+    if (store === undefined || runStore === undefined) throw new Error('Missing store');
+    let recovered = 0;
+    const recoverStale = runStore.recoverStale.bind(runStore);
+    vi.spyOn(runStore, 'recoverStale').mockImplementation(async () => {
+      await recoverStale();
+      recovered += 1;
+    });
+    let finishRepair!: (value: { repaired: number; failed: number; retryable: boolean }) => void;
+    const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRepair = resolve;
+        }),
+    );
+
+    const first = service.scrape(profileId);
+    const second = service.scrape(profileId);
+    await vi.waitFor(() => {
+      expect(repair).toHaveBeenCalledTimes(1);
+      expect(recovered).toBe(2);
+    });
+    await Promise.resolve();
+    finishRepair({ repaired: 1, failed: 0, retryable: false });
+
+    const [resultA, resultB] = await Promise.all([first, second]);
+    expect(resultA.runs[0]?.status).toBe('succeeded');
+    expect(resultB.runs[0]?.status).toBe('succeeded');
+    expect(repair).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps shared repair running when one concurrent scrape aborts, and cancels when all abort', async () => {
+    const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
+    const store = moduleRef?.get(JobOfferStore);
+    const runStore = moduleRef?.get(ScrapeRunStore);
+    if (store === undefined || runStore === undefined) throw new Error('Missing store');
+    let recovered = 0;
+    const recoverStale = runStore.recoverStale.bind(runStore);
+    vi.spyOn(runStore, 'recoverStale').mockImplementation(async () => {
+      await recoverStale();
+      recovered += 1;
+    });
+    const seenSignals: AbortSignal[] = [];
+    let finishRepair!: (value: { repaired: number; failed: number; retryable: boolean }) => void;
+    const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockImplementationOnce((signal) => {
+      if (signal !== undefined) seenSignals.push(signal);
+      return new Promise((resolve) => {
+        finishRepair = resolve;
+      });
+    });
+
+    const controllerA = new AbortController();
+    const first = service.scrape(profileId, { signal: controllerA.signal });
+    const second = service.scrape(profileId);
+    await vi.waitFor(() => {
+      expect(repair).toHaveBeenCalledTimes(1);
+      expect(recovered).toBe(2);
+    });
+    await Promise.resolve();
+    controllerA.abort();
+    const resultA = await first;
+    expect(resultA.runs).toEqual([]);
+    expect(seenSignals[0]?.aborted).toBe(false);
+
+    finishRepair({ repaired: 1, failed: 0, retryable: false });
+    const resultB = await second;
+    expect(resultB.runs[0]?.status).toBe('succeeded');
+    await service.scrape(profileId);
+    expect(repair).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels repair when the only waiting scrape aborts and lets a later scrape run fresh', async () => {
+    const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
+    const store = moduleRef?.get(JobOfferStore);
+    const runStore = moduleRef?.get(ScrapeRunStore);
+    if (store === undefined || runStore === undefined) throw new Error('Missing store');
+    let recovered = 0;
+    const recoverStale = runStore.recoverStale.bind(runStore);
+    vi.spyOn(runStore, 'recoverStale').mockImplementation(async () => {
+      await recoverStale();
+      recovered += 1;
+    });
+    const seenSignals: AbortSignal[] = [];
+    let finishFirst!: (value: { repaired: number; failed: number; retryable: boolean }) => void;
+    const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockImplementationOnce((signal) => {
+      if (signal !== undefined) seenSignals.push(signal);
+      return new Promise((resolve) => {
+        finishFirst = resolve;
+      });
+    });
+
+    const controllerA = new AbortController();
+    const first = service.scrape(profileId, { signal: controllerA.signal });
+    await vi.waitFor(() => {
+      expect(repair).toHaveBeenCalledTimes(1);
+    });
+    controllerA.abort();
+    expect((await first).runs).toEqual([]);
+    expect(seenSignals[0]?.aborted).toBe(true);
+
+    const second = service.scrape(profileId);
+    await vi.waitFor(() => {
+      expect(recovered).toBe(2);
+    });
+    await Promise.resolve();
+    // Still unwinding first repair; second must not overlap it.
+    expect(repair).toHaveBeenCalledTimes(1);
+
+    finishFirst({ repaired: 0, failed: 0, retryable: true });
+    const resultB = await second;
+    expect(resultB.runs[0]?.status).toBe('succeeded');
     expect(repair).toHaveBeenCalledTimes(2);
   });
 

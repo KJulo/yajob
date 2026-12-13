@@ -133,6 +133,11 @@ const MAX_ERROR_MESSAGE_LENGTH = 2000;
 export class ScrapeRunService {
   private readonly logger = new Logger(ScrapeRunService.name);
   private repairDone = false;
+  private activeRepair: {
+    promise: Promise<void>;
+    readonly controller: AbortController;
+    waiters: number;
+  } | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -223,19 +228,7 @@ export class ScrapeRunService {
         this.logger.warn(`Could not recover stale scrape runs: ${messageOf(error)}`);
       }
     }
-    if (!signal.aborted && !this.repairDone) {
-      try {
-        const { repaired, failed } = await this.jobOffers.repairUnpublishedRoots(signal);
-        const message = `Repaired ${String(repaired)} duplicate groups with unpublished roots, ${String(failed)} failed`;
-        if (failed > 0) this.logger.warn(message);
-        else if (repaired > 0) this.logger.log(message);
-        // The signal can change while the repair awaits database operations.
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-        if (failed === 0 && !signal.aborted) this.repairDone = true;
-      } catch (error) {
-        this.logger.warn(`Could not repair duplicate groups: ${messageOf(error)}`);
-      }
-    }
+    await this.ensureRepaired(signal);
 
     const results: SourceRunResult[] = [];
     for (const provider of providers) {
@@ -258,6 +251,76 @@ export class ScrapeRunService {
 
   async failInterrupted(): Promise<void> {
     await this.runs.failInterrupted();
+  }
+
+  private async ensureRepaired(signal: AbortSignal): Promise<void> {
+    while (!signal.aborted && !this.repairDone) {
+      let repair = this.activeRepair;
+      if (repair?.controller.signal.aborted === true) {
+        await waitWithSignal(repair.promise, signal);
+        continue;
+      }
+
+      const isStarter = repair === null;
+      if (repair === null) {
+        repair = {
+          controller: new AbortController(),
+          waiters: 0,
+          promise: Promise.resolve(),
+        };
+        this.activeRepair = repair;
+      }
+
+      repair.waiters += 1;
+      let released = false;
+      const currentRepair = repair;
+      let resolveWait!: () => void;
+      const wait = new Promise<void>((resolve) => {
+        resolveWait = resolve;
+      });
+      const onAbort = (): void => {
+        if (released) return;
+        released = true;
+        currentRepair.waiters -= 1;
+        if (currentRepair.waiters === 0) {
+          currentRepair.controller.abort();
+        }
+        resolveWait();
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+
+      if (isStarter) {
+        currentRepair.promise = this.runRepair(currentRepair.controller.signal).finally(() => {
+          if (this.activeRepair === currentRepair) {
+            this.activeRepair = null;
+          }
+        });
+      }
+
+      void currentRepair.promise.finally(() => {
+        signal.removeEventListener('abort', onAbort);
+        if (!released) {
+          released = true;
+          currentRepair.waiters -= 1;
+        }
+        resolveWait();
+      });
+
+      await wait;
+      return;
+    }
+  }
+
+  private async runRepair(signal: AbortSignal): Promise<void> {
+    try {
+      const { repaired, failed, retryable } = await this.jobOffers.repairUnpublishedRoots(signal);
+      const message = `Repaired ${String(repaired)} duplicate groups with unpublished roots, ${String(failed)} failed`;
+      if (failed > 0) this.logger.warn(message);
+      else if (repaired > 0) this.logger.log(message);
+      if (!retryable && !signal.aborted) this.repairDone = true;
+    } catch (error) {
+      this.logger.warn(`Could not repair duplicate groups: ${messageOf(error)}`);
+    }
   }
 
   /** Runs one source; anything unexpected (even a database failure) stays within its result. */
@@ -701,4 +764,18 @@ function messageOf(error: unknown): string {
 
 function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
+}
+
+function waitWithSignal(promise: Promise<void>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const onAbort = (): void => {
+      resolve();
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    void promise.finally(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    });
+  });
 }
