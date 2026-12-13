@@ -260,7 +260,7 @@ describe('ScrapeRunService', () => {
         : await prisma.scrapeRun.create({
             data: {
               source: 'other-namespace',
-              ownerPid: process.pid,
+              ownerPid: 2147483647,
               ownerHostname: `${parts[1] ?? ''}${parts[2] ?? ''}:pid:[0]:${String(BigInt(parts[4] ?? '0') + 1n)}`,
             },
           });
@@ -432,6 +432,16 @@ describe('ScrapeRunService', () => {
     } as unknown as PrismaService);
     await expect(store2.failInterrupted()).rejects.toThrow('busy-2');
     expect(failing).toHaveBeenCalledTimes(2);
+
+    const secondFailing = vi
+      .fn()
+      .mockResolvedValueOnce({ count: 1 })
+      .mockRejectedValueOnce(new Error('busy-after'));
+    const store3 = new ScrapeRunStore({
+      scrapeRun: { create: () => Promise.resolve({ id: 'run' }), updateMany: secondFailing },
+    } as unknown as PrismaService);
+    await expect(store3.failInterrupted()).resolves.toBeUndefined();
+    expect(secondFailing).toHaveBeenCalledTimes(2);
   });
 
   it('runs every enabled source when none are named', async () => {

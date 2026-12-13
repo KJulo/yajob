@@ -118,12 +118,13 @@ export class ScrapeRunStore {
         },
       });
     };
+    let firstFailed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       try {
         await failRunning();
       } catch {
-        // Still wait for pending starts and retry; a second failure will propagate.
+        firstFailed = true;
       }
       const pending = [...this.pendingStarts];
       const settled = await Promise.race([
@@ -151,7 +152,12 @@ export class ScrapeRunStore {
             .catch(() => undefined);
         }
       }
-      await failRunning();
+      try {
+        await failRunning();
+      } catch (error) {
+        if (firstFailed) throw error;
+        this.logger.warn(`Could not finish forced scrape cleanup: ${String(error)}`);
+      }
     } finally {
       clearTimeout(timer);
     }
@@ -182,8 +188,8 @@ export class ScrapeRunStore {
       if (run.ownerPid === null || run.ownerPid <= 0) continue;
       const storedIdentity = run.ownerHostname.slice(localHostname.length + 1);
       const stored = parseIdentity(storedIdentity);
-      const sameNamespace =
-        stored !== null && ownIdentity !== null && stored.pidNs === ownIdentity.pidNs;
+      if (stored !== null && ownIdentity !== null && stored.pidNs !== ownIdentity.pidNs) continue;
+      const sameNamespace = stored !== null && ownIdentity !== null;
       let dead = sameNamespace && stored.bootId !== ownIdentity.bootId;
       if (!dead) {
         try {
@@ -192,7 +198,6 @@ export class ScrapeRunStore {
           dead =
             sameNamespace &&
             current !== null &&
-            current.pidNs === ownIdentity.pidNs &&
             current.bootId === ownIdentity.bootId &&
             stored.start !== current.start;
         } catch (error) {
