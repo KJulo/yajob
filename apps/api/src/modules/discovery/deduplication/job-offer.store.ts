@@ -327,7 +327,6 @@ export class JobOfferStore {
           select: { fingerprint: true },
           distinct: ['fingerprint'],
         });
-        consecutiveDatabaseFailures = 0;
       } catch (error) {
         counts.failed += fingerprints.length;
         if (isDatabaseUnavailable(error)) {
@@ -339,7 +338,7 @@ export class JobOfferStore {
         if (signal?.aborted) break;
         if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
           this.logger.warn(
-            `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} consecutive database failures`,
+            `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} database failures without a successful repair in between`,
           );
           return counts;
         }
@@ -365,7 +364,7 @@ export class JobOfferStore {
           if (signal?.aborted) return counts;
           if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
             this.logger.warn(
-              `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} consecutive database failures`,
+              `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} database failures without a successful repair in between`,
             );
             return counts;
           }
