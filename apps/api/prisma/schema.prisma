@@ -182,7 +182,7 @@ model JobOfferMatch {
 model ScrapeRun {
   id              String          @id @default(cuid())
   source          String
-  /// Kept as history when the profile is deleted.
+  /// `null` for a deleted profile or a run with overrides that change what the profile matches (such runs do not count for `--new`).
   searchProfileId String?
   searchProfile   SearchProfile?  @relation(fields: [searchProfileId], references: [id], onDelete: SetNull)
   status          ScrapeRunStatus @default(running)

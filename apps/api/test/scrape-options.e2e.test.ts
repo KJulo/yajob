@@ -1,7 +1,15 @@
+import { Injectable } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { jobSource, type JobSourceMetadata } from '@yajob/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CoreModule } from '../src/core.module.js';
-import { ScrapeRunService } from '../src/modules/discovery/index.js';
+import {
+  JobOfferStore,
+  type JobSearch,
+  RegisterJobProvider,
+  ScrapeRunService,
+  SEARCH_COMPLETE,
+} from '../src/modules/discovery/index.js';
 import { createTestDatabase } from './database.js';
 import { fakeJob, fakeListing, FakeJobProvider, FakeJobSourceModule } from './fake-job-provider.js';
 
@@ -370,6 +378,11 @@ describe('scrape options', () => {
         expect(result.matchesSaved).toBe(false);
         expect(result.runs[0]?.matched).toBe(1);
         expect(await db.prisma.jobOfferMatch.count()).toBe(0);
+        const runId = result.runs[0]?.runId;
+        if (runId === null || runId === undefined) throw new Error('Expected recorded scrape run');
+        expect(
+          (await db.prisma.scrapeRun.findUniqueOrThrow({ where: { id: runId } })).searchProfileId,
+        ).toBeNull();
       }
       for (const overrides of [
         { includeKeywords: ['  frontend  '] },
@@ -381,6 +394,11 @@ describe('scrape options', () => {
         const result = await scraper.scrape(profile.id, { sources: ['fake-matches'], overrides });
         expect(result.matchesSaved).toBe(true);
         expect(await db.prisma.jobOfferMatch.count()).toBe(1);
+        const runId = result.runs[0]?.runId;
+        if (runId === null || runId === undefined) throw new Error('Expected recorded scrape run');
+        expect(
+          (await db.prisma.scrapeRun.findUniqueOrThrow({ where: { id: runId } })).searchProfileId,
+        ).toBe(profile.id);
       }
     } finally {
       await app.close();
@@ -432,6 +450,64 @@ describe('scrape options', () => {
         (await db.prisma.jobOffer.findFirstOrThrow({ where: { source: 'fake-third' } }))
           .duplicateOfId,
       ).not.toBeNull();
+    } finally {
+      await app.close();
+      await db.cleanup();
+    }
+  });
+  it('skips stored-state lookup for providers without fetchDetail', async () => {
+    const db = await createTestDatabase();
+    process.env.DATABASE_URL = db.url;
+    const matched = fakeListing(fakeJob('fake-no-detail', { externalId: 'match-1' }));
+    const rejected = fakeListing(
+      fakeJob('fake-no-detail', { externalId: 'reject-1', title: 'Backend Engineer', tags: [] }),
+    );
+    @RegisterJobProvider()
+    @Injectable()
+    class ListingWithoutDetailProvider {
+      readonly metadata: JobSourceMetadata = {
+        source: jobSource('fake-no-detail'),
+        displayName: 'No Detail',
+        url: 'https://no-detail.example',
+        restriction: null,
+        serverFilters: ['location'],
+        staleAfterHours: null,
+      };
+      async *search(): JobSearch {
+        await Promise.resolve();
+        yield matched;
+        yield rejected;
+        return SEARCH_COMPLETE;
+      }
+    }
+    const module = await Test.createTestingModule({
+      imports: [CoreModule.forRoot({ logDestination: 'stderr' })],
+      providers: [ListingWithoutDetailProvider],
+    }).compile();
+    const app = module.createNestApplication({ logger: false });
+    try {
+      await app.init();
+      const profile = await db.prisma.searchProfile.create({
+        data: {
+          name: 'Test',
+          includeKeywords: ['Frontend'],
+          excludeKeywords: [],
+          location: null,
+          workModes: [],
+        },
+      });
+      const findDetailState = vi.spyOn(JobOfferStore.prototype, 'findDetailState');
+      const result = await app
+        .get(ScrapeRunService)
+        .scrape(profile.id, { sources: ['fake-no-detail'], fetchDetails: false });
+      expect(findDetailState).not.toHaveBeenCalled();
+      expect(result.runs[0]).toMatchObject({
+        found: 2,
+        matched: 1,
+        inserted: 1,
+        rejected: { keywords: 1 },
+      });
+      expect(await db.prisma.jobOffer.count()).toBe(1);
     } finally {
       await app.close();
       await db.cleanup();

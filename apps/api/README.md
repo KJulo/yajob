@@ -59,8 +59,9 @@ configure restricted sources. Overrides apply only to this run; exclude keywords
 Durations use minutes, hours, days or weeks, with a minimum of `24h`; durations that are not a
 whole number of days round up with a notice (for example `36h` becomes 2 days).
 Overriding keywords, location or work mode to values that differ from the profile stores offers but
-does not save matches to the profile; `--since` alone (or overrides matching the profile) still
-saves matches. Without `--with-details`, two-phase listings do not fetch new detail (so gone
+does not save matches to the profile and records the run with `searchProfileId: null` (so it does
+not count for `yajob list --new`); `--since` alone (or overrides matching the profile) keeps the
+profile id and still saves matches. Without `--with-details`, two-phase listings do not fetch new detail (so gone
 postings are not newly detected), but any previously stored detail is still applied to filtering
 and confirmed gone postings stay unpublished. The summary reports counts per source and in total.
 `NEW` and `UPDATED` count every posting the run stored (including detailed postings rejected by the

@@ -149,7 +149,9 @@ a search that stopped on an error. `status` is `succeeded` for a complete search
 `failed` when the search failed before returning anything, and `partial` otherwise (cut short,
 including by the provider's request budget, or with some errors). `errorMessage` summarizes the
 first few problems. Accepted postings receive a `JobOfferMatch` for the profile, with the keyword
-engine's `matchedKeywords` and `relevanceScore`.
+engine's `matchedKeywords` and `relevanceScore`. `ScrapeRun.searchProfileId` is `null` for a deleted
+profile or a run with overrides that change what the profile matches; such runs do not count for
+`--new`.
 
 ### Deliberately not stored (yet)
 

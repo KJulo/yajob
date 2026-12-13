@@ -232,7 +232,7 @@ export class ScrapeRunService {
     const tally = new RunTally();
     try {
       const startedAt = new Date();
-      runId = await this.runs.start(source, profile.id, startedAt);
+      runId = await this.runs.start(source, matchesSaved ? profile.id : null, startedAt);
       return await this.runSource(
         provider,
         profile,
@@ -374,7 +374,7 @@ class JobPipeline {
 
   constructor(private readonly options: JobPipelineOptions) {
     this.detailProvider = options.detailProvider;
-    this.detailRequestsStopped = !options.fetchDetails || options.detailProvider === null;
+    this.detailRequestsStopped = !options.fetchDetails;
   }
 
   async handle(job: NormalizedJob): Promise<void> {
@@ -386,7 +386,7 @@ class JobPipeline {
       return;
     }
     let current: NormalizedJob = listing;
-    const needsDetail = current.detailLevel === 'listing';
+    const needsDetail = current.detailLevel === 'listing' && this.detailProvider !== null;
     let filtered = this.options.filter(current, needsDetail);
     if (!filtered.accepted) {
       tally.rejected[filtered.reason] += 1;
@@ -396,7 +396,7 @@ class JobPipeline {
     if (needsDetail) {
       let detailed: { job: NormalizedJob; stored: boolean } | 'gone' | 'unknown';
       try {
-        detailed = await this.withDetail(current);
+        detailed = await this.withDetail(current, this.detailProvider);
       } catch (error) {
         if (this.options.context.signal.aborted) throw error;
         tally.error(`Could not store or read ${describe(current)}: ${messageOf(error)}`);
@@ -445,11 +445,12 @@ class JobPipeline {
   }
 
   /** Uses cached detail for published rows, and rechecks unpublished rows after a cooldown.
-   * When detail requests are disabled (`fetchDetails: false` or no detail provider) or stopped
-   * after a rate limit/block, stored detail is still applied and confirmed removals stay `gone`.
-   * Fetch failures leave unpublished rows untouched and return `unknown`. */
+   * When detail requests are disabled (`fetchDetails: false`) or stopped after a rate limit/block,
+   * stored detail is still applied and confirmed removals stay `gone`. Fetch failures leave
+   * unpublished rows untouched and return `unknown`. */
   private async withDetail(
     listing: NormalizedJob,
+    provider: TwoPhaseJobProvider,
   ): Promise<{ job: NormalizedJob; stored: boolean } | 'gone' | 'unknown'> {
     const { tally, context, jobOffers, seenAt } = this.options;
     const stored = await jobOffers.findDetailState(listing.source, listing.externalId);
@@ -484,12 +485,10 @@ class JobPipeline {
       };
     }
     // The last confirmed removal remains the best known state when requests are disabled or stopped.
-    if (this.detailRequestsStopped || this.detailProvider === null) {
-      return unpublished ? 'gone' : fallback;
-    }
+    if (this.detailRequestsStopped) return unpublished ? 'gone' : fallback;
     let result: Awaited<ReturnType<TwoPhaseJobProvider['fetchDetail']>>;
     try {
-      result = await this.detailProvider.fetchDetail(listing.externalId, context);
+      result = await provider.fetchDetail(listing.externalId, context);
     } catch (error) {
       if (context.signal.aborted) throw error;
       tally.error(`Could not fetch the detail of ${describe(listing)}: ${messageOf(error)}`);
