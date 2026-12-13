@@ -62,6 +62,8 @@ export interface SourceRunResult {
   readonly detailsFetched: number;
   /** Stored postings the source confirmed as gone (`JobOffer.unpublishedAt` set). */
   readonly unpublished: number;
+  /** Postings known to be gone, including those already unpublished. */
+  readonly gone: number;
   /** Requests or postings that failed. */
   readonly errors: number;
   readonly errorMessage: string | null;
@@ -175,6 +177,7 @@ export class ScrapeRunService {
       context,
       seenAt: startedAt,
       jobOffers: this.jobOffers,
+      prisma: this.prisma,
       runs: this.runs,
       tally,
     });
@@ -256,13 +259,15 @@ interface JobPipelineOptions {
   readonly context: SearchContext;
   readonly seenAt: Date;
   readonly jobOffers: JobOfferStore;
+  readonly prisma: PrismaService;
   readonly runs: ScrapeRunStore;
   readonly tally: RunTally;
 }
 
 /** What happens to each job one source's search yields: validate → filter → detail → persist. */
 class JobPipeline {
-  private detailProvider: TwoPhaseJobProvider | null;
+  private readonly detailProvider: TwoPhaseJobProvider | null;
+  private detailRequestsStopped = false;
 
   constructor(private readonly options: JobPipelineOptions) {
     this.detailProvider = options.detailProvider;
@@ -277,25 +282,33 @@ class JobPipeline {
       return;
     }
     let current: NormalizedJob = listing;
-    let filtered = this.options.filter(current);
+    const needsDetail = current.detailLevel === 'listing' && this.detailProvider !== null;
+    let filtered = this.options.filter(current, needsDetail);
     if (!filtered.accepted) {
       tally.rejected[filtered.reason] += 1;
       return;
     }
 
-    if (current.detailLevel === 'listing' && this.detailProvider !== null) {
+    if (needsDetail) {
       const detailed = await this.withDetail(current, this.detailProvider);
       if (detailed === 'gone') {
+        tally.gone += 1;
         return;
       }
-      if (detailed !== current) {
-        current = detailed;
-        // Re-match on the full job: the description adds keywords, and the work mode may be known.
-        filtered = this.options.filter(current);
-        if (!filtered.accepted) {
-          tally.rejected[filtered.reason] += 1;
-          return;
+      current = detailed;
+      filtered = this.options.filter(current);
+      if (!filtered.accepted) {
+        tally.rejected[filtered.reason] += 1;
+        // Keep fetched detail for later runs and other profiles, without creating a match.
+        if (current.detailLevel === 'full') {
+          try {
+            const { status } = await this.options.jobOffers.upsert(current, this.options.seenAt);
+            tally[status] += 1;
+          } catch (error) {
+            tally.error(`Could not store ${describe(current)}: ${messageOf(error)}`);
+          }
         }
+        return;
       }
     }
 
@@ -329,17 +342,42 @@ class JobPipeline {
   ): Promise<NormalizedJob | 'gone'> {
     const { tally, context, jobOffers, seenAt } = this.options;
     try {
-      const stored = await jobOffers.findDetailState(listing.source, listing.externalId);
-      if (stored !== null && stored.detailFetchedAt !== null) {
+      const stored = await this.options.prisma.jobOffer.findUnique({
+        where: { source_externalId: { source: listing.source, externalId: listing.externalId } },
+        include: { locations: true },
+      });
+      if (stored?.unpublishedAt != null) {
+        return 'gone';
+      }
+      if (stored?.detailFetchedAt != null) {
+        return {
+          ...listing,
+          description:
+            stored.description === null
+              ? listing.description
+              : { html: stored.description, text: null },
+          tags:
+            listing.tags.length > 0
+              ? listing.tags
+              : Array.isArray(stored.tags)
+                ? stored.tags.filter((tag): tag is string => typeof tag === 'string')
+                : [],
+          workMode: listing.workMode ?? stored.workMode,
+          locationRaw: listing.locationRaw ?? stored.locationRaw,
+          locations: listing.locations.length > 0 ? listing.locations : stored.locations,
+        };
+      }
+      if (this.detailRequestsStopped) {
         return listing;
       }
       const result = await provider.fetchDetail(listing.externalId, context);
       tally.detailsFetched += 1;
       if (result.status === 'gone') {
-        if (
-          stored !== null &&
-          (await jobOffers.markUnpublished(listing.source, listing.externalId, seenAt))
-        ) {
+        if (stored === null) {
+          const { status } = await jobOffers.upsert(listing, seenAt);
+          tally[status] += 1;
+        }
+        if (await jobOffers.markUnpublished(listing.source, listing.externalId, seenAt)) {
           tally.unpublished += 1;
         }
         return 'gone';
@@ -362,7 +400,7 @@ class JobPipeline {
         error instanceof JobProviderError &&
         (error.kind === 'rate_limited' || error.kind === 'blocked')
       ) {
-        this.detailProvider = null;
+        this.detailRequestsStopped = true;
         tally.note(`Detail fetches stopped for the rest of the run (${error.kind}).`);
       }
       return listing;
@@ -396,6 +434,7 @@ class RunTally {
   updated = 0;
   detailsFetched = 0;
   unpublished = 0;
+  gone = 0;
   errors = 0;
   readonly rejected: Record<JobRejection, number> = {
     keywords: 0,
@@ -439,6 +478,7 @@ class RunTally {
       updated: this.updated,
       detailsFetched: this.detailsFetched,
       unpublished: this.unpublished,
+      gone: this.gone,
       errors: this.errors,
       errorMessage: status === 'succeeded' ? null : this.errorMessage(),
     };

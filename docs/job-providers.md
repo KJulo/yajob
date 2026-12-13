@@ -142,9 +142,9 @@ module, is the orchestrator the CLI and the scheduler call. For one search profi
 2. resolves the sources (the named ones through `registry.resolve()`, so unknown or disabled sources
    are rejected before anything runs, or every enabled source) and runs them **one after another**;
 3. for each source, opens a `ScrapeRun`, reads the search with `consumeSearch()` and puts each job
-   through: contract validation → the profile's filters → a detail fetch for a two-phase listing
-   not yet stored at full detail (merged with `mergeJobDetail()`, then filtered again) →
-   `JobOfferStore.upsert()` (within- and cross-source dedup) → its `JobOfferMatch`;
+   through contract validation and the profile's filters. For two-phase listings, include-keyword
+   matching waits for the detail fetch; other available filters run first. Full detail is cached
+   even when the merged job is rejected, and accepted jobs receive a `JobOfferMatch`;
 4. closes the run with its status and metrics (see
    [data-model.md](data-model.md#scrape-runs)) and returns a summary per source.
 
@@ -156,8 +156,8 @@ YaJob never drops a job for data its source does not publish.
 Failures stay where they happen. A job that fails validation, its detail fetch or its write counts
 as an error of its run and the search goes on; a provider that throws or fails only fails its own
 run, and the next source still runs. A rate limit or block on `fetchDetail()` stops detail fetches
-for the rest of that run (the listings are still stored). `fetchDetail()` answering `gone` for a
-stored posting sets `unpublishedAt`; nothing else unpublishes jobs. Aborting `signal` cuts the
+for the rest of that run (matching listings are still stored). `fetchDetail()` answering `gone`
+stores the posting with `unpublishedAt`; subsequent runs count it as gone without fetching again. Aborting `signal` cuts the
 current run short (`partial`, or `failed` if nothing was found) and skips the remaining sources.
 
 Staleness (`staleAfterHours`) and ending matches after complete searches are not applied yet.
@@ -183,7 +183,7 @@ How the orchestrator stores a `NormalizedJob` (schema in
 | the run's clock                      | `firstSeenAt`, `lastSeenAt`; `JobOfferMatch.firstMatchedAt/lastMatchedAt`                                                                               |
 | `fetchDetail` → `gone`               | `JobOffer.unpublishedAt`                                                                                                                                |
 
-No migration was needed. Not stored yet, as follow-ups when a feature needs them:
+The `20261207172010_add_job_offer_detail_fetched_at` migration adds the detail-fetch timestamp. Not stored yet, as follow-ups when a feature needs them:
 `seniority.level`, `employmentType` and `description.text`. A source that only gives plain text has
 no description column yet; storing it escaped as HTML is the simplest stopgap.
 

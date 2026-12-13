@@ -15,7 +15,7 @@ export type JobFilterResult =
   | { readonly accepted: true; readonly match: KeywordMatchResult }
   | { readonly accepted: false; readonly reason: JobRejection };
 
-export type JobFilter = (job: NormalizedJob) => JobFilterResult;
+export type JobFilter = (job: NormalizedJob, skipIncludes?: boolean) => JobFilterResult;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -47,7 +47,7 @@ export function createJobFilter(
       ? null
       : normalizeKeywords(query.location);
 
-  return (job) => {
+  return (job, skipIncludes = false) => {
     if (job.workMode !== null && workModes.size > 0 && !workModes.has(job.workMode)) {
       return { accepted: false, reason: 'work_mode' };
     }
@@ -62,7 +62,7 @@ export function createJobFilter(
       return { accepted: false, reason: 'location' };
     }
     const match = matcher(job);
-    if (!match.matches) {
+    if (match.excludedBy.length > 0 || (!skipIncludes && !match.matches)) {
       return { accepted: false, reason: 'keywords' };
     }
     return { accepted: true, match };
@@ -75,7 +75,12 @@ function matchesLocation(job: NormalizedJob, location: string): boolean {
   }
   const texts = [
     job.locationRaw,
-    ...job.locations.flatMap((place) => [place.city, place.region, place.country]),
+    ...job.locations.flatMap((place) => [
+      place.city,
+      place.region,
+      place.country,
+      [place.city, place.region, place.country].filter(Boolean).join(' '),
+    ]),
   ]
     .filter((text): text is string => text !== null)
     .map((text) => ` ${normalizeKeywords(text)} `);

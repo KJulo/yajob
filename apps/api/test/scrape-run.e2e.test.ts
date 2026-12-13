@@ -159,7 +159,7 @@ describe('scrape orchestrator (end to end)', () => {
     expect(bySource.get('fake-beta')).toMatchObject({
       status: 'succeeded',
       found: 2,
-      inserted: 1,
+      inserted: 2,
       updated: 0,
       errors: 0,
     });
@@ -176,6 +176,7 @@ describe('scrape orchestrator (end to end)', () => {
       'alpha-1',
       'alpha-2',
       'beta-1',
+      'beta-2',
       'broken-1',
     ]);
     const alphaRow = offers.find((offer) => offer.externalId === 'alpha-1');
@@ -191,7 +192,7 @@ describe('scrape orchestrator (end to end)', () => {
     expect(betaRow?.detailFetchedAt).toEqual(bySource.get('fake-beta')?.startedAt);
     expect(betaRow?.lastSeenAt).toEqual(bySource.get('fake-beta')?.startedAt);
 
-    // Every stored job is a match of the profile, with the keyword engine's results.
+    // Only accepted jobs have a match of the profile, with the keyword engine's results.
     const matches = await prisma.jobOfferMatch.findMany({
       include: { jobOffer: { select: { externalId: true } } },
       orderBy: { jobOffer: { externalId: 'asc' } },
@@ -227,10 +228,10 @@ describe('scrape orchestrator (end to end)', () => {
       })),
     ).toEqual([
       { source: 'fake-alpha', status: 'succeeded', inserted: 0, updated: 2, detailsFetched: 0 },
-      // beta-1 is stored at full detail, so only the never-stored beta-2 is fetched again.
-      { source: 'fake-beta', status: 'succeeded', inserted: 0, updated: 1, detailsFetched: 1 },
+      // Both beta details are cached, including the rejected posting.
+      { source: 'fake-beta', status: 'succeeded', inserted: 0, updated: 1, detailsFetched: 0 },
     ]);
-    expect(await prisma.jobOffer.count()).toBe(3);
+    expect(await prisma.jobOffer.count()).toBe(4);
     expect(await prisma.scrapeRun.count()).toBe(4);
 
     const after = await prisma.jobOfferMatch.findMany({ orderBy: { jobOfferId: 'asc' } });

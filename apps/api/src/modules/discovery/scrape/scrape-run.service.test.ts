@@ -308,6 +308,92 @@ describe('ScrapeRunService', () => {
     );
   });
 
+  it('matches description-only keywords and keeps the match on later runs', async () => {
+    const job = fakeJob('two', {
+      title: 'Software Engineer',
+      tags: [],
+      description: { html: '<p>Frontend Developer</p>', text: null },
+    });
+    const provider = fakeProvider({
+      source: 'two',
+      jobs: [fakeListing(job)],
+      details: { 'job-1': job },
+    });
+    const service = await boot([provider]);
+
+    const [first] = (await service.scrape(profileId)).runs;
+    const before = await prisma.jobOfferMatch.findFirstOrThrow();
+    const [second] = (await service.scrape(profileId)).runs;
+    const after = await prisma.jobOfferMatch.findFirstOrThrow();
+
+    expect(provider.detailRequests).toEqual(['job-1']);
+    expect(first).toMatchObject({ matched: 1, detailsFetched: 1 });
+    expect(second).toMatchObject({ matched: 1, detailsFetched: 0 });
+    expect(before.matchedKeywords).toEqual(['Frontend Developer']);
+    expect(after.matchedKeywords).toEqual(before.matchedKeywords);
+    expect(after.relevanceScore).toBe(before.relevanceScore);
+  });
+
+  it('preserves description keyword results when the listing title also matches', async () => {
+    const job = fakeJob('two', { description: { html: '<p>TypeScript</p>', text: null } });
+    const provider = fakeProvider({
+      source: 'two',
+      jobs: [fakeListing(job)],
+      details: { 'job-1': job },
+    });
+    const service = await boot([provider]);
+    await prisma.searchProfile.update({
+      where: { id: profileId },
+      data: { includeKeywords: ['Frontend Developer', 'TypeScript'] },
+    });
+    await service.scrape(profileId);
+    const before = await prisma.jobOfferMatch.findFirstOrThrow();
+    await service.scrape(profileId);
+    const after = await prisma.jobOfferMatch.findFirstOrThrow();
+    expect(before.matchedKeywords).toEqual(['Frontend Developer', 'TypeScript']);
+    expect(after.matchedKeywords).toEqual(before.matchedKeywords);
+    expect(after.relevanceScore).toBe(before.relevanceScore);
+    expect(provider.detailRequests).toEqual(['job-1']);
+  });
+
+  it('retains fetched detail for rejected jobs and can match another profile later', async () => {
+    const job = fakeJob('two', {
+      title: 'Accountant',
+      tags: [],
+      description: { html: '<p>Finance</p>', text: null },
+    });
+    const provider = fakeProvider({
+      source: 'two',
+      jobs: [fakeListing(job)],
+      details: { 'job-1': job },
+    });
+    const service = await boot([provider]);
+
+    const [first] = (await service.scrape(profileId)).runs;
+    const [second] = (await service.scrape(profileId)).runs;
+    expect(first?.rejected.keywords).toBe(1);
+    expect(second?.rejected.keywords).toBe(1);
+    expect(provider.detailRequests).toEqual(['job-1']);
+    expect(await prisma.jobOfferMatch.count()).toBe(0);
+    const other = await prisma.searchProfile.create({
+      data: { name: 'Finance', includeKeywords: ['Finance'], excludeKeywords: [], workModes: [] },
+    });
+    expect((await service.scrape(other.id)).runs[0]?.matched).toBe(1);
+    expect(provider.detailRequests).toEqual(['job-1']);
+  });
+
+  it('records new gone postings and counts them on subsequent runs without refetching', async () => {
+    const job = fakeJob('two');
+    const provider = fakeProvider({ source: 'two', jobs: [fakeListing(job)], details: {} });
+    const service = await boot([provider]);
+    const [first] = (await service.scrape(profileId)).runs;
+    const [second] = (await service.scrape(profileId)).runs;
+    expect(first).toMatchObject({ gone: 1, unpublished: 1, detailsFetched: 1 });
+    expect(second).toMatchObject({ gone: 1, unpublished: 0, detailsFetched: 0 });
+    expect(provider.detailRequests).toEqual(['job-1']);
+    expect((await prisma.jobOffer.findFirstOrThrow()).unpublishedAt).not.toBeNull();
+  });
+
   it('stops after an abort: the current run is cut short and later sources do not start', async () => {
     const controller = new AbortController();
     const service = await boot([new AbortingProvider(controller), fakeProvider({ source: 'one' })]);

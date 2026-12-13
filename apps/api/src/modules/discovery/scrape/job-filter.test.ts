@@ -85,6 +85,19 @@ describe('createJobFilter', () => {
       ).toEqual({ accepted: false, reason: 'location' });
     });
 
+    it('matches a multi-part query against a single parsed place', () => {
+      const filter = createJobFilter(PROFILE, { ...QUERY, location: 'Santiago, Chile' }, []);
+      expect(
+        filter(
+          fakeJob('one', {
+            workMode: 'onsite',
+            locationRaw: null,
+            locations: [{ city: 'Santiago', region: null, country: 'Chile' }],
+          }),
+        ).accepted,
+      ).toBe(true);
+    });
+
     it('keeps jobs without location data and remote jobs', () => {
       const filter = createJobFilter(PROFILE, query, []);
 
