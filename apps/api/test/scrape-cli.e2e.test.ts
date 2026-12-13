@@ -181,6 +181,23 @@ describe('yajob scrape', () => {
     expect(result.stderr).toContain('cannot be both searched for and excluded');
     expect(result.stderr).not.toContain('\n    at ');
   });
+  it('rejects overrides conflicting by subphrase or synonym and punctuation-only keywords', async () => {
+    await db.prisma.searchProfile.create({
+      data: {
+        name: 'Backend',
+        includeKeywords: ['Backend'],
+        excludeKeywords: ['Engineer'],
+        location: null,
+        workModes: [],
+      },
+    });
+    const overlap = await cli('scrape', '--source', 'fake-alpha', '--keywords', 'React Developer');
+    expect(overlap.exitCode).toBe(1);
+    expect(overlap.stderr).toContain('excluded: Engineer');
+    const punctuation = await cli('scrape', '--source', 'fake-alpha', '--keywords', 'React,!!!');
+    expect(punctuation.exitCode).toBe(1);
+    expect(punctuation.stderr).toContain('Keyword "!!!" has no letters or digits.');
+  });
   it('reports invalid sources and failed runs', async () => {
     await profile();
     expect((await cli('scrape', '--source', 'nope')).stderr).toContain('yajob sources');

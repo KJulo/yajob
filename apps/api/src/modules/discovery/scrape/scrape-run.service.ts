@@ -3,6 +3,7 @@ import {
   type JobSource,
   type NormalizedJob,
   NormalizedJobSchema,
+  normalizeKeywords,
   type SearchQuery,
   type WorkMode,
 } from '@yajob/shared';
@@ -141,6 +142,9 @@ export class ScrapeRunService {
       throw new InvalidScrapeOverridesError('Include overrides need at least one keyword.');
     }
     if (includeKeywords !== undefined) {
+      const invalid = includeKeywords.find((word) => normalizeKeywords(word) === '');
+      if (invalid !== undefined)
+        throw new InvalidScrapeOverridesError(`Keyword "${invalid}" has no letters or digits.`);
       const both = overlappingKeywords(includeKeywords, stored.excludeKeywords);
       if (both.length > 0)
         throw new InvalidScrapeOverridesError(
