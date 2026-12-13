@@ -13,15 +13,29 @@ import {
 const DEFAULT_LIST_LIMIT = 50;
 
 /**
- * Strips C0/C1 control characters (`\p{Cc}`) and Unicode format characters (`\p{Cf}`, including
- * bidi overrides/isolates, zero-width characters and BOM) after collapsing CR/LF/TAB into spaces
- * so untrusted scraped text cannot inject terminal escape sequences or spoof display order, and
- * normalizes to NFC so combining accents do not skew column padding.
+ * Unsafe terminal control and spoofing format characters:
+ * - `\p{Cc}`: C0/C1 controls and DEL (prevents ANSI/CSI/OSC escape injection).
+ * - `\p{Bidi_Control}`: bidi embeddings/overrides (U+202A–U+202E), isolates (U+2066–U+2069),
+ *   and directional marks (U+061C, U+200E, U+200F) that can spoof visual display order in
+ *   bidi-aware terminals.
+ * - U+200B (ZWSP), U+2060 (Word Joiner), U+206A–U+206F (deprecated format controls),
+ *   U+FEFF (BOM / ZWNBSP): invisible format characters with no shaping role in single-line cells
+ *   that can hide text or spoof URLs and names.
+ *
+ * Keeps ZWJ (U+200D), ZWNJ (U+200C), soft hyphen (U+00AD) and variation selectors so emoji
+ * sequences and scripts such as Persian and Hindi render intact.
+ */
+const UNSAFE_TERMINAL_CHARS = /[\p{Cc}\p{Bidi_Control}\u200B\u2060\u206A-\u206F\uFEFF]/gu;
+
+/**
+ * Collapses CR/LF/TAB into spaces, strips C0/C1 controls, bidi controls and invisible spoofing
+ * format characters while keeping ZWJ/ZWNJ, soft hyphens and variation selectors, and normalizes
+ * to NFC so untrusted scraped text cannot inject escape sequences or spoof display order.
  */
 export function sanitizeTerminalCell(text: string): string {
   return text
     .replace(/[\r\n\t]+/g, ' ')
-    .replace(/[\p{Cc}\p{Cf}]/gu, '')
+    .replace(UNSAFE_TERMINAL_CHARS, '')
     .normalize('NFC')
     .trim();
 }
