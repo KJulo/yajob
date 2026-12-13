@@ -136,7 +136,6 @@ const MAX_ERROR_MESSAGE_LENGTH = 2000;
 export class ScrapeRunService {
   private readonly logger = new Logger(ScrapeRunService.name);
   private repairDone = false;
-  private repairInFlight: Promise<void> | undefined;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -221,22 +220,17 @@ export class ScrapeRunService {
     options.onStart?.(query, profile, matchesSaved);
 
     if (!signal.aborted && !this.repairDone) {
-      this.repairInFlight ??= this.jobOffers
-        .repairUnpublishedRoots(signal)
-        .then(({ repaired, failed }) => {
-          if (repaired > 0 || failed > 0)
-            this.logger.log(
-              `Repaired ${String(repaired)} duplicate groups with unpublished roots, ${String(failed)} failed`,
-            );
-          if (failed === 0 && !signal.aborted) this.repairDone = true;
-        })
-        .catch((error: unknown) => {
-          this.logger.warn(`Could not repair duplicate groups: ${messageOf(error)}`);
-        })
-        .finally(() => {
-          this.repairInFlight = undefined;
-        });
-      await this.repairInFlight;
+      try {
+        const { repaired, failed } = await this.jobOffers.repairUnpublishedRoots(signal);
+        const message = `Repaired ${String(repaired)} duplicate groups with unpublished roots, ${String(failed)} failed`;
+        if (failed > 0) this.logger.warn(message);
+        else if (repaired > 0) this.logger.log(message);
+        // The signal can change while the repair awaits database operations.
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        if (failed === 0 && !signal.aborted) this.repairDone = true;
+      } catch (error) {
+        this.logger.warn(`Could not repair duplicate groups: ${messageOf(error)}`);
+      }
     }
 
     const results: SourceRunResult[] = [];

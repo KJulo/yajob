@@ -38,7 +38,40 @@ const PEER_ORDER_BY: Prisma.JobOfferOrderByWithRelationInput[] = [
 const MAX_TRANSACTION_ATTEMPTS = 6;
 const RETRY_BASE_DELAY_MS = 10;
 const RETRY_MAX_DELAY_MS = 200;
-const MAX_CONSECUTIVE_REPAIR_FAILURES = 3;
+const MAX_CONSECUTIVE_DATABASE_FAILURES = 3;
+
+function isDatabaseUnavailable(error: unknown): boolean {
+  const pending: unknown[] = [error];
+  const seen = new Set<object>();
+  while (pending.length > 0 && seen.size < 20) {
+    const current = pending.pop();
+    if (current === null || typeof current !== 'object' || seen.has(current)) continue;
+    seen.add(current);
+    const record = current as Record<string, unknown>;
+    for (const value of [
+      record.code,
+      record.originalCode,
+      record.message,
+      record.originalMessage,
+    ]) {
+      if (
+        typeof value === 'string' &&
+        /^(P1008|P2034)$|SQLITE_(BUSY|LOCKED|READONLY|IOERR|FULL)|database (?:is locked|table is locked|is readonly|or disk is full)|disk I\/O error|attempt to write a readonly database/i.test(
+          value,
+        )
+      )
+        return true;
+    }
+    if (record.kind === 'SocketTimeout') return true;
+    if (
+      typeof record.extendedCode === 'number' &&
+      [5, 6, 8, 10, 13].includes(record.extendedCode & 255)
+    )
+      return true;
+    pending.push(record.cause, record.meta, record.driverAdapterError);
+  }
+  return false;
+}
 
 const RETRYABLE_PRISMA_CODES = new Set([
   // SQLite busy / lock-upgrade conflict mapped by `@prisma/adapter-better-sqlite3` ("Operation has timed out").
@@ -261,7 +294,7 @@ export class JobOfferStore {
     const fingerprints = candidates.flatMap(({ fingerprint }) =>
       fingerprint === null ? [] : [fingerprint],
     );
-    let consecutiveFailures = 0;
+    let consecutiveDatabaseFailures = 0;
     for (let offset = 0; offset < fingerprints.length; offset += 500) {
       if (signal?.aborted) break;
       const liveGroups = await this.prisma.jobOffer.findMany({
@@ -278,15 +311,17 @@ export class JobOfferStore {
         try {
           await this.reconcileGroup(fingerprint);
           counts.repaired++;
-          consecutiveFailures = 0;
+          consecutiveDatabaseFailures = 0;
         } catch (error) {
           counts.failed++;
-          consecutiveFailures++;
+          consecutiveDatabaseFailures = isDatabaseUnavailable(error)
+            ? consecutiveDatabaseFailures + 1
+            : 0;
           this.logger.warn(`Could not repair duplicate group ${fingerprint}: ${String(error)}`);
           if (signal?.aborted) break;
-          if (consecutiveFailures >= MAX_CONSECUTIVE_REPAIR_FAILURES) {
+          if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
             this.logger.warn(
-              `Stopping duplicate group repair after ${String(consecutiveFailures)} consecutive failures`,
+              `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} consecutive database failures`,
             );
             return counts;
           }

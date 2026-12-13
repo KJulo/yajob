@@ -213,30 +213,6 @@ describe('ScrapeRunService', () => {
     expect(repair).toHaveBeenCalledTimes(2);
   });
 
-  it('shares the repair in flight across concurrent scrapes', async () => {
-    const service = await boot([]);
-    const store = moduleRef?.get(JobOfferStore);
-    if (store === undefined) throw new Error('Missing store');
-    let finish: ((result: { repaired: number; failed: number }) => void) | undefined;
-    const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
-    const onStart = vi.fn();
-    const first = service.scrape(profileId, { onStart });
-    const second = service.scrape(profileId, { onStart });
-    await vi.waitFor(() => {
-      expect(onStart).toHaveBeenCalledTimes(2);
-      expect(repair).toHaveBeenCalledTimes(1);
-    });
-    if (finish === undefined) throw new Error('Repair did not start');
-    finish({ repaired: 0, failed: 0 });
-    await Promise.all([first, second]);
-    expect(repair).toHaveBeenCalledTimes(1);
-  });
-
   it('runs legacy repair only once across scrapes', async () => {
     const service = await boot([fakeProvider({ source: 'one' })]);
     const store = moduleRef?.get(JobOfferStore);

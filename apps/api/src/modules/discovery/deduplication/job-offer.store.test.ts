@@ -565,7 +565,7 @@ describe('JobOfferStore', () => {
       reconcile.mockRestore();
     });
 
-    it('stops after three consecutive failures, resetting the streak after success', async () => {
+    it('stops after three consecutive database failures, resetting the streak after success', async () => {
       const fingerprints = Array.from({ length: 6 }, (_, i) => ({ fingerprint: String(i) }));
       const prisma = moduleRef.get(PrismaService);
       const first = vi
@@ -577,14 +577,48 @@ describe('JobOfferStore', () => {
         .mockResolvedValueOnce(fingerprints as never);
       const reconcile = vi
         .spyOn(store, 'reconcileGroup')
-        .mockRejectedValueOnce(new Error('busy'))
+        .mockRejectedValueOnce(new Error('SQLITE_BUSY'))
         .mockResolvedValueOnce()
-        .mockRejectedValue(new Error('busy'));
+        .mockRejectedValueOnce({ code: 'P1008' })
+        .mockRejectedValueOnce({
+          meta: { driverAdapterError: { cause: { originalCode: 'SQLITE_READONLY' } } },
+        })
+        .mockRejectedValue({
+          meta: { driverAdapterError: { cause: { kind: 'sqlite', extendedCode: 10 } } },
+        });
       const warn = vi.spyOn(Logger.prototype, 'warn');
       expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 1, failed: 4 });
       expect(reconcile).toHaveBeenCalledTimes(5);
       expect(warn).toHaveBeenCalledTimes(5);
-      expect(warn).toHaveBeenLastCalledWith(expect.stringContaining('3 consecutive failures'));
+      expect(warn).toHaveBeenLastCalledWith(
+        expect.stringContaining('3 consecutive database failures'),
+      );
+      first.mockRestore();
+      find.mockRestore();
+      reconcile.mockRestore();
+      warn.mockRestore();
+    });
+
+    it('continues past three consecutive group-specific failures', async () => {
+      const fingerprints = Array.from({ length: 5 }, (_, i) => ({ fingerprint: String(i) }));
+      const prisma = moduleRef.get(PrismaService);
+      const first = vi
+        .spyOn(prisma.jobOffer, 'findFirst')
+        .mockResolvedValueOnce({ id: 'x' } as never);
+      const find = vi
+        .spyOn(prisma.jobOffer, 'findMany')
+        .mockResolvedValueOnce(fingerprints as never)
+        .mockResolvedValueOnce(fingerprints as never);
+      const reconcile = vi
+        .spyOn(store, 'reconcileGroup')
+        .mockRejectedValueOnce(new Error('bad data'))
+        .mockRejectedValueOnce(new Error('bad data'))
+        .mockRejectedValueOnce(new Error('bad data'))
+        .mockResolvedValue();
+      const warn = vi.spyOn(Logger.prototype, 'warn');
+      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 2, failed: 3 });
+      expect(reconcile).toHaveBeenCalledTimes(5);
+      expect(warn).toHaveBeenCalledTimes(3);
       first.mockRestore();
       find.mockRestore();
       reconcile.mockRestore();
