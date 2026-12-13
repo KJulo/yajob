@@ -10,7 +10,7 @@ import {
   searchContext,
   testConfigModule,
 } from '../../../../test/fake-job-provider.js';
-import { DatabaseModule } from '../../../database/index.js';
+import { DatabaseModule, PrismaService } from '../../../database/index.js';
 import { consumeSearch } from '../providers/consume-search.js';
 import { computeJobFingerprint } from './fingerprint.js';
 import { JobOfferStore } from './job-offer.store.js';
@@ -491,8 +491,8 @@ describe('JobOfferStore', () => {
         T2,
       );
 
-      expect(await store.repairUnpublishedRoots()).toBe(1);
-      expect(await store.repairUnpublishedRoots()).toBe(0);
+      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 1, failed: 0 });
+      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 0, failed: 0 });
       const rows = await database.prisma.jobOffer.findMany({
         where: {
           id: { in: [root.jobOffer.id, live.jobOffer.id, goneA.jobOffer.id, goneB.jobOffer.id] },
@@ -514,10 +514,54 @@ describe('JobOfferStore', () => {
         data: { unpublishedAt: T4 },
       });
 
-      expect(await store.repairUnpublishedRoots()).toBe(1);
+      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 1, failed: 0 });
       const rows = await database.prisma.jobOffer.findMany({ orderBy: { firstSeenAt: 'asc' } });
       expect(rows.map((row) => row.duplicateOfId)).toEqual([null, null, live.jobOffer.id]);
-      expect(await store.repairUnpublishedRoots()).toBe(0);
+      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 0, failed: 0 });
+    });
+
+    it('continues after a fingerprint group fails', async () => {
+      for (const title of ['First title', 'Second title']) {
+        const root = await store.upsert(fakeJob('getonbrd', { externalId: title, title }), T1);
+        await store.upsert(fakeJob('linkedin', { externalId: title, title }), T2);
+        await database.prisma.jobOffer.update({
+          where: { id: root.jobOffer.id },
+          data: { unpublishedAt: T3 },
+        });
+      }
+      const reconcile = store.reconcileGroup.bind(store);
+      const spy = vi
+        .spyOn(store, 'reconcileGroup')
+        .mockRejectedValueOnce(new Error('SQLITE_BUSY'))
+        .mockImplementation(reconcile);
+      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 1, failed: 1 });
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 1, failed: 0 });
+      spy.mockRestore();
+    });
+
+    it('queries candidate fingerprints in bounded chunks', async () => {
+      const fingerprints = Array.from({ length: 501 }, (_, i) => ({ fingerprint: String(i) }));
+      const prisma = moduleRef.get(PrismaService);
+      const first = vi
+        .spyOn(prisma.jobOffer, 'findFirst')
+        .mockResolvedValueOnce({ id: 'candidate' } as never);
+      const find = vi
+        .spyOn(prisma.jobOffer, 'findMany')
+        .mockResolvedValueOnce(fingerprints as never)
+        .mockResolvedValueOnce(fingerprints.slice(0, 500) as never)
+        .mockResolvedValueOnce(fingerprints.slice(500) as never);
+      const reconcile = vi.spyOn(store, 'reconcileGroup').mockResolvedValue();
+      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 501, failed: 0 });
+      expect(find).toHaveBeenCalledTimes(3);
+      expect(find.mock.calls[1]?.[0]?.where?.fingerprint).toEqual({
+        in: fingerprints.slice(0, 500).map((row) => row.fingerprint),
+      });
+      expect(find.mock.calls[2]?.[0]?.where?.fingerprint).toEqual({ in: ['500'] });
+      expect(reconcile).toHaveBeenCalledTimes(501);
+      first.mockRestore();
+      find.mockRestore();
+      reconcile.mockRestore();
     });
 
     it('stops repairing between fingerprint groups when aborted', async () => {
@@ -535,10 +579,13 @@ describe('JobOfferStore', () => {
         await reconcile(fingerprint, tx);
         controller.abort();
       });
-      expect(await store.repairUnpublishedRoots(controller.signal)).toBe(1);
+      expect(await store.repairUnpublishedRoots(controller.signal)).toEqual({
+        repaired: 1,
+        failed: 0,
+      });
       expect(spy).toHaveBeenCalledTimes(1);
       spy.mockRestore();
-      expect(await store.repairUnpublishedRoots()).toBe(1);
+      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 1, failed: 0 });
     });
 
     it('excludes an unpublished same-source row from canonical offers', async () => {

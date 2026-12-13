@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import type { JobLocation, NormalizedJob } from '@yajob/shared';
 
 import {
@@ -180,6 +180,7 @@ function sameLocationSet(
  */
 @Injectable()
 export class JobOfferStore {
+  private readonly logger = new Logger(JobOfferStore.name);
   /** Serializes transactions within this store instance so concurrent in-process calls never contend on SQLite's single connection. */
   private writeQueue: Promise<void> = Promise.resolve();
 
@@ -240,34 +241,49 @@ export class JobOfferStore {
   }
 
   /** Repairs legacy groups with live postings linked to unpublished roots. */
-  async repairUnpublishedRoots(signal?: AbortSignal): Promise<number> {
-    if (signal?.aborted) return 0;
+  async repairUnpublishedRoots(
+    signal?: AbortSignal,
+  ): Promise<{ repaired: number; failed: number }> {
+    const counts = { repaired: 0, failed: 0 };
+    if (signal?.aborted) return counts;
+    const where = {
+      fingerprint: { not: null },
+      duplicateOf: { unpublishedAt: { not: null } },
+    } satisfies Prisma.JobOfferWhereInput;
+    const candidate = await this.prisma.jobOffer.findFirst({ where, select: { id: true } });
+    if (candidate === null || signal?.aborted) return counts;
     const candidates = await this.prisma.jobOffer.findMany({
-      where: {
-        fingerprint: { not: null },
-        duplicateOf: { unpublishedAt: { not: null } },
-      },
+      where,
       select: { fingerprint: true },
       distinct: ['fingerprint'],
     });
     const fingerprints = candidates.flatMap(({ fingerprint }) =>
       fingerprint === null ? [] : [fingerprint],
     );
-    if (fingerprints.length === 0 || signal?.aborted) return 0;
-    const liveGroups = await this.prisma.jobOffer.findMany({
-      where: { fingerprint: { in: fingerprints }, unpublishedAt: null },
-      select: { fingerprint: true },
-      distinct: ['fingerprint'],
-    });
-    let repaired = 0;
-    for (const { fingerprint } of liveGroups) {
+    for (let offset = 0; offset < fingerprints.length; offset += 500) {
       if (signal?.aborted) break;
-      if (fingerprint !== null) {
-        await this.reconcileGroup(fingerprint);
-        repaired++;
+      const liveGroups = await this.prisma.jobOffer.findMany({
+        where: {
+          fingerprint: { in: fingerprints.slice(offset, offset + 500) },
+          unpublishedAt: null,
+        },
+        select: { fingerprint: true },
+        distinct: ['fingerprint'],
+      });
+      for (const { fingerprint } of liveGroups) {
+        if (signal?.aborted) break;
+        if (fingerprint === null) continue;
+        try {
+          await this.reconcileGroup(fingerprint);
+          counts.repaired++;
+        } catch (error) {
+          if (signal?.aborted) break;
+          counts.failed++;
+          this.logger.warn(`Could not repair duplicate group ${fingerprint}: ${String(error)}`);
+        }
       }
     }
-    return repaired;
+    return counts;
   }
 
   /**

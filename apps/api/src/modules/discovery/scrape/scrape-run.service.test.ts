@@ -167,6 +167,16 @@ describe('ScrapeRunService', () => {
     expect(result.runs[0]?.status).toBe('succeeded');
   });
 
+  it('runs legacy repair only once across scrapes', async () => {
+    const service = await boot([fakeProvider({ source: 'one' })]);
+    const store = moduleRef?.get(JobOfferStore);
+    if (store === undefined) throw new Error('Missing store');
+    const repair = vi.spyOn(store, 'repairUnpublishedRoots');
+    await service.scrape(profileId);
+    await service.scrape(profileId);
+    expect(repair).toHaveBeenCalledTimes(1);
+  });
+
   it('skips repair when already aborted', async () => {
     const service = await boot([fakeProvider({ source: 'one' })]);
     const store = moduleRef?.get(JobOfferStore);
