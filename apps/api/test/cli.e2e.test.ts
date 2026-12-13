@@ -1,12 +1,13 @@
 import { Injectable, Module } from '@nestjs/common';
 import { Command, CommandRunner, Option } from 'nest-commander';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CliError } from '../src/cli/cli-error.js';
 import { CliOutput, type CliStreams } from '../src/cli/cli-output.js';
 import { CLI_COMMAND_MODULES } from '../src/cli/commands/index.js';
 import { runCli, type RunCliOptions } from '../src/cli/run-cli.js';
 import { readApiVersion } from '../src/config/version.js';
+import { PrismaService } from '../src/database/prisma.service.js';
 import { DiscoveryModule, JobProviderRegistry } from '../src/modules/discovery/index.js';
 
 // Runs the `yajob` CLI in-process, as `pnpm yajob …` does (src/cli.ts only forwards process.argv
@@ -39,6 +40,8 @@ async function yajob(
 
 afterEach(() => {
   delete process.env.ENABLED_JOB_SOURCES;
+  delete process.env.PORT;
+  vi.restoreAllMocks();
 });
 
 describe('yajob --help', () => {
@@ -53,6 +56,20 @@ describe('yajob --help', () => {
     expect(stdout).toMatch(/^ {2}help \[command\]\s+display help for command/m);
     expect(stdout).toContain('Run "yajob help <command>"');
   });
+
+  it.each([['--help'], ['help', 'sources'], ['sources', '--help'], ['--version']])(
+    'serves %s without validating configuration or connecting to the database',
+    async (...args) => {
+      process.env.PORT = 'abc';
+      process.env.ENABLED_JOB_SOURCES = 'not-a-board';
+      const connect = vi.spyOn(PrismaService.prototype, 'onModuleInit');
+      const result = await yajob(args);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).not.toBe('');
+      expect(result.stderr).toBe('');
+      expect(connect).not.toHaveBeenCalled();
+    },
+  );
 
   it('lists every registered command module', async () => {
     const { stdout } = await yajob(['--help']);
@@ -101,6 +118,23 @@ describe('yajob', () => {
 
     expect(exitCode).toBe(1);
     expect(stderr).toContain("unknown option '--nope'");
+  });
+
+  it('prints an environment validation failure once, without Nest startup errors', async () => {
+    process.env.PORT = 'abc';
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { exitCode, stderr } = await yajob(['sources']);
+    expect(exitCode).toBe(1);
+    expect(stderr).toMatch(/^yajob: Invalid environment configuration: .*PORT\n$/);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('disconnects the database when a lifecycle hook fails', async () => {
+    process.env.ENABLED_JOB_SOURCES = 'not-a-board';
+    const disconnect = vi.spyOn(PrismaService.prototype, 'onModuleDestroy');
+    const { exitCode } = await yajob(['sources']);
+    expect(exitCode).toBe(1);
+    expect(disconnect).toHaveBeenCalledOnce();
   });
 
   it('reports an invalid configuration as one line and fails', async () => {
@@ -154,6 +188,7 @@ class ProbeCommand extends CommandRunner {
   }
 
   run(_args: string[], options?: { fail?: string }): Promise<void> {
+    if (options?.fail === 'zero') throw new CliError('invalid exit code', 0);
     if (options?.fail === 'expected') throw new CliError('nothing to do', 3);
     if (options?.fail === 'unexpected') throw new Error('boom');
     this.output.line(`sources: ${this.registry.sources().length.toString()}`);
@@ -185,6 +220,12 @@ describe('a command module', () => {
     expect(exitCode).toBe(3);
     expect(stdout).toBe('');
     expect(stderr).toBe('yajob: nothing to do\n');
+  });
+
+  it('rejects a zero exit code for a CliError', async () => {
+    const { exitCode, stderr } = await yajob(['probe', '--fail', 'zero'], commands);
+    expect(exitCode).toBe(1);
+    expect(stderr).toBe('yajob: invalid exit code\n');
   });
 
   it('turns any other error into exit code 1', async () => {

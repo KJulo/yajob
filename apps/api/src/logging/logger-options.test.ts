@@ -20,15 +20,25 @@ describe('createLoggerOptions', () => {
     expect(stream.fd).toBe(2);
   });
 
-  it('sends pretty development logs to the chosen destination', () => {
+  it('uses a synchronous pretty stream for CLI development logs', () => {
     const { pinoHttp } = createLoggerOptions(
       { NODE_ENV: 'development', LOG_LEVEL: 'debug' },
       'stderr',
     );
+    expect(Array.isArray(pinoHttp)).toBe(true);
+    const [options, stream] = pinoHttp as [
+      { level: string; transport?: unknown },
+      { write: unknown },
+    ];
+    expect(options.level).toBe('debug');
+    expect(options.transport).toBeUndefined();
+    expect(stream.write).toBeTypeOf('function');
+  });
 
+  it('keeps the pretty worker transport for the API', () => {
+    const { pinoHttp } = createLoggerOptions({ NODE_ENV: 'development', LOG_LEVEL: 'debug' });
     expect(pinoHttp).toMatchObject({
-      level: 'debug',
-      transport: { target: 'pino-pretty', options: { destination: 2 } },
+      transport: { target: 'pino-pretty', options: { destination: 1 } },
     });
   });
 });

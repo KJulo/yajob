@@ -1,12 +1,51 @@
-import { type INestApplicationContext, Logger as NestLogger, type Type } from '@nestjs/common';
-import { CommandFactory, CommandRunnerService } from 'nest-commander';
+import { type DynamicModule, Module, type Type } from '@nestjs/common';
+import { MODULE_METADATA } from '@nestjs/common/constants';
+import { NestFactory } from '@nestjs/core';
+import { CommandRunner, CommandRunnerModule, CommandRunnerService } from 'nest-commander';
 import { Logger } from 'nestjs-pino';
 
 import { readApiVersion } from '../config/version.js';
 import { CliError } from './cli-error.js';
 import { type CliStreams, PROCESS_STREAMS } from './cli-output.js';
-import { CLI_NAME } from './cli-program.js';
+import { CLI_NAME, CliProgram } from './cli-program.js';
 import { CliModule } from './cli.module.js';
+import { CLI_COMMAND_MODULES } from './commands/index.js';
+
+@Module({})
+class CommandRootModule {}
+
+// Help needs command metadata, not the services injected into command constructors.
+function helpModule(commands: readonly Type[]): DynamicModule {
+  const providers = commands.flatMap((module) => {
+    const entries: unknown = Reflect.getMetadata(MODULE_METADATA.PROVIDERS, module);
+    if (!Array.isArray(entries)) return [];
+    return (entries as unknown[])
+      .filter(
+        (entry): entry is Type<CommandRunner> =>
+          typeof entry === 'function' &&
+          (entry as unknown as { prototype: unknown }).prototype instanceof CommandRunner,
+      )
+      .map((entry) => ({
+        provide: entry,
+        useValue: Object.create(
+          (entry as unknown as { prototype: CommandRunner }).prototype,
+        ) as CommandRunner,
+      }));
+  });
+  return { module: CommandRootModule, providers: [...providers, CliProgram] };
+}
+
+function isHelpRequest(args: readonly string[]): boolean {
+  return (
+    args[0] === 'help' ||
+    args[0] === '--help' ||
+    args[0] === '-h' ||
+    args[1] === '--help' ||
+    args[1] === '-h' ||
+    args[0] === '--version' ||
+    args[0] === '-V'
+  );
+}
 
 export interface RunCliOptions {
   /** Where commands, help and errors are printed. Defaults to the process's stdout and stderr. */
@@ -27,42 +66,36 @@ export async function runCli(
 ): Promise<number> {
   const streams = options.streams ?? PROCESS_STREAMS;
   let failure: unknown;
-  let app: INestApplicationContext;
+  const isHelp = isHelpRequest(args);
+  const root = isHelp
+    ? helpModule(options.commands ?? CLI_COMMAND_MODULES)
+    : CliModule.forRoot({ streams, ...(options.commands && { commands: options.commands }) });
+  const module = CommandRunnerModule.forModule(root, {
+    version: readApiVersion(),
+    outputConfiguration: { writeOut: streams.out, writeErr: streams.err },
+    helpConfiguration: { sortSubcommands: true },
+    serviceErrorHandler: (error) => {
+      failure = error;
+    },
+  });
   try {
-    app = await CommandFactory.createWithoutRunning(
-      CliModule.forRoot({ streams, ...(options.commands && { commands: options.commands }) }),
-      {
-        // Nest's own startup lines are buffered and replayed through pino below, which drops them
-        // under the CLI's default `warn` level.
-        bufferLogs: true,
-        // Nest aborts the process on a startup error by default; report it like any other failure.
-        abortOnError: false,
-        version: readApiVersion(),
-        outputConfiguration: { writeOut: streams.out, writeErr: streams.err },
-        helpConfiguration: { sortSubcommands: true },
-        serviceErrorHandler: (error) => {
-          failure = error;
-        },
-      },
-    );
-  } catch (error) {
-    // Detach Nest's log buffer, which nothing will replay now (the error is reported below).
-    NestLogger.flush();
-    return reportFailure(error, streams);
-  }
-
-  try {
-    app.useLogger(app.get(Logger));
-    app.flushLogs();
-    await app.get(CommandRunnerService).run(['node', CLI_NAME, ...args]);
-  } catch (error) {
-    failure ??= error;
-  } finally {
+    // NestFactory.create returns before lifecycle hooks run, so even a failed init can be closed.
+    const app = await NestFactory.create(module, { logger: false, abortOnError: false });
     try {
-      await app.close();
+      await app.init();
+      if (!isHelp) app.useLogger(app.get(Logger));
+      await app.get(CommandRunnerService).run(['node', CLI_NAME, ...args]);
     } catch (error) {
       failure ??= error;
+    } finally {
+      try {
+        await app.close();
+      } catch (error) {
+        failure ??= error;
+      }
     }
+  } catch (error) {
+    failure ??= error;
   }
   return failure === undefined ? 0 : reportFailure(failure, streams);
 }
@@ -74,10 +107,10 @@ function reportFailure(error: unknown, streams: CliStreams): number {
   if (isCommanderExit(error)) return error.exitCode;
   if (error instanceof CliError) {
     streams.err(`${CLI_NAME}: ${error.message}\n`);
-    return error.exitCode;
+    return Number.isInteger(error.exitCode) && error.exitCode > 0 ? error.exitCode : 1;
   }
   const message = error instanceof Error ? error.message : String(error);
-  streams.err(`${CLI_NAME}: ${message}\n`);
+  streams.err(`${CLI_NAME}: ${message.replace(/\s*\n\s*/g, ' ')}\n`);
   return 1;
 }
 

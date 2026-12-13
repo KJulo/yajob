@@ -2,6 +2,7 @@ import { API_BASE_PATH } from '@yajob/shared';
 import type { Params } from 'nestjs-pino';
 import { pino } from 'pino';
 import type { Options as PinoHttpOptions } from 'pino-http';
+import pinoPretty from 'pino-pretty';
 
 import type { Env } from '../config/env.js';
 
@@ -36,19 +37,30 @@ export function createLoggerOptions(
       if (isHealthCheck && res.statusCode >= 200 && res.statusCode < 300) return 'debug';
       return 'info';
     },
-    ...(pretty && {
-      transport: {
-        target: 'pino-pretty',
-        options: {
+    ...(pretty &&
+      destination !== 'stderr' && {
+        transport: {
+          target: 'pino-pretty',
+          options: {
+            singleLine: true,
+            translateTime: 'SYS:HH:MM:ss.l',
+            ignore: 'pid,hostname',
+            destination: fd,
+          },
+        },
+      }),
+  };
+  // The API keeps its worker transport; the short-lived CLI writes synchronously.
+  if (pretty && destination !== 'stderr') return { pinoHttp: options };
+  const stream =
+    pretty && destination === 'stderr'
+      ? pinoPretty({
+          destination: fd,
+          sync: true,
           singleLine: true,
           translateTime: 'SYS:HH:MM:ss.l',
           ignore: 'pid,hostname',
-          destination: fd,
-        },
-      },
-    }),
-  };
-  // pino-pretty writes to `destination` itself; JSON lines go to a synchronous stream on the same
-  // file descriptor, so nothing is lost when a short-lived CLI command exits.
-  return { pinoHttp: pretty ? options : [options, pino.destination({ dest: fd, sync: true })] };
+        })
+      : pino.destination({ dest: fd, sync: true });
+  return { pinoHttp: [options, stream] };
 }
