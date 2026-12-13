@@ -1,6 +1,8 @@
 import type { Type } from '@nestjs/common';
 
 import { ProfileCommandModule } from './profile/profile.module.js';
+import { ExportCommandModule } from './export/export.module.js';
+import { ListCommandModule } from './list/list.module.js';
 import { ScrapeCommandModule } from './scrape/scrape.module.js';
 import { SourcesCommandModule } from './sources/sources.module.js';
 
@@ -14,4 +16,6 @@ export const CLI_COMMAND_MODULES: readonly Type[] = [
   ProfileCommandModule,
   ScrapeCommandModule,
   SourcesCommandModule,
+  ListCommandModule,
+  ExportCommandModule,
 ];

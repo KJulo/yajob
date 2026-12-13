@@ -135,6 +135,50 @@ describe('ScrapeRunService', () => {
     ]);
   });
 
+  it('repairs a legacy unpublished root even when the source does not return it', async () => {
+    const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
+    const store = moduleRef?.get(JobOfferStore);
+    if (store === undefined) throw new Error('Missing store');
+    const root = await store.upsert(
+      fakeJob('old-source', { externalId: 'root' }),
+      new Date('2026-01-01'),
+    );
+    const live = await store.upsert(
+      fakeJob('other-source', { externalId: 'live' }),
+      new Date('2026-01-02'),
+    );
+    await prisma.jobOffer.update({
+      where: { id: root.jobOffer.id },
+      data: { unpublishedAt: new Date('2026-01-03') },
+    });
+
+    const result = await service.scrape(profileId);
+    expect(result.runs[0]?.status).toBe('succeeded');
+    const rows = await prisma.jobOffer.findMany({ orderBy: { firstSeenAt: 'asc' } });
+    expect(rows.map((row) => row.duplicateOfId)).toEqual([live.jobOffer.id, null]);
+  });
+
+  it('continues the scrape if legacy group repair fails', async () => {
+    const service = await boot([fakeProvider({ source: 'one' })]);
+    const store = moduleRef?.get(JobOfferStore);
+    if (store === undefined) throw new Error('Missing store');
+    vi.spyOn(store, 'repairUnpublishedRoots').mockRejectedValueOnce(new Error('repair failed'));
+    const result = await service.scrape(profileId);
+    expect(result.runs[0]?.status).toBe('succeeded');
+  });
+
+  it('skips repair when already aborted', async () => {
+    const service = await boot([fakeProvider({ source: 'one' })]);
+    const store = moduleRef?.get(JobOfferStore);
+    if (store === undefined) throw new Error('Missing store');
+    const repair = vi.spyOn(store, 'repairUnpublishedRoots');
+    const controller = new AbortController();
+    controller.abort();
+    const result = await service.scrape(profileId, { signal: controller.signal });
+    expect(repair).not.toHaveBeenCalled();
+    expect(result.runs).toEqual([]);
+  });
+
   it('passes the expanded profile query to every provider', async () => {
     const provider = fakeProvider({ source: 'one' });
     const service = await boot([provider]);

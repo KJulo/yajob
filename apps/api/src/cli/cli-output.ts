@@ -7,12 +7,28 @@ export interface CliStreams {
   readonly err: TextWriter;
 }
 
+const guardedStreams = new WeakSet<NodeJS.WriteStream>();
+
+/**
+ * Swallows `EPIPE` on a process stream (the reader went away, e.g. `yajob export | head -1`) so the
+ * process ends quietly instead of crashing; any other stream error is rethrown. Registered once.
+ */
+function ignoreBrokenPipe(stream: NodeJS.WriteStream): NodeJS.WriteStream {
+  if (!guardedStreams.has(stream)) {
+    guardedStreams.add(stream);
+    stream.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EPIPE') throw error;
+    });
+  }
+  return stream;
+}
+
 export const PROCESS_STREAMS: CliStreams = {
   out: (text) => {
-    process.stdout.write(text);
+    ignoreBrokenPipe(process.stdout).write(text);
   },
   err: (text) => {
-    process.stderr.write(text);
+    ignoreBrokenPipe(process.stderr).write(text);
   },
 };
 
@@ -27,6 +43,11 @@ export class CliOutput {
   /** Prints one line of the command's result to stdout. */
   line(text = ''): void {
     this.streams.out(`${text}\n`);
+  }
+
+  /** Writes raw text to stdout without adding a newline (e.g. CSV or JSON export). */
+  write(text: string): void {
+    this.streams.out(text);
   }
 
   /** Prints one line of diagnostics (a warning, a notice) to stderr. */

@@ -92,7 +92,8 @@ model JobOffer {
 
   /// Cross-source dedup key, computed by YaJob (SHA-256 of normalized title, company and location).
   fingerprint   String?
-  /// Points to the canonical (earliest-seen) row from another source with the same fingerprint.
+  /// Points to the earliest-seen live row from another source with the same fingerprint, or the
+  /// earliest row when all are unpublished (ties broken by id).
   /// `null` when this row is canonical or has no cross-source duplicate.
   duplicateOfId String?
   duplicateOf   JobOffer?  @relation("JobOfferDuplicates", fields: [duplicateOfId], references: [id], onDelete: SetNull)
