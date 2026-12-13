@@ -183,8 +183,7 @@ export class ScrapeCommand extends CommandRunner {
     ]))
       this.output.line(line);
     for (const run of runs)
-      if (run.status !== 'succeeded' && run.errorMessage !== null)
-        this.output.warn(`${run.source}: ${run.errorMessage}`);
+      if (run.errorMessage !== null) this.output.warn(`${run.source}: ${run.errorMessage}`);
     const interrupted =
       controller.signal.aborted &&
       (runs.length < sources.length ||

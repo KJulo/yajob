@@ -524,20 +524,28 @@ describe('ScrapeRunService', () => {
     },
   );
 
-  it('counts previously unpublished postings when detail requests have stopped', async () => {
+  it('leaves old unpublished postings unknown when detail requests have stopped', async () => {
     const first = fakeJob('two', { externalId: 'a' });
     const second = fakeJob('two', { externalId: 'b' });
+    const third = fakeJob('two', { externalId: 'c' });
     const provider = fakeProvider({
       source: 'two',
-      jobs: [fakeListing(first), fakeListing(second)],
+      jobs: [fakeListing(first), fakeListing(second), fakeListing(third)],
       detailErrors: { a: new JobProviderError(jobSource('two'), 'rate_limited', 'HTTP 429') },
     });
     const service = await boot([provider]);
     const store = moduleRef?.get(JobOfferStore);
     if (store === undefined) throw new Error('not booted');
     await store.insertUnpublished(fakeListing(second), new Date(0));
+    await store.insertUnpublished(fakeListing(third), new Date(0));
     const [run] = (await service.scrape(profileId)).runs;
-    expect(run).toMatchObject({ found: 2, errors: 1, gone: 1 });
+    expect(run).toMatchObject({ found: 3, errors: 1, gone: 0, matched: 1, updated: 0 });
+    expect(run?.errorMessage).toContain(
+      '2 previously-unpublished postings could not be rechecked; try again later',
+    );
+    expect(
+      (await prisma.jobOffer.findFirstOrThrow({ where: { externalId: 'b' } })).unpublishedAt,
+    ).not.toBeNull();
     expect(provider.detailRequests).toEqual(['a']);
   });
 

@@ -231,6 +231,11 @@ describe('scrape options', () => {
       await scraper.scrape(profile.id, { sources: ['fake-gone'] });
       const gone = await db.prisma.jobOffer.findFirstOrThrow();
       expect(gone.unpublishedAt).not.toBeNull();
+      const cooling = await scraper.scrape(profile.id, {
+        sources: ['fake-gone'],
+        fetchDetails: false,
+      });
+      expect(cooling.runs[0]).toMatchObject({ gone: 1, matched: 0, errorMessage: null });
       const old = new Date(Date.now() - 2 * 86_400_000);
       await db.prisma.jobOffer.update({
         where: { id: gone.id },
@@ -240,7 +245,15 @@ describe('scrape options', () => {
         sources: ['fake-gone'],
         fetchDetails: false,
       });
-      expect(listing.runs[0]).toMatchObject({ gone: 1, matched: 0, updated: 0 });
+      expect(listing.runs[0]).toMatchObject({
+        gone: 0,
+        matched: 0,
+        updated: 0,
+        status: 'succeeded',
+      });
+      expect(listing.runs[0]?.errorMessage).toContain(
+        '1 previously-unpublished postings could not be rechecked; run without --no-details',
+      );
       expect(
         (await db.prisma.jobOffer.findUniqueOrThrow({ where: { id: gone.id } })).unpublishedAt,
       ).not.toBeNull();
@@ -250,7 +263,6 @@ describe('scrape options', () => {
         .mockResolvedValue({ status: 'found', job: full });
       const returned = await scraper.scrape(profile.id, {
         sources: ['fake-gone'],
-        fetchDetails: true,
       });
       expect(detail).toHaveBeenCalledOnce();
       expect(returned.runs[0]).toMatchObject({ matched: 1, gone: 0 });

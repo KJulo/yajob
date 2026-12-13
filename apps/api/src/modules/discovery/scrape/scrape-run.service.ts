@@ -404,6 +404,7 @@ class JobPipeline {
   constructor(private readonly options: JobPipelineOptions) {
     this.detailProvider = options.detailProvider;
     this.detailRequestsStopped = !options.fetchDetails;
+    options.tally.detailsDisabled = !options.fetchDetails;
   }
 
   async handle(job: NormalizedJob): Promise<void> {
@@ -475,7 +476,7 @@ class JobPipeline {
 
   /** Uses cached detail for published rows, and rechecks unpublished rows after a cooldown.
    * When detail requests are disabled (`fetchDetails: false`) or stopped after a rate limit/block,
-   * stored detail is still applied and confirmed removals stay `gone`. Fetch failures leave
+   * stored detail is still applied and removals stay `gone` during the cooldown. Fetch failures leave
    * unpublished rows untouched and return `unknown`. */
   private async withDetail(
     listing: NormalizedJob,
@@ -513,8 +514,11 @@ class JobPipeline {
         },
       };
     }
-    // The last confirmed removal remains the best known state when requests are disabled or stopped.
-    if (this.detailRequestsStopped) return unpublished ? 'gone' : fallback;
+    if (this.detailRequestsStopped) {
+      if (!unpublished) return fallback;
+      tally.unrecheckedUnpublished += 1;
+      return 'unknown';
+    }
     let result: Awaited<ReturnType<TwoPhaseJobProvider['fetchDetail']>>;
     try {
       result = await provider.fetchDetail(listing.externalId, context);
@@ -583,6 +587,8 @@ class RunTally {
   unpublished = 0;
   gone = 0;
   errors = 0;
+  unrecheckedUnpublished = 0;
+  detailsDisabled = false;
   readonly rejected: Record<JobRejection, number> = {
     keywords: 0,
     work_mode: 0,
@@ -628,16 +634,20 @@ class RunTally {
       unpublished: this.unpublished,
       gone: this.gone,
       errors: this.errors,
-      errorMessage: status === 'succeeded' ? null : this.errorMessage(),
+      errorMessage: this.errorMessage(),
     };
   }
 
   private errorMessage(): string | null {
-    if (this.messages.length === 0) {
+    const recheckNote =
+      this.unrecheckedUnpublished === 0
+        ? ''
+        : `${String(this.unrecheckedUnpublished)} previously-unpublished postings could not be rechecked; ${this.detailsDisabled ? 'run without --no-details' : 'try again later after the rate limit or block'}.`;
+    if (this.messages.length === 0 && !recheckNote) {
       return null;
     }
     const more = this.omitted > 0 ? ` (and ${String(this.omitted)} more)` : '';
-    const message = `${this.messages.join('; ')}${more}`;
+    const message = [recheckNote, `${this.messages.join('; ')}${more}`].filter(Boolean).join('; ');
     return message.length > MAX_ERROR_MESSAGE_LENGTH
       ? `${message.slice(0, MAX_ERROR_MESSAGE_LENGTH - 1)}…`
       : message;
