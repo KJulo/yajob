@@ -120,7 +120,6 @@ export class ScrapeCommand extends CommandRunner {
     }
     const sources = providers.map((provider) => provider.metadata.source);
     const controller = new AbortController();
-    let currentRunId: string | undefined;
     let interruptCode = 130;
     let unregister: (() => void) | undefined;
     const removeListener = () => {
@@ -131,10 +130,7 @@ export class ScrapeCommand extends CommandRunner {
     const abort = (signal: 'SIGINT' | 'SIGTERM') => {
       if (controller.signal.aborted) {
         removeListener();
-        const cleanup =
-          currentRunId === undefined
-            ? Promise.resolve()
-            : this.scraper.failInterrupted(currentRunId);
+        const cleanup = this.scraper.failInterrupted();
         let exited = false;
         const exit = () => {
           if (!exited) {
@@ -162,9 +158,6 @@ export class ScrapeCommand extends CommandRunner {
         overrides,
         fetchDetails: options.details !== false,
         signal: controller.signal,
-        onRunStarted: (runId) => {
-          currentRunId = runId;
-        },
         onStart: (query, effectiveProfile, matchesSaved) => {
           if (since !== undefined && since % 86_400_000 !== 0)
             this.output.warn(`--since ${options.since ?? ''} rounded up to ${String(days)} days`);

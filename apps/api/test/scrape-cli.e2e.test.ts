@@ -298,11 +298,11 @@ describe('yajob scrape', () => {
       interrupt?.('SIGINT');
       interrupt?.('SIGINT');
       await new Promise((resolve) => setTimeout(resolve, 1100));
-      expect(exit).toHaveBeenCalledExactlyOnceWith(130);
       yield alpha;
       return { complete: true };
     });
     await cli('scrape', '--source', 'fake-alpha');
+    expect(exit).toHaveBeenCalledExactlyOnceWith(130);
   });
   it('prints the restriction notice before running an opt-in restricted source', async () => {
     await profile();

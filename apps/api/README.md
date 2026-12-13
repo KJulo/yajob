@@ -76,9 +76,10 @@ this run that duplicate another source's posting (hidden in views that hide dupl
 every run that sees them. A failed source or no runs exits with code 1; interrupting a scrape once
 aborts gracefully and prints its summary. SIGINT exits with code 130 and SIGTERM with code 143
 (the conventional 128 plus signal number). A second interrupt attempts for up to one second to
-mark the current run failed before exiting. A later scrape recovers running rows whose recorded
-local owner process no longer exists; rows with unknown owners (including older runs) or owners on
-another host are left untouched because their liveness cannot be established safely.
+mark running rows owned by this process failed before exiting. A later scrape recovers running rows
+whose recorded local owner process no longer exists, and any running row older than 12 hours,
+including legacy rows without owner information. A long-running scrape that finishes after recovery
+can still record its final result.
 
 `pnpm yajob` runs the compiled `dist/cli.js`, so rebuild after changing the code. The package also
 declares it as its `yajob` binary.

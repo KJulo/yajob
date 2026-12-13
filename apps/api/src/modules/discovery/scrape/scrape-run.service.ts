@@ -56,7 +56,6 @@ export interface ScrapeOptions {
   ) => void;
   /** Cancels the scrape: the current source stops promptly and later sources do not start. */
   readonly signal?: AbortSignal;
-  readonly onRunStarted?: (runId: string) => void;
 }
 
 /** What one source's run did. Mirrors the `ScrapeRun` row, plus counters that are not stored. */
@@ -217,8 +216,13 @@ export class ScrapeRunService {
     const signal = options.signal ?? new AbortController().signal;
     options.onStart?.(query, profile, matchesSaved);
 
-    await this.runs.recoverStale();
-
+    if (!signal.aborted) {
+      try {
+        await this.runs.recoverStale();
+      } catch (error) {
+        this.logger.warn(`Could not recover stale scrape runs: ${messageOf(error)}`);
+      }
+    }
     if (!signal.aborted && !this.repairDone) {
       try {
         const { repaired, failed } = await this.jobOffers.repairUnpublishedRoots(signal);
@@ -246,15 +250,14 @@ export class ScrapeRunService {
           signal,
           options.fetchDetails ?? true,
           matchesSaved,
-          options.onRunStarted,
         ),
       );
     }
     return { searchProfileId: profile.id, query, runs: results, matchesSaved };
   }
 
-  async failInterrupted(runId: string): Promise<void> {
-    await this.runs.failInterrupted(runId);
+  async failInterrupted(): Promise<void> {
+    await this.runs.failInterrupted();
   }
 
   /** Runs one source; anything unexpected (even a database failure) stays within its result. */
@@ -265,7 +268,6 @@ export class ScrapeRunService {
     signal: AbortSignal,
     fetchDetails: boolean,
     matchesSaved: boolean,
-    onRunStarted?: (runId: string) => void,
   ): Promise<SourceRunResult> {
     const { source } = provider.metadata;
     let runId: string | null = null;
@@ -273,7 +275,6 @@ export class ScrapeRunService {
     try {
       const startedAt = new Date();
       runId = await this.runs.start(source, matchesSaved ? profile.id : null, startedAt);
-      onRunStarted?.(runId);
       return await this.runSource(
         provider,
         profile,
