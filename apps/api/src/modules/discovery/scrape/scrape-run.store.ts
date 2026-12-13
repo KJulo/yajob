@@ -1,5 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { KeywordMatchResult } from '@yajob/shared';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 
 import { PrismaService, type ScrapeRunStatus } from '../../../database/index.js';
@@ -7,6 +9,24 @@ import { PrismaService, type ScrapeRunStatus } from '../../../database/index.js'
 const STALE_RUN_AGE_MS = 12 * 60 * 60 * 1000;
 const DEAD_OWNER_MESSAGE = 'Scrape owner process no longer exists';
 const EXPIRED_RUN_MESSAGE = 'Scrape run exceeded the 12-hour recovery limit';
+
+// Linux start ticks are stable for a process and, with the boot id, distinguish PID reuse.
+function processIdentity(pid: number): string | null {
+  try {
+    const stat = readFileSync(`/proc/${String(pid)}/stat`, 'utf8');
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    const start = fields[19];
+    if (start === undefined) return null;
+    return `${readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()}:${start}`;
+  } catch {
+    return null;
+  }
+}
+
+const localHostname = hostname();
+const identity = processIdentity(process.pid) ?? `local:${randomUUID()}`;
+// Keep legacy hostname-only rows readable without a schema migration.
+const owner = `${localHostname}\n${identity}`;
 
 /** Final counters of a scrape run (`ScrapeRun` columns). */
 export interface ScrapeRunMetrics {
@@ -23,22 +43,28 @@ export interface ScrapeRunMetrics {
 @Injectable()
 export class ScrapeRunStore {
   private readonly logger = new Logger(ScrapeRunStore.name);
+  private readonly pendingStarts = new Set<Promise<unknown>>();
   constructor(private readonly prisma: PrismaService) {}
 
   /** Opens a `running` run of one source (`searchProfileId` is `null` when overrides change what the profile matches). Resolves its id. */
   async start(source: string, searchProfileId: string | null, startedAt: Date): Promise<string> {
-    const run = await this.prisma.scrapeRun.create({
+    const pending = this.prisma.scrapeRun.create({
       data: {
         source,
         searchProfileId,
         status: 'running',
         startedAt,
         ownerPid: process.pid,
-        ownerHostname: hostname(),
+        ownerHostname: owner,
       },
       select: { id: true },
     });
-    return run.id;
+    this.pendingStarts.add(pending);
+    try {
+      return (await pending).id;
+    } finally {
+      this.pendingStarts.delete(pending);
+    }
   }
 
   /** Closes a run with its status and metrics. */
@@ -58,8 +84,9 @@ export class ScrapeRunStore {
   }
 
   async failInterrupted(): Promise<void> {
+    await Promise.allSettled([...this.pendingStarts]);
     await this.prisma.scrapeRun.updateMany({
-      where: { ownerPid: process.pid, ownerHostname: hostname(), status: 'running' },
+      where: { ownerPid: process.pid, ownerHostname: owner, status: 'running' },
       data: { status: 'failed', finishedAt: new Date(), errorMessage: 'Interrupted (forced exit)' },
     });
   }
@@ -70,22 +97,46 @@ export class ScrapeRunStore {
       data: { status: 'failed', finishedAt: new Date(), errorMessage: EXPIRED_RUN_MESSAGE },
     });
     const runs = await this.prisma.scrapeRun.findMany({
-      where: { status: 'running', ownerHostname: hostname(), ownerPid: { not: null } },
-      select: { id: true, ownerPid: true },
+      where: {
+        status: 'running',
+        ownerPid: { not: null },
+        OR: [
+          { ownerHostname: localHostname },
+          { ownerHostname: { startsWith: `${localHostname}\n` } },
+        ],
+      },
+      select: { id: true, ownerPid: true, ownerHostname: true },
     });
     for (const run of runs) {
       if (run.ownerPid === null || run.ownerPid <= 0) continue;
+      let dead: boolean;
       try {
         process.kill(run.ownerPid, 0);
+        const storedIdentity = run.ownerHostname?.slice(localHostname.length + 1);
+        const currentIdentity =
+          run.ownerPid === process.pid
+            ? identity
+            : storedIdentity?.startsWith('local:')
+              ? null
+              : processIdentity(run.ownerPid);
+        dead = Boolean(storedIdentity && currentIdentity && storedIdentity !== currentIdentity);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'EPERM') continue;
-        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+          this.logger.warn(
+            `Could not check scrape owner ${String(run.ownerPid)}: ${String(error)}`,
+          );
+          continue;
+        }
+        dead = true;
+      }
+      if (dead) {
         await this.prisma.scrapeRun.updateMany({
           where: {
             id: run.id,
             status: 'running',
             ownerPid: run.ownerPid,
-            ownerHostname: hostname(),
+            ownerHostname: run.ownerHostname,
           },
           data: {
             status: 'failed',

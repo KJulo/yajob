@@ -215,21 +215,26 @@ describe('yajob scrape', () => {
   });
   it('handles SIGTERM with a summary and exit code 143', async () => {
     await profile();
+    let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
+    const cleanup = vi.fn();
+    vi.spyOn(ScrapeSignals.prototype, 'listen').mockImplementation((handler) => {
+      interrupt = handler;
+      return cleanup;
+    });
     vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(
       async function* (_query, context) {
         await Promise.resolve();
-        process.emit('SIGTERM');
+        interrupt?.('SIGTERM');
         context.signal.throwIfAborted();
         yield alpha;
         return { complete: true };
       },
     );
-    const before = process.listenerCount('SIGTERM');
     const result = await cli('scrape', '--source', 'fake-alpha');
     expect(result.exitCode).toBe(143);
     expect(result.stdout).toContain('TOTAL');
     expect(result.stderr).toContain('Interrupted:');
-    expect(process.listenerCount('SIGTERM')).toBe(before);
+    expect(cleanup).toHaveBeenCalledOnce();
   });
   it('keeps exit 0 when an interrupt arrives after the last source finishes', async () => {
     await profile();
@@ -256,6 +261,26 @@ describe('yajob scrape', () => {
     let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
     const cleanup = vi.fn();
     const exit = vi.spyOn(ScrapeSignals.prototype, 'exit').mockImplementation(() => undefined);
+    let resolveExit: (() => void) | undefined;
+    const exited = new Promise<void>((resolve) => {
+      resolveExit = resolve;
+    });
+    let resolveCleanup: (() => void) | undefined;
+    const cleaned = new Promise<void>((resolve) => {
+      resolveCleanup = resolve;
+    });
+    // Preserve the instance when invoking the original method below.
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const failInterrupted = ScrapeRunService.prototype.failInterrupted;
+    vi.spyOn(ScrapeRunService.prototype, 'failInterrupted').mockImplementation(async function (
+      this: ScrapeRunService,
+    ) {
+      await failInterrupted.call(this);
+      resolveCleanup?.();
+    });
+    exit.mockImplementation(() => {
+      resolveExit?.();
+    });
     vi.spyOn(ScrapeSignals.prototype, 'listen').mockImplementation((handler) => {
       interrupt = handler;
       return cleanup;
@@ -265,7 +290,8 @@ describe('yajob scrape', () => {
         await Promise.resolve();
         interrupt?.('SIGINT');
         interrupt?.('SIGINT');
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await cleaned;
+        await exited;
         context.signal.throwIfAborted();
         yield alpha;
         return { complete: true };

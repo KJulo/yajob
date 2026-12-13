@@ -219,6 +219,13 @@ describe('ScrapeRunService', () => {
     const other = await prisma.scrapeRun.create({
       data: { source: 'other', ownerPid: process.pid, ownerHostname: 'other' },
     });
+    const reused = await prisma.scrapeRun.create({
+      data: {
+        source: 'reused',
+        ownerPid: process.pid,
+        ownerHostname: `${hostname()}\nold-process`,
+      },
+    });
     await store.failInterrupted();
     for (const id of [first, second]) {
       expect(await prisma.scrapeRun.findUniqueOrThrow({ where: { id } })).toMatchObject({
@@ -229,6 +236,58 @@ describe('ScrapeRunService', () => {
     expect((await prisma.scrapeRun.findUniqueOrThrow({ where: { id: other.id } })).status).toBe(
       'running',
     );
+    expect((await prisma.scrapeRun.findUniqueOrThrow({ where: { id: reused.id } })).status).toBe(
+      'running',
+    );
+    await store.recoverStale();
+    expect((await prisma.scrapeRun.findUniqueOrThrow({ where: { id: reused.id } })).status).toBe(
+      'failed',
+    );
+  });
+
+  it('continues recovering after an unexpected process check error', async () => {
+    await boot([]);
+    const store = moduleRef?.get(ScrapeRunStore);
+    if (store === undefined) throw new Error('Missing store');
+    const unknown = await prisma.scrapeRun.create({
+      data: { source: 'unknown', ownerPid: 400001, ownerHostname: hostname() },
+    });
+    const dead = await prisma.scrapeRun.create({
+      data: { source: 'dead', ownerPid: 400002, ownerHostname: hostname() },
+    });
+    const kill = vi.spyOn(process, 'kill').mockImplementation((pid) => {
+      throw Object.assign(new Error('check failed'), { code: pid === 400001 ? 'EIO' : 'ESRCH' });
+    });
+    try {
+      await store.recoverStale();
+      expect((await prisma.scrapeRun.findUniqueOrThrow({ where: { id: unknown.id } })).status).toBe(
+        'running',
+      );
+      expect((await prisma.scrapeRun.findUniqueOrThrow({ where: { id: dead.id } })).status).toBe(
+        'failed',
+      );
+    } finally {
+      kill.mockRestore();
+    }
+  });
+
+  it('waits for a pending start before forced cleanup', async () => {
+    let resolveStart: (value: { id: string }) => void = () => undefined;
+    const start = new Promise<{ id: string }>((resolve) => {
+      resolveStart = resolve;
+    });
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const store = new ScrapeRunStore({
+      scrapeRun: { create: () => start, updateMany },
+    } as unknown as PrismaService);
+    const starting = store.start('test', null, new Date());
+    const cleanup = store.failInterrupted();
+    await Promise.resolve();
+    expect(updateMany).not.toHaveBeenCalled();
+    resolveStart({ id: 'run' });
+    await starting;
+    await cleanup;
+    expect(updateMany).toHaveBeenCalledOnce();
   });
 
   it('runs every enabled source when none are named', async () => {
