@@ -137,6 +137,26 @@ describe('yajob profile', () => {
     });
   });
 
+  it.each([
+    [
+      ['profile', 'shwo', 'frontend'],
+      'yajob: Unknown subcommand "shwo". Run "yajob profile --help".\n',
+    ],
+    [
+      ['profile', 'add', 'Front', 'end', '-i', 'React'],
+      'yajob: Too many arguments: "end". Quote a name that contains spaces.\n',
+    ],
+    [
+      ['profile', 'list', 'extra'],
+      'yajob: Too many arguments: "extra". Quote a name that contains spaces.\n',
+    ],
+  ])('rejects extra arguments instead of ignoring them: %j', async (args, message) => {
+    const result = await yajob(...args);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toBe(message);
+    expect(await db.prisma.searchProfile.count()).toBe(0);
+  });
+
   it('prints its help without a subcommand', async () => {
     const { exitCode, stdout } = await yajob('profile');
     expect(exitCode).toBe(0);

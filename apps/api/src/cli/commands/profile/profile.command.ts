@@ -39,7 +39,8 @@ export class ProfileAddCommand extends CommandRunner {
     super();
   }
 
-  async run([name = '']: string[], options: AddOptions = {}): Promise<void> {
+  async run(args: string[], options: AddOptions = {}): Promise<void> {
+    const [name = ''] = expectArguments(args, 1);
     const profile = await this.profiles.create({
       name,
       includeKeywords: options.include ?? [],
@@ -94,7 +95,8 @@ export class ProfileListCommand extends CommandRunner {
     super();
   }
 
-  async run(): Promise<void> {
+  async run(args: string[]): Promise<void> {
+    expectArguments(args, 0);
     const entries = await this.profiles.list();
     if (entries.length === 0) {
       this.output.line('No search profiles yet. Create one with "yajob profile add".');
@@ -135,7 +137,8 @@ export class ProfileShowCommand extends CommandRunner {
     super();
   }
 
-  async run([ref = '']: string[]): Promise<void> {
+  async run(args: string[]): Promise<void> {
+    const [ref = ''] = expectArguments(args, 1);
     const row = await this.profiles.findRow(ref);
     let profile: ParsedSearchProfile;
     let keywords: readonly string[];
@@ -186,7 +189,8 @@ export class ProfileRemoveCommand extends CommandRunner {
     super();
   }
 
-  async run([ref = '']: string[]): Promise<void> {
+  async run(args: string[]): Promise<void> {
+    const [ref = ''] = expectArguments(args, 1);
     const removed = await this.profiles.remove(ref);
     this.output.line(
       `Removed search profile "${removed.name}" and its ${String(removed.matches)} ${removed.matches === 1 ? 'match' : 'matches'}.`,
@@ -201,10 +205,31 @@ export class ProfileRemoveCommand extends CommandRunner {
   subCommands: [ProfileAddCommand, ProfileListCommand, ProfileShowCommand, ProfileRemoveCommand],
 })
 export class ProfileCommand extends CommandRunner {
-  run(): Promise<void> {
+  run(args: string[]): Promise<void> {
+    // commander hands an unknown subcommand (`yajob profile shwo`) to this action.
+    const [unknown] = args;
+    if (unknown !== undefined) {
+      throw new CliError(`Unknown subcommand "${unknown}". Run "yajob profile --help".`);
+    }
     this.command.outputHelp();
     return Promise.resolve();
   }
+}
+
+/**
+ * commander ignores extra arguments by default, so `profile add Front end` would silently drop
+ * "end". Refuse them instead (quote a name that has spaces).
+ */
+function expectArguments(args: readonly string[], count: number): string[] {
+  if (args.length > count) {
+    throw new CliError(
+      `Too many arguments: ${args
+        .slice(count)
+        .map((arg) => `"${arg}"`)
+        .join(' ')}. Quote a name that contains spaces.`,
+    );
+  }
+  return [...args];
 }
 
 function parseWorkModes(values: readonly string[]): WorkMode[] {

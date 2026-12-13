@@ -96,7 +96,12 @@ describe('SearchProfileService', () => {
         },
         /both searched for and excluded: Desarrollador Front-end\./,
       ],
-      [{ name: 'Punctuation', includeKeywords: ['-'] }, /Keyword "-" has no letters or digits/],
+      [{ name: 'Punctuation', includeKeywords: ['-'] }, /^Keyword "-" has no letters or digits\.$/],
+      [
+        // One message per bad keyword, even when it breaks two rules.
+        { name: 'Long punctuation', includeKeywords: ['Go', '-'.repeat(120)] },
+        /^Keyword "-{30}" has no letters or digits\.$/,
+      ],
       [
         {
           name: 'Sub-phrase',
@@ -147,6 +152,24 @@ describe('SearchProfileService', () => {
       await expect(profiles.create({ name: first.id, includeKeywords: ['Vue'] })).rejects.toThrow(
         `"${first.id}" is the id of another search profile; choose another name.`,
       );
+      // Names are compared ignoring case, so another spelling of the id is refused too.
+      await expect(
+        profiles.create({ name: first.id.toUpperCase(), includeKeywords: ['Vue'] }),
+      ).rejects.toThrow('is the id of another search profile');
+    });
+
+    it('refuses to guess between names that differ only in case', async () => {
+      // Only a race between two processes can store these (create() refuses the second one).
+      for (const name of ['Frontend', 'FRONTEND']) {
+        await db.prisma.searchProfile.create({
+          data: { name, includeKeywords: ['React'], excludeKeywords: [], workModes: [] },
+        });
+      }
+
+      expect((await profiles.find('FRONTEND')).name).toBe('FRONTEND');
+      await expect(profiles.find('frontend')).rejects.toThrow(AmbiguousSearchProfileError);
+      await expect(profiles.remove('frontend')).rejects.toThrow(AmbiguousSearchProfileError);
+      expect(await db.prisma.searchProfile.count()).toBe(2);
     });
 
     it('refuses a ref that is one profile id and another profile name', async () => {

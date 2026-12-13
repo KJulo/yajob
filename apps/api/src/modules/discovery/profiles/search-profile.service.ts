@@ -26,7 +26,8 @@ const keyword = z
   .min(1, { error: 'A keyword cannot be empty.', abort: true })
   // The keyword engine ignores punctuation; a keyword made only of it would match nothing.
   .refine((word) => normalizeKeywords(word) !== '', {
-    error: (issue) => `Keyword "${String(issue.input)}" has no letters or digits.`,
+    error: (issue) => `Keyword "${String(issue.input).slice(0, 30)}" has no letters or digits.`,
+    abort: true,
   })
   .refine((word) => word.length <= MAX_KEYWORD_LENGTH, {
     error: (issue) =>
@@ -113,12 +114,14 @@ export class SearchProfileValidationError extends Error {
   }
 }
 
-/** `ref` is the id of one profile and the name of another. */
+/** `ref` matches several profiles: one's id and another's name, or names differing only in case. */
 export class AmbiguousSearchProfileError extends Error {
   override readonly name = 'AmbiguousSearchProfileError';
 
   constructor(readonly ref: string) {
-    super(`"${ref}" is the id of one search profile and the name of another; rename one of them.`);
+    super(
+      `"${ref}" matches more than one search profile (an id and a name, or names that differ only in case); use the exact name or id.`,
+    );
   }
 }
 
@@ -134,7 +137,7 @@ export class SearchProfileNameTakenError extends Error {
 /**
  * Search profile management: the keywords and filters `ScrapeRunService` searches with. Profiles
  * are addressed by name (ignoring case) or by id, and names are unique ignoring case, so
- * `yajob scrape --profile frontend` finds "Frontend". Uniqueness ignoring case is checked by the
+ * a command given "frontend" finds "Frontend". Uniqueness ignoring case is checked by the
  * creating transaction, which does not lock out another process creating a name that differs
  * only in case (the index only enforces exact names). That race is accepted for a single-user
  * local instance.
@@ -156,8 +159,10 @@ export class SearchProfileService {
         if (taken !== null) {
           throw new SearchProfileNameTakenError(taken.name);
         }
-        // A name equal to another profile's id would make that id ambiguous.
-        if ((await tx.searchProfile.findUnique({ where: { id: data.name } })) !== null) {
+        // A name equal to another profile's id (names are compared ignoring case) would make
+        // that id ambiguous.
+        const ids = [...new Set([data.name, foldCase(data.name)])];
+        if ((await tx.searchProfile.count({ where: { id: { in: ids } } })) > 0) {
           throw new SearchProfileValidationError([
             `"${data.name}" is the id of another search profile; choose another name.`,
           ]);
@@ -168,6 +173,8 @@ export class SearchProfileService {
     } catch (error) {
       // The unique index still guards an exact-name race between two processes.
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        // Another process stored this exact name in between, so the attempted spelling is the
+        // stored one.
         throw new SearchProfileNameTakenError(data.name);
       }
       throw error;
@@ -182,7 +189,9 @@ export class SearchProfileService {
     const rows = await this.prisma.searchProfile.findMany();
     // Sorted here: database collations differ between SQLite and PostgreSQL.
     rows.sort(
-      (a, b) => foldCase(a.name).localeCompare(foldCase(b.name)) || a.name.localeCompare(b.name),
+      (a, b) =>
+        NAME_ORDER.compare(foldCase(a.name), foldCase(b.name)) ||
+        NAME_ORDER.compare(a.name, b.name),
     );
     return rows.map((row) => {
       try {
@@ -252,6 +261,9 @@ async function findByRef(
 /** Accepted work modes for profile input, in their stored spelling. */
 export const PROFILE_WORK_MODES: readonly WorkMode[] = WorkModeSchema.options;
 
+/** Fixed locale, so the list order does not depend on the machine. */
+const NAME_ORDER = new Intl.Collator('en-US');
+
 function foldCase(text: string): string {
   return text.toLocaleLowerCase('en-US');
 }
@@ -280,6 +292,12 @@ async function findByNameIgnoringCase(
   if (exact !== null) return exact;
   const wanted = foldCase(name);
   const rows = await prisma.searchProfile.findMany({ select: { id: true, name: true } });
-  const match = rows.find((row) => foldCase(row.name) === wanted);
+  const matches = rows.filter((row) => foldCase(row.name) === wanted);
+  // Two names that differ only in case (possible after a race between processes): refuse to
+  // guess which one was meant.
+  if (matches.length > 1) {
+    throw new AmbiguousSearchProfileError(name);
+  }
+  const match = matches[0];
   return match === undefined ? null : prisma.searchProfile.findUnique({ where: { id: match.id } });
 }
