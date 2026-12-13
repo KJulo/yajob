@@ -147,7 +147,7 @@ describe('yajob profile', () => {
     expect((await yajob('profile', 'list')).stdout).toContain('Broken  (invalid profile, see');
     const shown = await yajob('profile', 'show', 'broken');
     expect(shown.exitCode).toBe(1);
-    expect(shown.stdout).toContain('Name:       "Broken"\nID:         ');
+    expect(shown.stdout).toContain('Name:       Broken\nID:         ');
     expect(shown.stdout).toContain('Include:    "react"\n');
     expect(shown.stderr).toMatch(
       /^yajob: Search profile "Broken" cannot be searched with: [^\n]+includeKeywords\n$/,
@@ -176,17 +176,35 @@ describe('yajob profile', () => {
   it('escapes stored names and locations when showing invalid profiles', async () => {
     const row = await db.prisma.searchProfile.create({
       data: {
-        name: 'Bad\u001bName',
-        location: 'Chile\u001b[31m',
+        name: 'Bad\u001b\u009bName',
+        location: 'Chile\u001b[31m\u009b0m',
         includeKeywords: 'invalid',
         excludeKeywords: [],
         workModes: [],
       },
     });
     const shown = await yajob('profile', 'show', row.id);
-    expect(shown.stdout).toContain('Name:       "Bad\\u001bName"\n');
-    expect(shown.stdout).toContain('Location:   "Chile\\u001b[31m"\n');
+    expect(shown.stdout).toContain('Name:       Bad\\u001b\\u009bName\n');
+    expect(shown.stdout).toContain('Location:   Chile\\u001b[31m\\u009b0m\n');
+    expect(shown.stderr).toContain('Search profile "Bad\\u001b\\u009bName"');
     expect(shown.stdout + shown.stderr).not.toContain('\u001b');
+    expect(shown.stdout + shown.stderr).not.toContain('\u009b');
+  });
+
+  it('keeps quotes and backslashes as typed in invalid profile names', async () => {
+    const row = await db.prisma.searchProfile.create({
+      data: {
+        name: 'My "Dev" \\Profile',
+        location: 'San "José" \\CL',
+        includeKeywords: 'invalid',
+        excludeKeywords: [],
+        workModes: [],
+      },
+    });
+    const shown = await yajob('profile', 'show', row.id);
+    expect(shown.stdout).toContain('Name:       My "Dev" \\Profile\n');
+    expect(shown.stdout).toContain('Location:   San "José" \\CL\n');
+    expect(shown.stderr).toContain('Search profile "My "Dev" \\Profile"');
   });
 
   it('trims surrounding control whitespace from profile fields', async () => {

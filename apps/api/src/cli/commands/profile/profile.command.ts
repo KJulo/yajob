@@ -12,7 +12,11 @@ import { CliError } from '../../cli-error.js';
 import { CliOutput } from '../../cli-output.js';
 import { formatTable } from '../../format-table.js';
 import { collectList } from '../../parse-list.js';
-import { formatInvalidProfileError, rejectControlChars } from '../../profile-helpers.js';
+import {
+  escapeTerminalText,
+  formatInvalidProfileError,
+  rejectControlChars,
+} from '../../profile-helpers.js';
 
 interface AddOptions {
   readonly include?: string[];
@@ -150,12 +154,12 @@ export class ProfileShowCommand extends CommandRunner {
     } catch (error) {
       if (!(error instanceof InvalidSearchProfileError)) throw error;
       // Show what is stored, so the user can tell what to fix (or remove and add it again).
-      this.output.line(`Name:       ${JSON.stringify(row.name)}`);
+      this.output.line(`Name:       ${escapeTerminalText(row.name)}`);
       this.output.line(`ID:         ${row.id}`);
       this.output.line(`Include:    ${JSON.stringify(row.includeKeywords)}`);
       this.output.line(`Exclude:    ${JSON.stringify(row.excludeKeywords)}`);
       this.output.line(
-        `Location:   ${row.location === null ? ANY_LOCATION : JSON.stringify(row.location)}`,
+        `Location:   ${row.location === null ? ANY_LOCATION : escapeTerminalText(row.location)}`,
       );
       this.output.line(`Work modes: ${JSON.stringify(row.workModes)}`);
       // The service names the profile by id; the user typed its name.
