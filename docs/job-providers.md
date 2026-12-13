@@ -151,8 +151,7 @@ module, is the orchestrator the CLI and the scheduler call. For one search profi
    [data-model.md](data-model.md#scrape-runs)) and returns a summary per source.
 
 The core filters are the keyword matcher (YAJ-13), the work modes, the age (`postedWithinDays`) and,
-when the source does not apply it on its side, the location (comma-separated whole-phrase matches
-within the same place). A job whose
+when the source does not apply it on its side, the location (whole-token matches within the same place). A job whose
 work mode, date or location is unknown is kept, and so is a remote job for the location filter:
 YaJob never drops a job for data its source does not publish.
 
@@ -160,8 +159,8 @@ Failures stay where they happen. A job that fails validation, its detail fetch o
 as an error of its run and the search goes on; a provider that throws or fails only fails its own
 run, and the next source still runs. A rate limit or block on `fetchDetail()` stops detail fetches
 for the rest of that run (matching listings are still stored). `fetchDetail()` answering `gone`
-stores the posting with `unpublishedAt`; a later appearance in search triggers a detail recheck,
-allowing it to become published again. Aborting `signal` cuts the
+stores the posting with `unpublishedAt`; a later appearance in search triggers a detail recheck after 24 hours,
+allowing it to become published again while limiting repeat requests. Aborting `signal` cuts the
 current run short (`partial`, or `failed` if nothing was found) and skips the remaining sources.
 
 The `inserted` and `updated` metrics count stored postings, including cached rejected and newly

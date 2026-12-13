@@ -138,12 +138,13 @@ re-check can also pick rows whose detail is old.
 
 `ScrapeRunService` (YAJ-16) writes one `ScrapeRun` per source per profile run: it opens the row as
 `running` and closes it with `finishedAt` and the metrics. `found` counts every posting the source
-returned, before filtering; `inserted` and `updated` count the postings stored after the profile's
-filters; `errors` counts failed postings (invalid data, a failed detail fetch or write) plus one for
+returned, before filtering; `inserted` and `updated` count stored postings, including rejected
+cached details and newly gone postings; `gone` counts confirmed or recently known removals;
+`errors` counts failed postings (invalid data, a failed detail fetch or write) plus one for
 a search that stopped on an error. `status` is `succeeded` for a complete search without errors,
 `failed` when the search failed before returning anything, and `partial` otherwise (cut short,
 including by the provider's request budget, or with some errors). `errorMessage` summarizes the
-first few problems. Every stored posting gets a `JobOfferMatch` for the profile, with the keyword
+first few problems. Accepted postings receive a `JobOfferMatch` for the profile, with the keyword
 engine's `matchedKeywords` and `relevanceScore`.
 
 ### Deliberately not stored (yet)

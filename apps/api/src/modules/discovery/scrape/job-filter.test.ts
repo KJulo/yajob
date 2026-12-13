@@ -98,6 +98,28 @@ describe('createJobFilter', () => {
       ).toBe(true);
     });
 
+    it('matches comma-less tokens across fields of a single place or raw location', () => {
+      const filter = createJobFilter(PROFILE, { ...QUERY, location: 'Santiago Chile' }, []);
+      expect(
+        filter(
+          fakeJob('one', {
+            workMode: 'onsite',
+            locationRaw: null,
+            locations: [{ city: 'Santiago', region: 'Región Metropolitana', country: 'Chile' }],
+          }),
+        ).accepted,
+      ).toBe(true);
+      expect(
+        filter(
+          fakeJob('one', {
+            workMode: 'onsite',
+            locationRaw: 'Santiago, Santiago Metropolitan Region, Chile',
+            locations: [],
+          }),
+        ).accepted,
+      ).toBe(true);
+    });
+
     it('keeps jobs without location data and remote jobs', () => {
       const filter = createJobFilter(PROFILE, query, []);
 

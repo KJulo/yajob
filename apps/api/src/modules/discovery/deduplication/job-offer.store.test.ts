@@ -329,6 +329,15 @@ describe('JobOfferStore', () => {
       expect(await store.findDetailState('linkedin', 'missing')).toBeNull();
     });
 
+    it('reports whether inserting an unpublished posting changed publication state', async () => {
+      const job = fakeJob('linkedin', { externalId: '42' });
+      expect((await store.insertUnpublished(job, T1)).changed).toBe(true);
+      expect((await store.insertUnpublished(job, T2)).changed).toBe(false);
+      const stored = await store.findDetailState('linkedin', '42');
+      expect(stored?.unpublishedAt).toEqual(T1);
+      expect(stored?.unpublishedCheckedAt).toEqual(T2);
+    });
+
     it('marks a stored posting unpublished once and keeps the first date', async () => {
       await store.upsert(fakeJob('linkedin', { externalId: '42' }), T1);
 

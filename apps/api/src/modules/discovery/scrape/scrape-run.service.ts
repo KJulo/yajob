@@ -78,6 +78,7 @@ export interface ScrapeResult {
 }
 
 /** Error messages kept in `ScrapeRun.errorMessage` before summarizing the rest as a count. */
+const UNPUBLISHED_RECHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const MAX_ERROR_MESSAGES = 5;
 const MAX_ERROR_MESSAGE_LENGTH = 2000;
 
@@ -289,7 +290,7 @@ class JobPipeline {
     }
 
     if (needsDetail) {
-      let detailed: NormalizedJob | 'gone';
+      let detailed: { job: NormalizedJob; stored: boolean } | 'gone' | 'unknown';
       try {
         detailed = await this.withDetail(current, this.detailProvider);
       } catch (error) {
@@ -301,12 +302,13 @@ class JobPipeline {
         tally.gone += 1;
         return;
       }
-      current = detailed;
+      if (detailed === 'unknown') return;
+      current = detailed.job;
       filtered = this.options.filter(current);
       if (!filtered.accepted) {
         tally.rejected[filtered.reason] += 1;
         // Keep fetched detail for later runs and other profiles, without creating a match.
-        if (current.detailLevel === 'full' || current !== listing) {
+        if (current.detailLevel === 'full' || detailed.stored) {
           try {
             const { status } = await this.options.jobOffers.upsert(current, this.options.seenAt);
             tally[status] += 1;
@@ -336,40 +338,48 @@ class JobPipeline {
     }
   }
 
-  /**
-   * Fetches the detail of a listing that is not stored at full detail yet (requests are scarce,
-   * so stored full rows are not fetched again) and merges it onto the listing. Resolves the
-   * listing unchanged when the detail cannot be fetched, and `'gone'` when the source confirms the
-   * posting no longer exists. A rate limit or block stops detail fetches for the rest of the run.
-   */
+  /** Uses cached detail for published rows, and rechecks unpublished rows after a cooldown.
+   * Fetch failures leave unpublished rows untouched and return `unknown`; a rate limit or block
+   * stops detail requests for the rest of the run. */
   private async withDetail(
     listing: NormalizedJob,
     provider: TwoPhaseJobProvider,
-  ): Promise<NormalizedJob | 'gone'> {
+  ): Promise<{ job: NormalizedJob; stored: boolean } | 'gone' | 'unknown'> {
     const { tally, context, jobOffers, seenAt } = this.options;
     const stored = await jobOffers.findDetailState(listing.source, listing.externalId);
     const unpublished = stored?.unpublishedAt != null;
+    const fallback = { job: listing, stored: stored !== null };
+    if (
+      stored?.unpublishedAt != null &&
+      seenAt.getTime() - (stored.unpublishedCheckedAt ?? stored.unpublishedAt).getTime() <
+        UNPUBLISHED_RECHECK_INTERVAL_MS
+    ) {
+      return 'gone';
+    }
     if (!unpublished && stored?.detailFetchedAt != null) {
       return {
-        ...listing,
-        description:
-          stored.description === null
-            ? listing.description
-            : { html: stored.description, text: null },
-        tags:
-          listing.tags.length > 0
-            ? listing.tags
-            : Array.isArray(stored.tags)
-              ? stored.tags.filter((tag): tag is string => typeof tag === 'string')
-              : [],
-        workMode: listing.workMode ?? stored.workMode,
-        locationRaw: listing.locationRaw ?? stored.locationRaw,
-        locations: listing.locations.length > 0 ? listing.locations : stored.locations,
+        stored: true,
+        job: {
+          ...listing,
+          description:
+            stored.description === null
+              ? listing.description
+              : { html: stored.description, text: null },
+          tags:
+            listing.tags.length > 0
+              ? listing.tags
+              : Array.isArray(stored.tags)
+                ? stored.tags.filter((tag): tag is string => typeof tag === 'string')
+                : [],
+          workMode: listing.workMode ?? stored.workMode,
+          locationRaw: listing.locationRaw ?? stored.locationRaw,
+          locations: listing.locations.length > 0 ? listing.locations : stored.locations,
+        },
       };
     }
-    if (this.detailRequestsStopped) {
-      return unpublished ? 'gone' : listing;
-    }
+    if (this.detailRequestsStopped) return unpublished ? 'unknown' : fallback;
+    if (unpublished)
+      await jobOffers.markUnpublishedCheck(listing.source, listing.externalId, seenAt);
     let result: Awaited<ReturnType<TwoPhaseJobProvider['fetchDetail']>>;
     try {
       result = await provider.fetchDetail(listing.externalId, context);
@@ -383,26 +393,29 @@ class JobPipeline {
         this.detailRequestsStopped = true;
         tally.note(`Detail fetches stopped for the rest of the run (${error.kind}).`);
       }
-      return unpublished ? 'gone' : listing;
+      return unpublished ? 'unknown' : fallback;
     }
     tally.detailsFetched += 1;
     if (result.status === 'gone') {
       if (stored === null) {
-        const { status } = await jobOffers.insertUnpublished(listing, seenAt);
+        const { status, changed } = await jobOffers.insertUnpublished(listing, seenAt);
         tally[status] += 1;
-        tally.unpublished += 1;
+        if (changed) tally.unpublished += 1;
       } else if (await jobOffers.markUnpublished(listing.source, listing.externalId, seenAt)) {
         tally.unpublished += 1;
       }
       return 'gone';
     }
     const detail = this.validate(result.job, 'detail');
-    if (detail === null) return unpublished ? 'gone' : listing;
+    if (detail === null) return unpublished ? 'unknown' : fallback;
     if (detail.detailLevel !== 'full') {
       tally.error(`Invalid detail ${describe(listing)}: fetchDetail() returned a listing.`);
-      return unpublished ? 'gone' : listing;
+      return unpublished ? 'unknown' : fallback;
     }
-    return mergeJobDetail(listing, { ...detail, detailLevel: 'full' });
+    return {
+      job: mergeJobDetail(listing, { ...detail, detailLevel: 'full' }),
+      stored: stored !== null,
+    };
   }
 
   /** A job that breaks the contract counts as an error of the run instead of reaching the database. */

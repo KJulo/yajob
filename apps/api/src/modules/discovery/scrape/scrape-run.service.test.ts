@@ -382,17 +382,28 @@ describe('ScrapeRunService', () => {
     expect(provider.detailRequests).toEqual(['job-1']);
   });
 
-  it('records gone postings and rechecks them when they reappear', async () => {
+  it('does not recheck recently unpublished postings', async () => {
     const job = fakeJob('two');
     const provider = fakeProvider({ source: 'two', jobs: [fakeListing(job)], details: {} });
     const service = await boot([provider]);
     const [first] = (await service.scrape(profileId)).runs;
     const [second] = (await service.scrape(profileId)).runs;
     expect(first).toMatchObject({ gone: 1, unpublished: 1, detailsFetched: 1 });
-    expect(second).toMatchObject({ gone: 1, unpublished: 0, detailsFetched: 1 });
-    expect(provider.detailRequests).toEqual(['job-1', 'job-1']);
+    expect(second).toMatchObject({ gone: 1, unpublished: 0, detailsFetched: 0 });
+    expect(provider.detailRequests).toEqual(['job-1']);
     expect((await prisma.scrapeRun.findMany()).every((run) => run.gone === 1)).toBe(true);
     expect((await prisma.jobOffer.findFirstOrThrow()).unpublishedAt).not.toBeNull();
+  });
+
+  it('renews the cooldown when an old unpublished posting is still gone', async () => {
+    const job = fakeJob('two');
+    const provider = fakeProvider({ source: 'two', jobs: [fakeListing(job)], details: {} });
+    const service = await boot([provider]);
+    await service.scrape(profileId);
+    await prisma.jobOffer.updateMany({ data: { unpublishedCheckedAt: new Date(0) } });
+    expect((await service.scrape(profileId)).runs[0]).toMatchObject({ gone: 1, detailsFetched: 1 });
+    expect((await service.scrape(profileId)).runs[0]).toMatchObject({ gone: 1, detailsFetched: 0 });
+    expect(provider.detailRequests).toEqual(['job-1', 'job-1']);
   });
 
   it('republishes a previously gone posting when its detail returns', async () => {
@@ -400,6 +411,7 @@ describe('ScrapeRunService', () => {
     const gone = fakeProvider({ source: 'two', jobs: [fakeListing(job)], details: {} });
     const service = await boot([gone]);
     await service.scrape(profileId);
+    await prisma.jobOffer.updateMany({ data: { unpublishedCheckedAt: new Date(0) } });
     const back = fakeProvider({
       source: 'two',
       jobs: [fakeListing(job)],
@@ -411,6 +423,46 @@ describe('ScrapeRunService', () => {
     expect((await service.scrape(profileId)).runs[0]).toMatchObject({ matched: 1, gone: 0 });
     expect(back.detailRequests).toEqual(['job-1']);
     expect((await prisma.jobOffer.findFirstOrThrow()).unpublishedAt).toBeNull();
+  });
+
+  it('does not count a failed old unpublished recheck as gone', async () => {
+    const job = fakeJob('two');
+    const gone = fakeProvider({ source: 'two', jobs: [fakeListing(job)], details: {} });
+    const service = await boot([gone]);
+    await service.scrape(profileId);
+    await prisma.jobOffer.updateMany({ data: { unpublishedCheckedAt: new Date(0) } });
+    const failing = fakeProvider({
+      source: 'two',
+      jobs: [fakeListing(job)],
+      detailErrors: { 'job-1': new Error('timeout') },
+    });
+    const registry = moduleRef?.get(JobProviderRegistry);
+    if (registry === undefined) throw new Error('not booted');
+    vi.spyOn(registry, 'enabledProviders').mockReturnValue([failing]);
+    expect((await service.scrape(profileId)).runs[0]).toMatchObject({
+      errors: 1,
+      gone: 0,
+      matched: 0,
+    });
+  });
+
+  it('refreshes a stored listing rejected after a detail request fails', async () => {
+    const job = fakeJob('two', { title: 'Accountant', tags: [], description: null });
+    const provider = fakeProvider({
+      source: 'two',
+      jobs: [fakeListing(job)],
+      detailErrors: { 'job-1': new Error('timeout') },
+    });
+    const service = await boot([provider]);
+    const store = moduleRef?.get(JobOfferStore);
+    if (store === undefined) throw new Error('not booted');
+    const old = new Date('2020-01-01T00:00:00Z');
+    await store.upsert(fakeListing(job), old);
+    expect((await service.scrape(profileId)).runs[0]).toMatchObject({ errors: 1, updated: 1 });
+    expect((await prisma.jobOffer.findFirstOrThrow()).lastSeenAt.getTime()).toBeGreaterThan(
+      old.getTime(),
+    );
+    expect(await prisma.jobOfferMatch.count()).toBe(0);
   });
 
   it('does not store a match when marking a gone posting fails', async () => {

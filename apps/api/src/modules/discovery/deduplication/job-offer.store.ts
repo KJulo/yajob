@@ -199,8 +199,8 @@ export class JobOfferStore {
   }
 
   /**
-   * Where a stored posting stands, or `null` when `(source, externalId)` is not stored. The
-   * orchestrator reads it to decide whether a listing still needs a detail fetch.
+   * Returns the stored posting and its locations, or `null` when the source and id are unknown.
+   * The orchestrator uses its detail and publication state to decide whether to fetch.
    */
   async findDetailState(source: string, externalId: string): Promise<StoredJobOffer | null> {
     return this.prisma.jobOffer.findUnique({
@@ -209,8 +209,19 @@ export class JobOfferStore {
     });
   }
 
+  /** Records an attempted recheck even if the source request later fails. */
+  async markUnpublishedCheck(source: string, externalId: string, at: Date): Promise<void> {
+    await this.prisma.jobOffer.updateMany({
+      where: { source, externalId, unpublishedAt: { not: null } },
+      data: { unpublishedCheckedAt: at },
+    });
+  }
+
   /** Stores a newly observed gone posting atomically, without exposing a live row. */
-  async insertUnpublished(job: NormalizedJob, at: Date): Promise<UpsertJobOfferResult> {
+  async insertUnpublished(
+    job: NormalizedJob,
+    at: Date,
+  ): Promise<UpsertJobOfferResult & { changed: boolean }> {
     return this.runSerializableTransaction(async (tx) => {
       const existing = await tx.jobOffer.findUnique({
         where: { source_externalId: { source: job.source, externalId: job.externalId } },
@@ -222,10 +233,10 @@ export class JobOfferStore {
           : { status: 'updated' as const, jobOffer: existing };
       const jobOffer = await tx.jobOffer.update({
         where: { id: result.jobOffer.id },
-        data: { unpublishedAt: existing?.unpublishedAt ?? at },
+        data: { unpublishedAt: existing?.unpublishedAt ?? at, unpublishedCheckedAt: at },
         include: { locations: true },
       });
-      return { status: result.status, jobOffer };
+      return { status: result.status, jobOffer, changed: existing?.unpublishedAt == null };
     });
   }
 
@@ -236,11 +247,16 @@ export class JobOfferStore {
    */
   async markUnpublished(source: string, externalId: string, at: Date): Promise<boolean> {
     return this.runSerializableTransaction(async (tx) => {
-      const { count } = await tx.jobOffer.updateMany({
-        where: { source, externalId, unpublishedAt: null },
-        data: { unpublishedAt: at },
+      const existing = await tx.jobOffer.findUnique({
+        where: { source_externalId: { source, externalId } },
+        select: { unpublishedAt: true },
       });
-      return count > 0;
+      if (existing === null) return false;
+      await tx.jobOffer.update({
+        where: { source_externalId: { source, externalId } },
+        data: { unpublishedAt: existing.unpublishedAt ?? at, unpublishedCheckedAt: at },
+      });
+      return existing.unpublishedAt === null;
     });
   }
 
@@ -430,6 +446,7 @@ export class JobOfferStore {
       lastSeenAt,
       // Re-observing a posting in a scrape confirms it is published again.
       unpublishedAt: null,
+      unpublishedCheckedAt: null,
     };
 
     // A listing never downgrades a row already stored at full detail.

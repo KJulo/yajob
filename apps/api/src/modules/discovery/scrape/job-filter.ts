@@ -30,8 +30,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  *   discards a job for data its source does not publish.
  * - **Posted within:** a job whose publication date is known must be recent enough.
  * - **Location:** only when the source does not apply it on its side (its search semantics are
- *   better than text matching). Comma-separated query parts must appear as whole phrases, accent- and case-insensitive, in
- *   the job's location text or in a single parsed place. Jobs without location data are
+ *   better than text matching). Each query token must appear, accent- and case-insensitive, in the job's location text
+ *   or in a single parsed place. Jobs without location data are
  *   kept, and so are remote jobs, whose places list who may apply rather than where the job is.
  */
 export function createJobFilter(
@@ -45,7 +45,7 @@ export function createJobFilter(
   const location =
     query.location === null || serverFilters.includes('location')
       ? null
-      : query.location.split(',').map(normalizeKeywords).filter(Boolean);
+      : normalizeKeywords(query.location).split(' ').filter(Boolean);
 
   return (job, skipIncludes = false) => {
     if (job.workMode !== null && workModes.size > 0 && !workModes.has(job.workMode)) {
