@@ -64,6 +64,7 @@ export class ScrapeRunStore {
         },
         select: { id: true },
       })
+      // Prisma's promise is lazy; start it now so forced cleanup can await it.
       .then((run) => run);
     this.pendingStarts.add(pending);
     try {
@@ -90,6 +91,7 @@ export class ScrapeRunStore {
   }
 
   async failInterrupted(): Promise<void> {
+    // Keep starts blocked: a late create can still be failed by detached cleanup.
     this.interrupted = true;
     const failRunning = async () => {
       await this.prisma.scrapeRun.updateMany({
@@ -133,7 +135,6 @@ export class ScrapeRunStore {
       await failRunning();
     } finally {
       clearTimeout(timer);
-      this.interrupted = false;
     }
   }
 
@@ -160,24 +161,26 @@ export class ScrapeRunStore {
       )
         continue;
       if (run.ownerPid === null || run.ownerPid <= 0) continue;
-      let dead: boolean;
-      try {
-        process.kill(run.ownerPid, 0);
-        const storedIdentity = run.ownerHostname.slice(localHostname.length + 1);
-        const stored = /^([0-9a-f-]{36}):([0-9]+)$/i.exec(storedIdentity);
-        const own = /^([0-9a-f-]{36}):([0-9]+)$/i.exec(identity);
-        const current =
-          stored && own && stored[1] === own[1] ? processIdentity(run.ownerPid) : null;
-        dead = current !== null && current.split(':')[0] === own?.[1] && storedIdentity !== current;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'EPERM') continue;
-        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
-          this.logger.warn(
-            `Could not check scrape owner ${String(run.ownerPid)}: ${String(error)}`,
-          );
-          continue;
+      const storedIdentity = run.ownerHostname.slice(localHostname.length + 1);
+      const stored = /^([0-9a-f-]{36}):([0-9]+)$/i.exec(storedIdentity);
+      const own = /^([0-9a-f-]{36}):([0-9]+)$/i.exec(identity);
+      let dead = Boolean(stored && own && stored[1] !== own[1]);
+      if (!dead) {
+        try {
+          process.kill(run.ownerPid, 0);
+          const current = stored && own ? processIdentity(run.ownerPid) : null;
+          dead =
+            current !== null && current.split(':')[0] === own?.[1] && storedIdentity !== current;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'EPERM') continue;
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+            this.logger.warn(
+              `Could not check scrape owner ${String(run.ownerPid)}: ${String(error)}`,
+            );
+            continue;
+          }
+          dead = true;
         }
-        dead = true;
       }
       if (dead) {
         await this.prisma.scrapeRun.updateMany({

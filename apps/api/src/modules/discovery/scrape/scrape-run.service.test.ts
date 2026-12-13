@@ -273,18 +273,21 @@ describe('ScrapeRunService', () => {
       'running',
     );
     await store.recoverStale();
-    for (const run of [reused, legacy, otherBoot, fallback]) {
+    for (const run of [reused, legacy, fallback]) {
       expect((await prisma.scrapeRun.findUniqueOrThrow({ where: { id: run.id } })).status).toBe(
         'running',
       );
     }
+    expect((await prisma.scrapeRun.findUniqueOrThrow({ where: { id: otherBoot.id } })).status).toBe(
+      parts === null ? 'running' : 'failed',
+    );
     if (oldIdentity !== null)
       expect(
         (await prisma.scrapeRun.findUniqueOrThrow({ where: { id: oldIdentity.id } })).status,
       ).toBe('failed');
   });
 
-  it('does not recover a differently cased hostname matched by SQLite LIKE', async () => {
+  it('does not recover a differently cased hostname matched by SQLite LIKE', async (ctx) => {
     await boot([]);
     const store = moduleRef?.get(ScrapeRunStore);
     if (store === undefined) throw new Error('Missing store');
@@ -292,7 +295,7 @@ describe('ScrapeRunService', () => {
     const different = host.replace(/[a-z]/i, (letter) =>
       letter === letter.toUpperCase() ? letter.toLowerCase() : letter.toUpperCase(),
     );
-    if (different === host) return;
+    if (different === host) ctx.skip();
     const remote = await prisma.scrapeRun.create({
       data: { source: 'remote', ownerPid: process.pid, ownerHostname: `${different}\nold-process` },
     });
@@ -346,7 +349,7 @@ describe('ScrapeRunService', () => {
     await starting;
     await cleanup;
     expect(updateMany).toHaveBeenCalledTimes(2);
-    await expect(store.start('after', null, new Date())).resolves.toBe('run');
+    await expect(store.start('after', null, new Date())).rejects.toThrow('forced cleanup');
   });
 
   it('bounds the wait for a stuck start and still retries cleanup', async () => {
