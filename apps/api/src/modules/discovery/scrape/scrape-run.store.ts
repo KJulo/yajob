@@ -44,10 +44,12 @@ export interface ScrapeRunMetrics {
 export class ScrapeRunStore {
   private readonly logger = new Logger(ScrapeRunStore.name);
   private readonly pendingStarts = new Set<Promise<unknown>>();
+  private interrupted = false;
   constructor(private readonly prisma: PrismaService) {}
 
   /** Opens a `running` run of one source (`searchProfileId` is `null` when overrides change what the profile matches). Resolves its id. */
   async start(source: string, searchProfileId: string | null, startedAt: Date): Promise<string> {
+    if (this.interrupted) throw new Error('Cannot start a run during forced cleanup');
     const pending = this.prisma.scrapeRun.create({
       data: {
         source,
@@ -84,11 +86,30 @@ export class ScrapeRunStore {
   }
 
   async failInterrupted(): Promise<void> {
-    await Promise.allSettled([...this.pendingStarts]);
-    await this.prisma.scrapeRun.updateMany({
-      where: { ownerPid: process.pid, ownerHostname: owner, status: 'running' },
-      data: { status: 'failed', finishedAt: new Date(), errorMessage: 'Interrupted (forced exit)' },
-    });
+    this.interrupted = true;
+    const failRunning = async () => {
+      await this.prisma.scrapeRun.updateMany({
+        where: { ownerPid: process.pid, ownerHostname: owner, status: 'running' },
+        data: {
+          status: 'failed',
+          finishedAt: new Date(),
+          errorMessage: 'Interrupted (forced exit)',
+        },
+      });
+    };
+    await failRunning();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.allSettled([...this.pendingStarts]),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 500);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+    await failRunning();
   }
 
   async recoverStale(): Promise<void> {
@@ -108,18 +129,25 @@ export class ScrapeRunStore {
       select: { id: true, ownerPid: true, ownerHostname: true },
     });
     for (const run of runs) {
+      if (
+        run.ownerHostname !== localHostname &&
+        !run.ownerHostname?.startsWith(`${localHostname}\n`)
+      )
+        continue;
       if (run.ownerPid === null || run.ownerPid <= 0) continue;
       let dead: boolean;
       try {
         process.kill(run.ownerPid, 0);
-        const storedIdentity = run.ownerHostname?.slice(localHostname.length + 1);
+        const storedIdentity = run.ownerHostname.slice(localHostname.length + 1);
         const currentIdentity =
           run.ownerPid === process.pid
             ? identity
-            : storedIdentity?.startsWith('local:')
+            : storedIdentity.startsWith('local:')
               ? null
               : processIdentity(run.ownerPid);
-        dead = Boolean(storedIdentity && currentIdentity && storedIdentity !== currentIdentity);
+        dead =
+          (run.ownerPid === process.pid && run.ownerHostname !== owner) ||
+          Boolean(storedIdentity && currentIdentity && storedIdentity !== currentIdentity);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'EPERM') continue;
         if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {

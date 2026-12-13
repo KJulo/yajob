@@ -290,8 +290,19 @@ describe('yajob scrape', () => {
         await Promise.resolve();
         interrupt?.('SIGINT');
         interrupt?.('SIGINT');
-        await cleaned;
-        await exited;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            Promise.all([cleaned, exited]),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => {
+                reject(new Error('Timed out waiting for cleanup and exit'));
+              }, 2000);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
         context.signal.throwIfAborted();
         yield alpha;
         return { complete: true };
