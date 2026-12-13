@@ -1,12 +1,13 @@
-import { Injectable, Module } from '@nestjs/common';
+import { Injectable, Logger as NestLogger, Module } from '@nestjs/common';
 import { Command, CommandRunner, Option } from 'nest-commander';
+import { Logger as PinoLogger } from 'nestjs-pino';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CliError } from '../src/cli/cli-error.js';
 import { CliOutput, type CliStreams } from '../src/cli/cli-output.js';
 import { CLI_COMMAND_MODULES } from '../src/cli/commands/index.js';
 import { runCli, type RunCliOptions } from '../src/cli/run-cli.js';
-import { readApiVersion } from '../src/config/version.js';
+import * as version from '../src/config/version.js';
 import { PrismaService } from '../src/database/prisma.service.js';
 import { DiscoveryModule, JobProviderRegistry } from '../src/modules/discovery/index.js';
 
@@ -41,6 +42,7 @@ async function yajob(
 afterEach(() => {
   delete process.env.ENABLED_JOB_SOURCES;
   delete process.env.PORT;
+  process.env.LOG_LEVEL = 'silent';
   vi.restoreAllMocks();
 });
 
@@ -94,7 +96,23 @@ describe('yajob', () => {
     const { exitCode, stdout } = await yajob(['--version']);
 
     expect(exitCode).toBe(0);
-    expect(stdout).toBe(`${readApiVersion()}\n`);
+    expect(stdout).toBe(`${version.readApiVersion()}\n`);
+  });
+
+  it('reports errors while reading the version without rejecting', async () => {
+    vi.spyOn(version, 'readApiVersion').mockImplementation(() => {
+      throw new Error('invalid manifest');
+    });
+    const result = await yajob(['--help']);
+    expect(result).toEqual({ exitCode: 1, stdout: '', stderr: 'yajob: invalid manifest\n' });
+  });
+
+  it('restores the caller’s Nest logger after running', async () => {
+    const previous = { log: vi.fn(), error: vi.fn(), warn: vi.fn() };
+    NestLogger.overrideLogger(previous);
+    await yajob(['--help']);
+    NestLogger.warn('after CLI');
+    expect(previous.warn).toHaveBeenCalledWith('after CLI');
   });
 
   it('prints the help on stderr and fails without a command', async () => {
@@ -165,6 +183,8 @@ describe('yajob sources', () => {
 
   it('follows ENABLED_JOB_SOURCES', async () => {
     process.env.ENABLED_JOB_SOURCES = 'linkedin';
+    process.env.LOG_LEVEL = 'warn';
+    const warn = vi.spyOn(PinoLogger.prototype, 'warn');
 
     const { exitCode, stdout } = await yajob(['sources']);
 
@@ -172,6 +192,10 @@ describe('yajob sources', () => {
     expect(stdout).toMatch(/^getonbrd\s+Get on Board\s+disabled/m);
     expect(stdout).toMatch(/^linkedin\s+LinkedIn\s+enabled/m);
     expect(stdout).toContain('ENABLED_JOB_SOURCES enables it');
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('Opt-in restricted job source "linkedin" is enabled.'),
+      'JobProviderRegistry',
+    );
   });
 });
 
@@ -204,8 +228,67 @@ class ProbeCommand extends CommandRunner {
 @Module({ imports: [DiscoveryModule], providers: [ProbeCommand] })
 class ProbeCommandModule {}
 
+@Module({ imports: [ProbeCommandModule] })
+class NestedProbeModule {}
+
+@Module({})
+class DynamicProbeModule {
+  static register() {
+    return { module: DynamicProbeModule, providers: [ProbeCommand] };
+  }
+}
+
+@Module({ imports: [DynamicProbeModule.register()] })
+class DynamicParentModule {}
+
+@Command({ name: 'custom', description: 'Custom short option' })
+class CustomCommand extends CommandRunner {
+  constructor(private readonly output: CliOutput) {
+    super();
+  }
+  run(_args: string[], options: { hello?: boolean }): Promise<void> {
+    this.output.line(`hello: ${String(options.hello)}`);
+    return Promise.resolve();
+  }
+  @Option({ flags: '-h, --hello', description: 'A custom option' })
+  parseHello(): boolean {
+    return true;
+  }
+}
+
+@Module({ providers: [CustomCommand] })
+class CustomModule {}
+
 describe('a command module', () => {
   const commands = [...CLI_COMMAND_MODULES, ProbeCommandModule];
+
+  it.each([NestedProbeModule, DynamicParentModule])(
+    'includes commands from imported modules in help',
+    async (module) => {
+      const { stdout } = await yajob(['--help'], [module]);
+      expect(stdout).toContain('probe');
+    },
+  );
+
+  it('handles help after command options without connecting', async () => {
+    process.env.PORT = 'abc';
+    const { exitCode, stdout } = await yajob(['probe', '--fail', 'expected', '--help'], commands);
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain('Test command');
+  });
+
+  it('runs a custom -h option with real dependencies', async () => {
+    const { exitCode, stdout, stderr } = await yajob(['custom', '-h'], [CustomModule]);
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe('hello: true\n');
+    expect(stderr).toBe('');
+  });
+
+  it('treats help after -- as a command argument', async () => {
+    const { exitCode, stdout } = await yajob(['probe', '--', '--help'], commands);
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe('sources: 2\n');
+  });
 
   it('injects the service modules and prints through CliOutput', async () => {
     const { exitCode, stdout } = await yajob(['probe'], commands);

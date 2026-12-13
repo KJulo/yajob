@@ -1,4 +1,4 @@
-import { type DynamicModule, Module, type Type } from '@nestjs/common';
+import { type DynamicModule, Logger as NestLogger, Module, type Type } from '@nestjs/common';
 import { MODULE_METADATA } from '@nestjs/common/constants';
 import { NestFactory } from '@nestjs/core';
 import { CommandRunner, CommandRunnerModule, CommandRunnerService } from 'nest-commander';
@@ -14,36 +14,80 @@ import { CLI_COMMAND_MODULES } from './commands/index.js';
 @Module({})
 class CommandRootModule {}
 
+// Nest's factory changes the process-wide logger; preserve the caller's logger for in-process use.
+class NestLoggerState extends NestLogger {
+  static current() {
+    return this.staticInstanceRef;
+  }
+}
+
 // Help needs command metadata, not the services injected into command constructors.
 function helpModule(commands: readonly Type[]): DynamicModule {
-  const providers = commands.flatMap((module) => {
+  const seen = new Set<unknown>();
+  const runners = new Set<Type<CommandRunner>>();
+  function visit(value: unknown): void {
+    if (!value || seen.has(value)) return;
+    seen.add(value);
+    if (
+      typeof value === 'object' &&
+      'forwardRef' in value &&
+      typeof value.forwardRef === 'function'
+    ) {
+      visit((value.forwardRef as () => unknown)());
+      return;
+    }
+    const dynamic =
+      typeof value === 'object' && 'module' in value ? (value as DynamicModule) : undefined;
+    const module = dynamic?.module ?? value;
+    if (typeof module !== 'function') return;
     const entries: unknown = Reflect.getMetadata(MODULE_METADATA.PROVIDERS, module);
-    if (!Array.isArray(entries)) return [];
-    return (entries as unknown[])
-      .filter(
-        (entry): entry is Type<CommandRunner> =>
-          typeof entry === 'function' &&
-          (entry as unknown as { prototype: unknown }).prototype instanceof CommandRunner,
-      )
-      .map((entry) => ({
-        provide: entry,
-        useValue: Object.create(
-          (entry as unknown as { prototype: CommandRunner }).prototype,
-        ) as CommandRunner,
-      }));
+    const imports: unknown = Reflect.getMetadata(MODULE_METADATA.IMPORTS, module);
+    for (const provider of [
+      ...(Array.isArray(entries) ? (entries as unknown[]) : []),
+      ...(dynamic?.providers ?? []),
+    ]) {
+      const candidate =
+        typeof provider === 'object' && provider !== null && 'useClass' in provider
+          ? provider.useClass
+          : provider;
+      if (
+        typeof candidate === 'function' &&
+        (candidate as unknown as { prototype: unknown }).prototype instanceof CommandRunner
+      ) {
+        runners.add(candidate as Type<CommandRunner>);
+      }
+    }
+    for (const imported of [
+      ...(Array.isArray(imports) ? (imports as unknown[]) : []),
+      ...(dynamic?.imports ?? []),
+    ])
+      visit(imported);
+  }
+  commands.forEach(visit);
+  const providers = [...runners].map((entry) => {
+    const instance = Object.create(
+      (entry as unknown as { prototype: CommandRunner }).prototype,
+    ) as CommandRunner;
+    // A flag can be a command option or option value instead of a request for help.
+    instance.run = () => {
+      throw REAL_COMMAND_REQUIRED;
+    };
+    return { provide: entry, useValue: instance };
   });
   return { module: CommandRootModule, providers: [...providers, CliProgram] };
 }
 
+const REAL_COMMAND_REQUIRED = new Error('real command required');
+
 function isHelpRequest(args: readonly string[]): boolean {
+  const end = args.indexOf('--');
+  const flags = end === -1 ? args : args.slice(0, end);
   return (
     args[0] === 'help' ||
-    args[0] === '--help' ||
-    args[0] === '-h' ||
-    args[1] === '--help' ||
-    args[1] === '-h' ||
-    args[0] === '--version' ||
-    args[0] === '-V'
+    flags.includes('--help') ||
+    flags.includes('-h') ||
+    flags[0] === '--version' ||
+    flags[0] === '-V'
   );
 }
 
@@ -64,26 +108,36 @@ export async function runCli(
   args: readonly string[],
   options: RunCliOptions = {},
 ): Promise<number> {
+  return runCliOnce(args, options, true);
+}
+
+async function runCliOnce(
+  args: readonly string[],
+  options: RunCliOptions,
+  allowHelp: boolean,
+): Promise<number> {
   const streams = options.streams ?? PROCESS_STREAMS;
   let failure: unknown;
-  const isHelp = isHelpRequest(args);
-  const root = isHelp
-    ? helpModule(options.commands ?? CLI_COMMAND_MODULES)
-    : CliModule.forRoot({ streams, ...(options.commands && { commands: options.commands }) });
-  const module = CommandRunnerModule.forModule(root, {
-    version: readApiVersion(),
-    outputConfiguration: { writeOut: streams.out, writeErr: streams.err },
-    helpConfiguration: { sortSubcommands: true },
-    serviceErrorHandler: (error) => {
-      failure = error;
-    },
-  });
+  const previousLogger = NestLoggerState.current();
   try {
-    // NestFactory.create returns before lifecycle hooks run, so even a failed init can be closed.
+    const isHelp = allowHelp && isHelpRequest(args);
+    const root = isHelp
+      ? helpModule(options.commands ?? CLI_COMMAND_MODULES)
+      : CliModule.forRoot({ streams, ...(options.commands && { commands: options.commands }) });
+    const module = CommandRunnerModule.forModule(root, {
+      version: readApiVersion(),
+      outputConfiguration: { writeOut: streams.out, writeErr: streams.err },
+      helpConfiguration: { sortSubcommands: true },
+      serviceErrorHandler: (error) => {
+        failure = error;
+      },
+    });
+    // createApplicationContext initializes before returning, leaving no context to close if a
+    // lifecycle hook throws. create returns before hooks but cannot close if creation itself fails.
     const app = await NestFactory.create(module, { logger: false, abortOnError: false });
     try {
-      await app.init();
       if (!isHelp) app.useLogger(app.get(Logger));
+      await app.init();
       await app.get(CommandRunnerService).run(['node', CLI_NAME, ...args]);
     } catch (error) {
       failure ??= error;
@@ -96,7 +150,10 @@ export async function runCli(
     }
   } catch (error) {
     failure ??= error;
+  } finally {
+    NestLogger.overrideLogger(previousLogger ?? false);
   }
+  if (failure === REAL_COMMAND_REQUIRED) return runCliOnce(args, options, false);
   return failure === undefined ? 0 : reportFailure(failure, streams);
 }
 
