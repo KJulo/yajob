@@ -5,7 +5,6 @@ import {
   buildSearchQuery,
   InvalidSearchProfileError,
   type ParsedSearchProfile,
-  parseSearchProfile,
   PROFILE_WORK_MODES,
   SearchProfileService,
 } from '../../../modules/discovery/index.js';
@@ -13,6 +12,11 @@ import { CliError } from '../../cli-error.js';
 import { CliOutput } from '../../cli-output.js';
 import { formatTable } from '../../format-table.js';
 import { collectList } from '../../parse-list.js';
+import {
+  escapeTerminalText,
+  formatInvalidProfileError,
+  rejectControlChars,
+} from '../../profile-helpers.js';
 
 interface AddOptions {
   readonly include?: string[];
@@ -73,6 +77,7 @@ export class ProfileAddCommand extends CommandRunner {
     description: 'Location passed to the sources, e.g. "Chile" (default: anywhere)',
   })
   parseLocation(value: string): string {
+    rejectControlChars(value, 'The location');
     return value;
   }
 
@@ -143,24 +148,22 @@ export class ProfileShowCommand extends CommandRunner {
     let profile: ParsedSearchProfile;
     let keywords: readonly string[];
     try {
-      profile = parseSearchProfile(row);
+      profile = this.profiles.parseRow(row);
       // Keywords are expanded (synonyms, EN/ES variants) before they reach the sources.
       keywords = buildSearchQuery(profile).keywords;
     } catch (error) {
       if (!(error instanceof InvalidSearchProfileError)) throw error;
       // Show what is stored, so the user can tell what to fix (or remove and add it again).
-      this.output.line(`Name:       ${row.name}`);
+      this.output.line(`Name:       ${escapeTerminalText(row.name)}`);
       this.output.line(`ID:         ${row.id}`);
-      this.output.line(`Include:    ${JSON.stringify(row.includeKeywords)}`);
-      this.output.line(`Exclude:    ${JSON.stringify(row.excludeKeywords)}`);
-      this.output.line(`Location:   ${row.location ?? ANY_LOCATION}`);
-      this.output.line(`Work modes: ${JSON.stringify(row.workModes)}`);
-      // The service names the profile by id; the user typed its name.
-      throw new CliError(
-        error.message
-          .replace(`Search profile "${row.id}"`, () => `Search profile "${row.name}"`)
-          .replace(/\s*\n\s*/g, ' '),
+      this.output.line(`Include:    ${escapeTerminalText(JSON.stringify(row.includeKeywords))}`);
+      this.output.line(`Exclude:    ${escapeTerminalText(JSON.stringify(row.excludeKeywords))}`);
+      this.output.line(
+        `Location:   ${row.location === null ? ANY_LOCATION : escapeTerminalText(row.location)}`,
       );
+      this.output.line(`Work modes: ${escapeTerminalText(JSON.stringify(row.workModes))}`);
+      // The service names the profile by id; the user typed its name.
+      throw formatInvalidProfileError(error, row);
     }
     printProfile(this.output, profile);
     this.output.line(`Created:    ${row.createdAt.toISOString()}`);

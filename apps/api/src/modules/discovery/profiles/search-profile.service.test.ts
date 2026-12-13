@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestDatabase, type TestDatabase } from '../../../../test/database.js';
 import type { PrismaService } from '../../../database/index.js';
-import { SearchProfileNotFoundError } from '../scrape/search-profile.js';
+import { InvalidSearchProfileError, SearchProfileNotFoundError } from '../scrape/search-profile.js';
 import {
   AmbiguousSearchProfileError,
   SearchProfileNameTakenError,
@@ -66,6 +66,22 @@ describe('SearchProfileService', () => {
       expect(profile.excludeKeywords).toEqual(['Práctica']);
     });
 
+    it('accepts joiners and trims whitespace around keywords and locations', async () => {
+      const profile = await profiles.create({
+        name: '👩‍💻 Jobs',
+        includeKeywords: ['Go\r'],
+        location: 'Chile\t',
+      });
+      expect(profile).toMatchObject({
+        name: '👩‍💻 Jobs',
+        includeKeywords: ['Go'],
+        location: 'Chile',
+      });
+      await expect(
+        profiles.create({ name: 'A\u200cB\u00adC', includeKeywords: ['Go'] }),
+      ).resolves.toBeDefined();
+    });
+
     it('defaults to no excludes, any location and any work mode', async () => {
       const profile = await profiles.create({ name: 'Any', includeKeywords: ['Go'] });
       expect(profile).toMatchObject({ excludeKeywords: [], location: null, workModes: [] });
@@ -87,6 +103,27 @@ describe('SearchProfileService', () => {
       [{ name: 'Front\u007Fend', includeKeywords: ['Go'] }, /control characters/],
       [{ name: 'Front\u0085end', includeKeywords: ['Go'] }, /control characters/],
       [{ name: 'Front\u009Fend', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: 'Front\u061c end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u180e end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u200e end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u200f end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u2061 end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u2062 end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u2063 end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u2064 end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u200b end', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: 'Front\u202e end', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: 'Front\u2028 end', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: 'Front\u2029 end', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: 'Bad include', includeKeywords: ['Go\nDev'] }, /keyword cannot contain control/],
+      [
+        { name: 'Bad exclude', includeKeywords: ['Go'], excludeKeywords: ['In\ttern'] },
+        /keyword cannot contain control/,
+      ],
+      [
+        { name: 'Bad location', includeKeywords: ['Go'], location: 'Chile\u001b' },
+        /location cannot contain control/,
+      ],
       [{ name: 'No keywords', includeKeywords: [] }, /at least one include keyword/],
       [{ name: 'Blank keyword', includeKeywords: ['  '] }, /^A keyword cannot be empty\.$/],
       [
@@ -170,6 +207,19 @@ describe('SearchProfileService', () => {
       await expect(profiles.find('  ')).rejects.toThrow(SearchProfileNotFoundError);
     });
 
+    it('returns the row from the exact-name lookup without fetching it by id', async () => {
+      const row = await db.prisma.searchProfile.create({
+        data: { name: 'Exact', includeKeywords: ['Go'], excludeKeywords: [], workModes: [] },
+      });
+      const findUnique = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(row);
+      const service = new SearchProfileService({
+        searchProfile: { findUnique },
+      } as unknown as PrismaService);
+      expect((await service.find('Exact')).id).toBe(row.id);
+      expect(findUnique).toHaveBeenCalledTimes(2);
+      expect(findUnique).toHaveBeenLastCalledWith({ where: { name: 'Exact' } });
+    });
+
     it('refuses a name equal to another profile id', async () => {
       const first = await profiles.create({ name: 'First', includeKeywords: ['React'] });
       await expect(profiles.create({ name: first.id, includeKeywords: ['Vue'] })).rejects.toThrow(
@@ -206,6 +256,50 @@ describe('SearchProfileService', () => {
       await expect(profiles.remove(first.id)).rejects.toThrow(AmbiguousSearchProfileError);
       expect(await db.prisma.searchProfile.count()).toBe(2);
     });
+
+    it('trims, drops empty, and deduplicates stored keywords', async () => {
+      await db.prisma.searchProfile.create({
+        data: {
+          name: 'Untrimmed',
+          includeKeywords: ['Go', 'Go\r', '  ', '\tRust\n', 'rust'],
+          excludeKeywords: ['Intern\n', 'intern', '   '],
+          workModes: [],
+        },
+      });
+
+      const found = await profiles.find('Untrimmed');
+      expect(found.includeKeywords).toEqual(['Go', 'Rust']);
+      expect(found.excludeKeywords).toEqual(['Intern']);
+    });
+
+    it.each([
+      [
+        'BadInclude',
+        { includeKeywords: ['Go\nDev'], excludeKeywords: [], location: null },
+        'include keyword "Go\\nDev" contains control characters.',
+      ],
+      [
+        'BadExclude',
+        { includeKeywords: ['Go'], excludeKeywords: ['In\ttern'], location: null },
+        'exclude keyword "In\\ttern" contains control characters.',
+      ],
+      [
+        'BadLocation',
+        { includeKeywords: ['Go'], excludeKeywords: [], location: 'San\ttiago' },
+        'location "San\\ttiago" contains control characters.',
+      ],
+    ])(
+      'names the field and escaped value for stored control characters (%s)',
+      async (name, fields, expectedMessage) => {
+        await db.prisma.searchProfile.create({
+          data: { name, ...fields, workModes: [] },
+        });
+
+        const finding = profiles.find(name);
+        await expect(finding).rejects.toBeInstanceOf(InvalidSearchProfileError);
+        await expect(finding).rejects.toThrow(expectedMessage);
+      },
+    );
   });
 
   describe('list', () => {

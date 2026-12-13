@@ -20,6 +20,7 @@ import { CliOutput } from '../../cli-output.js';
 import { formatTable } from '../../format-table.js';
 import { parseDuration } from '../../parse-duration.js';
 import { collectList } from '../../parse-list.js';
+import { formatInvalidProfileError, rejectControlChars } from '../../profile-helpers.js';
 
 interface Options {
   source?: string[];
@@ -90,10 +91,20 @@ export class ScrapeCommand extends CommandRunner {
     const first = entries[0];
     let profile: ParsedSearchProfile;
     try {
-      profile =
-        options.profile === undefined && first?.ok
-          ? first.profile
-          : await this.profiles.find(options.profile ?? (first && !first.ok ? first.id : ''));
+      if (options.profile === undefined && first?.ok) {
+        profile = first.profile;
+      } else {
+        const row = await this.profiles.findRow(
+          options.profile ?? (first && !first.ok ? first.id : ''),
+        );
+        try {
+          profile = this.profiles.parseRow(row);
+        } catch (error) {
+          if (error instanceof InvalidSearchProfileError)
+            throw formatInvalidProfileError(error, row);
+          throw error;
+        }
+      }
     } catch (error) {
       if (
         error instanceof AmbiguousSearchProfileError ||
@@ -183,9 +194,10 @@ export class ScrapeCommand extends CommandRunner {
         },
       }));
     } catch (error) {
+      if (error instanceof InvalidSearchProfileError)
+        throw formatInvalidProfileError(error, profile);
       if (
         error instanceof InvalidScrapeOverridesError ||
-        error instanceof InvalidSearchProfileError ||
         error instanceof SearchProfileNotFoundError
       )
         throw new CliError(error.message);
@@ -237,6 +249,7 @@ export class ScrapeCommand extends CommandRunner {
   @Option({ flags: '--location <location>', description: 'Replace profile location' }) location(
     value: string,
   ): string {
+    rejectControlChars(value, 'The location');
     return value;
   }
   @Option({ flags: '--remote', description: 'Only remote jobs' }) remote(): boolean {

@@ -7,6 +7,10 @@ const MAX_KEYWORD_LENGTH = 100;
 export const KeywordSchema = z
   .string()
   .trim()
+  .refine((word) => !/\p{Cc}/u.test(word), {
+    error: 'A keyword cannot contain control characters.',
+    abort: true,
+  })
   .min(1, { error: 'A keyword cannot be empty.', abort: true })
   // The keyword engine ignores punctuation; a keyword made only of it would match nothing.
   .refine((word) => normalizeKeywords(word) !== '', {

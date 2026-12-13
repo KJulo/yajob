@@ -11,7 +11,10 @@ import {
 
 import { PrismaService, type ScrapeRunStatus } from '../../../database/index.js';
 import { JobOfferStore } from '../deduplication/job-offer.store.js';
-import { overlappingKeywords } from '../profiles/search-profile.service.js';
+import {
+  overlappingKeywords,
+  parseManagedSearchProfile,
+} from '../profiles/search-profile.service.js';
 import { consumeSearch } from '../providers/consume-search.js';
 import {
   isTwoPhaseProvider,
@@ -30,7 +33,6 @@ import { ScrapeRunStore } from './scrape-run.store.js';
 import {
   buildSearchQuery,
   type ParsedSearchProfile,
-  parseSearchProfile,
   SearchProfileNotFoundError,
 } from './search-profile.js';
 
@@ -161,7 +163,7 @@ export class ScrapeRunService {
   ): Promise<{ profile: ParsedSearchProfile; query: SearchQuery; matchesSaved: boolean }> {
     const row = await this.prisma.searchProfile.findUnique({ where: { id: searchProfileId } });
     if (row === null) throw new SearchProfileNotFoundError(searchProfileId);
-    const stored = parseSearchProfile(row);
+    const stored = parseManagedSearchProfile(row);
     let includeKeywords = overrides.includeKeywords?.map((word) => word.trim()).filter(Boolean);
     if (includeKeywords?.length === 0) {
       throw new InvalidScrapeOverridesError('Include overrides need at least one keyword.');
@@ -186,6 +188,8 @@ export class ScrapeRunService {
     )
       throw new InvalidScrapeOverridesError('postedWithinDays must be a positive integer.');
     const location = overrides.location?.trim();
+    if (location !== undefined && /\p{Cc}/u.test(location))
+      throw new InvalidScrapeOverridesError('The location cannot contain control characters.');
     if (location !== undefined && location !== '' && normalizeKeywords(location) === '')
       throw new InvalidScrapeOverridesError(`Location "${location}" has no letters or digits.`);
     let workModes: WorkMode[] | undefined;

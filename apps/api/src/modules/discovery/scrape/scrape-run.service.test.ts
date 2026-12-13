@@ -877,6 +877,41 @@ describe('ScrapeRunService', () => {
     expect(result.runs).toEqual([]);
   });
 
+  it('validates stored criteria and location overrides in resolveQuery', async () => {
+    const service = await boot([fakeProvider({ source: 'one' })]);
+    await expect(service.resolveQuery(profileId, { location: 'San\ttiago' })).rejects.toThrow(
+      'The location cannot contain control characters.',
+    );
+    expect(
+      (await service.resolveQuery(profileId, { location: 'Chile\t', includeKeywords: ['Go\r'] }))
+        .query.location,
+    ).toBe('Chile');
+    await prisma.searchProfile.update({ where: { id: profileId }, data: { location: 'Chile\t' } });
+    expect((await service.resolveQuery(profileId)).query.location).toBe('Chile');
+    await prisma.searchProfile.update({
+      where: { id: profileId },
+      data: { includeKeywords: ['Go\r'], excludeKeywords: ['Intern\n'] },
+    });
+    const trimmed = await service.resolveQuery(profileId);
+    expect(trimmed.profile.includeKeywords).toEqual(['Go']);
+    expect(trimmed.profile.excludeKeywords).toEqual(['Intern']);
+    expect(trimmed.query.keywords).toContain('go');
+    await prisma.searchProfile.update({
+      where: { id: profileId },
+      data: { includeKeywords: ['Go\tDev'] },
+    });
+    await expect(service.resolveQuery(profileId)).rejects.toBeInstanceOf(InvalidSearchProfileError);
+    await prisma.searchProfile.update({
+      where: { id: profileId },
+      data: { includeKeywords: ['Go'] },
+    });
+    await prisma.searchProfile.update({
+      where: { id: profileId },
+      data: { location: 'San\ttiago' },
+    });
+    await expect(service.resolveQuery(profileId)).rejects.toBeInstanceOf(InvalidSearchProfileError);
+  });
+
   it('passes the expanded profile query to every provider', async () => {
     const provider = fakeProvider({ source: 'one' });
     const service = await boot([provider]);
