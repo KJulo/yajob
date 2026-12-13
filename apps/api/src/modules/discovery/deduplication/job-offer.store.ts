@@ -56,7 +56,7 @@ function isDatabaseUnavailable(error: unknown): boolean {
     ]) {
       if (
         typeof value === 'string' &&
-        /^(P1008|P2034)$|SQLITE_(BUSY|LOCKED|READONLY|IOERR|FULL)|database (?:is locked|table is locked|is readonly|or disk is full)|disk I\/O error|attempt to write a readonly database/i.test(
+        /^(P1008|P2028|P2034)$|SQLITE_(BUSY|LOCKED|READONLY|IOERR|FULL|CANTOPEN|CORRUPT|NOTADB)|database (?:is locked|table is locked|is readonly|or disk is full)|disk I\/O error|attempt to write a readonly database/i.test(
           value,
         )
       )
@@ -65,7 +65,7 @@ function isDatabaseUnavailable(error: unknown): boolean {
     if (record.kind === 'SocketTimeout') return true;
     if (
       typeof record.extendedCode === 'number' &&
-      [5, 6, 8, 10, 13].includes(record.extendedCode & 255)
+      [5, 6, 8, 10, 11, 13, 14, 26].includes(record.extendedCode & 255)
     )
       return true;
     pending.push(record.cause, record.meta, record.driverAdapterError);
@@ -317,7 +317,9 @@ export class JobOfferStore {
           consecutiveDatabaseFailures = isDatabaseUnavailable(error)
             ? consecutiveDatabaseFailures + 1
             : 0;
-          this.logger.warn(`Could not repair duplicate group ${fingerprint}: ${String(error)}`);
+          this.logger.warn(
+            `Could not repair duplicate group ${fingerprint}: ${error instanceof Error ? error.message : String(error)}`,
+          );
           if (signal?.aborted) break;
           if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
             this.logger.warn(

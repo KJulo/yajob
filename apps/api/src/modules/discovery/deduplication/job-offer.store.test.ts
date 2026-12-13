@@ -37,6 +37,7 @@ describe('JobOfferStore', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await moduleRef.close();
     await database.cleanup();
   });
@@ -544,9 +545,7 @@ describe('JobOfferStore', () => {
     it('queries candidate fingerprints in bounded chunks', async () => {
       const fingerprints = Array.from({ length: 501 }, (_, i) => ({ fingerprint: String(i) }));
       const prisma = moduleRef.get(PrismaService);
-      const first = vi
-        .spyOn(prisma.jobOffer, 'findFirst')
-        .mockResolvedValueOnce({ id: 'candidate' } as never);
+      vi.spyOn(prisma.jobOffer, 'findFirst').mockResolvedValueOnce({ id: 'candidate' } as never);
       const find = vi
         .spyOn(prisma.jobOffer, 'findMany')
         .mockResolvedValueOnce(fingerprints as never)
@@ -560,32 +559,27 @@ describe('JobOfferStore', () => {
       });
       expect(find.mock.calls[2]?.[0]?.where?.fingerprint).toEqual({ in: ['500'] });
       expect(reconcile).toHaveBeenCalledTimes(501);
-      first.mockRestore();
-      find.mockRestore();
       reconcile.mockRestore();
     });
 
     it('stops after three consecutive database failures, resetting the streak after success', async () => {
       const fingerprints = Array.from({ length: 6 }, (_, i) => ({ fingerprint: String(i) }));
       const prisma = moduleRef.get(PrismaService);
-      const first = vi
-        .spyOn(prisma.jobOffer, 'findFirst')
-        .mockResolvedValueOnce({ id: 'x' } as never);
-      const find = vi
-        .spyOn(prisma.jobOffer, 'findMany')
+      vi.spyOn(prisma.jobOffer, 'findFirst').mockResolvedValueOnce({ id: 'x' } as never);
+      vi.spyOn(prisma.jobOffer, 'findMany')
         .mockResolvedValueOnce(fingerprints as never)
         .mockResolvedValueOnce(fingerprints as never);
       const reconcile = vi
         .spyOn(store, 'reconcileGroup')
         .mockRejectedValueOnce(new Error('SQLITE_BUSY'))
         .mockResolvedValueOnce()
-        .mockRejectedValueOnce({ code: 'P1008' })
+        .mockRejectedValueOnce({
+          meta: { driverAdapterError: { cause: { kind: 'sqlite', extendedCode: 10 } } },
+        })
         .mockRejectedValueOnce({
           meta: { driverAdapterError: { cause: { originalCode: 'SQLITE_READONLY' } } },
         })
-        .mockRejectedValue({
-          meta: { driverAdapterError: { cause: { kind: 'sqlite', extendedCode: 10 } } },
-        });
+        .mockRejectedValue({ code: 'P2028' });
       const warn = vi.spyOn(Logger.prototype, 'warn');
       expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 1, failed: 4 });
       expect(reconcile).toHaveBeenCalledTimes(5);
@@ -593,20 +587,14 @@ describe('JobOfferStore', () => {
       expect(warn).toHaveBeenLastCalledWith(
         expect.stringContaining('3 consecutive database failures'),
       );
-      first.mockRestore();
-      find.mockRestore();
       reconcile.mockRestore();
-      warn.mockRestore();
     });
 
     it('continues past three consecutive group-specific failures', async () => {
       const fingerprints = Array.from({ length: 5 }, (_, i) => ({ fingerprint: String(i) }));
       const prisma = moduleRef.get(PrismaService);
-      const first = vi
-        .spyOn(prisma.jobOffer, 'findFirst')
-        .mockResolvedValueOnce({ id: 'x' } as never);
-      const find = vi
-        .spyOn(prisma.jobOffer, 'findMany')
+      vi.spyOn(prisma.jobOffer, 'findFirst').mockResolvedValueOnce({ id: 'x' } as never);
+      vi.spyOn(prisma.jobOffer, 'findMany')
         .mockResolvedValueOnce(fingerprints as never)
         .mockResolvedValueOnce(fingerprints as never);
       const reconcile = vi
@@ -619,10 +607,7 @@ describe('JobOfferStore', () => {
       expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 2, failed: 3 });
       expect(reconcile).toHaveBeenCalledTimes(5);
       expect(warn).toHaveBeenCalledTimes(3);
-      first.mockRestore();
-      find.mockRestore();
       reconcile.mockRestore();
-      warn.mockRestore();
     });
 
     it('counts and logs a failure even when the reconcile aborts the signal', async () => {
@@ -644,7 +629,6 @@ describe('JobOfferStore', () => {
       });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining(String(root.jobOffer.fingerprint)));
       reconcile.mockRestore();
-      warn.mockRestore();
     });
 
     it('stops repairing between fingerprint groups when aborted', async () => {

@@ -172,7 +172,9 @@ describe('ScrapeRunService', () => {
   });
 
   it('retries repair after an aborted attempt', async () => {
-    const service = await boot([fakeProvider({ source: 'one' })]);
+    const service = await boot([
+      fakeProvider({ source: 'one', jobs: [fakeJob('one', { title: 'Different role' })] }),
+    ]);
     const store = moduleRef?.get(JobOfferStore);
     if (store === undefined) throw new Error('Missing store');
     const root = await store.upsert(
