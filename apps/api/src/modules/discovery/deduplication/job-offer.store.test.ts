@@ -11,7 +11,7 @@ import {
   searchContext,
   testConfigModule,
 } from '../../../../test/fake-job-provider.js';
-import { DatabaseModule, PrismaService } from '../../../database/index.js';
+import { DatabaseModule, Prisma, PrismaService } from '../../../database/index.js';
 import { consumeSearch } from '../providers/consume-search.js';
 import { computeJobFingerprint } from './fingerprint.js';
 import { JobOfferStore } from './job-offer.store.js';
@@ -566,18 +566,20 @@ describe('JobOfferStore', () => {
       spy.mockRestore();
     });
 
-    it('pages distinct candidate fingerprints with take and cursor without calling findFirst', async () => {
+    it('pages distinct candidate fingerprints with groupBy and cursor without calling findFirst', async () => {
       const page1 = Array.from({ length: 500 }, (_, i) => ({
         fingerprint: String(i).padStart(4, '0'),
       }));
       const page2 = [{ fingerprint: '0500' }];
       const prisma = moduleRef.get(PrismaService);
       const findFirst = vi.spyOn(prisma.jobOffer, 'findFirst');
+      const groupBy = vi
+        .spyOn(prisma.jobOffer, 'groupBy')
+        .mockResolvedValueOnce(page1 as never)
+        .mockResolvedValueOnce(page2 as never);
       const find = vi
         .spyOn(prisma.jobOffer, 'findMany')
         .mockResolvedValueOnce(page1 as never)
-        .mockResolvedValueOnce(page1 as never)
-        .mockResolvedValueOnce(page2 as never)
         .mockResolvedValueOnce(page2 as never);
       const reconcile = vi.spyOn(store, 'reconcileGroup').mockResolvedValue();
       expect(await store.repairUnpublishedRoots()).toEqual({
@@ -586,31 +588,33 @@ describe('JobOfferStore', () => {
         retryable: false,
       });
       expect(findFirst).not.toHaveBeenCalled();
-      expect(find).toHaveBeenCalledTimes(4);
-      expect(find.mock.calls[0]?.[0]).toMatchObject({
+      expect(groupBy).toHaveBeenCalledTimes(2);
+      expect(find).toHaveBeenCalledTimes(2);
+      expect(groupBy.mock.calls[0]?.[0]).toMatchObject({
+        by: ['fingerprint'],
         where: { fingerprint: { not: null } },
-        distinct: ['fingerprint'],
         orderBy: { fingerprint: 'asc' },
         take: 500,
       });
-      expect(find.mock.calls[1]?.[0]?.where?.fingerprint).toEqual({
+      expect(find.mock.calls[0]?.[0]?.where?.fingerprint).toEqual({
         in: page1.map((row) => row.fingerprint),
       });
-      expect(find.mock.calls[2]?.[0]).toMatchObject({
+      expect(groupBy.mock.calls[1]?.[0]).toMatchObject({
+        by: ['fingerprint'],
         where: { fingerprint: { gt: '0499' } },
-        distinct: ['fingerprint'],
         orderBy: { fingerprint: 'asc' },
         take: 500,
       });
-      expect(find.mock.calls[3]?.[0]?.where?.fingerprint).toEqual({ in: ['0500'] });
+      expect(find.mock.calls[1]?.[0]?.where?.fingerprint).toEqual({ in: ['0500'] });
       expect(reconcile).toHaveBeenCalledTimes(501);
       reconcile.mockRestore();
     });
 
-    it('pages past a repaired page-boundary group in SQLite without dropping later pages', async () => {
-      const total = 501;
-      const roots = Array.from({ length: total }, (_, i) => {
-        const key = String(i).padStart(4, '0');
+    it('pages distinct fingerprints across multiple duplicates per group and repaired page boundaries', async () => {
+      const totalGroups = 5;
+      const duplicatesPerGroup = 3;
+      const roots = Array.from({ length: totalGroups }, (_, i) => {
+        const key = String(i).padStart(2, '0');
         return {
           id: `root-${key}`,
           source: 'getonbrd',
@@ -624,54 +628,57 @@ describe('JobOfferStore', () => {
           unpublishedAt: T3,
         };
       });
-      const duplicates = Array.from({ length: total }, (_, i) => {
-        const key = String(i).padStart(4, '0');
-        const isLive = i === 499 || i === 500;
-        return {
-          id: `dup-${key}`,
-          source: 'linkedin',
-          externalId: `dup-${key}`,
-          url: `https://example.com/dup-${key}`,
+      const duplicates = roots.flatMap((root, i) => {
+        const key = String(i).padStart(2, '0');
+        return Array.from({ length: duplicatesPerGroup }, (_, j) => ({
+          id: `dup-${key}-${String(j)}`,
+          source: `source-${String(j)}`,
+          externalId: `dup-${key}-${String(j)}`,
+          url: `https://example.com/dup-${key}-${String(j)}`,
           title: `Role ${key}`,
           company: 'Acme',
           fingerprint: `fp-${key}`,
-          duplicateOfId: `root-${key}`,
-          firstSeenAt: T2,
-          lastSeenAt: T2,
-          unpublishedAt: isLive ? null : T3,
-        };
+          duplicateOfId: root.id,
+          firstSeenAt: new Date(T2.getTime() + j * 1000),
+          lastSeenAt: new Date(T2.getTime() + j * 1000),
+          unpublishedAt: j === 0 ? null : T3,
+        }));
       });
       await database.prisma.jobOffer.createMany({ data: roots });
       await database.prisma.jobOffer.createMany({ data: duplicates });
       const prisma = moduleRef.get(PrismaService);
       const findFirst = vi.spyOn(prisma.jobOffer, 'findFirst');
+      const groupBy = vi.spyOn(prisma.jobOffer, 'groupBy');
 
-      expect(await store.repairUnpublishedRoots()).toEqual({
-        repaired: 2,
+      expect(await store.repairUnpublishedRoots(undefined, 2)).toEqual({
+        repaired: totalGroups,
         failed: 0,
         retryable: false,
       });
       expect(findFirst).not.toHaveBeenCalled();
+      expect(groupBy).toHaveBeenCalledTimes(3);
 
-      const repaired = await database.prisma.jobOffer.findMany({
-        where: { id: { in: ['root-0499', 'dup-0499', 'root-0500', 'dup-0500'] } },
-      });
-      const links = new Map(repaired.map((row) => [row.id, row.duplicateOfId]));
-      expect(links.get('dup-0499')).toBeNull();
-      expect(links.get('root-0499')).toBe('dup-0499');
-      expect(links.get('dup-0500')).toBeNull();
-      expect(links.get('root-0500')).toBe('dup-0500');
+      const rows = await database.prisma.jobOffer.findMany();
+      const links = new Map(rows.map((row) => [row.id, row.duplicateOfId]));
+      for (let i = 0; i < totalGroups; i++) {
+        const key = String(i).padStart(2, '0');
+        const liveId = `dup-${key}-0`;
+        expect(links.get(liveId)).toBeNull();
+        expect(links.get(`root-${key}`)).toBe(liveId);
+        expect(links.get(`dup-${key}-1`)).toBe(liveId);
+        expect(links.get(`dup-${key}-2`)).toBe(liveId);
+      }
     });
 
-    it('preserves partial counts when a later candidate findMany query fails', async () => {
+    it('preserves partial counts when a later candidate groupBy query fails', async () => {
       const page1 = Array.from({ length: 500 }, (_, i) => ({
         fingerprint: String(i).padStart(4, '0'),
       }));
       const prisma = moduleRef.get(PrismaService);
-      vi.spyOn(prisma.jobOffer, 'findMany')
+      vi.spyOn(prisma.jobOffer, 'groupBy')
         .mockResolvedValueOnce(page1 as never)
-        .mockResolvedValueOnce(page1.slice(0, 2) as never)
         .mockRejectedValueOnce(new Error('SQLITE_BUSY'));
+      vi.spyOn(prisma.jobOffer, 'findMany').mockResolvedValueOnce(page1.slice(0, 2) as never);
       const reconcile = vi.spyOn(store, 'reconcileGroup').mockResolvedValue();
       const warn = vi.spyOn(Logger.prototype, 'warn');
 
@@ -684,23 +691,24 @@ describe('JobOfferStore', () => {
       reconcile.mockRestore();
     });
 
-    it('preserves partial counts when a per-chunk live-group findMany query fails', async () => {
+    it('preserves partial counts and counts the whole chunk when a live-group query fails', async () => {
       const page1 = Array.from({ length: 500 }, (_, i) => ({
         fingerprint: String(i).padStart(4, '0'),
       }));
       const page2 = [{ fingerprint: '0500' }];
       const prisma = moduleRef.get(PrismaService);
-      vi.spyOn(prisma.jobOffer, 'findMany')
+      vi.spyOn(prisma.jobOffer, 'groupBy')
         .mockResolvedValueOnce(page1 as never)
+        .mockResolvedValueOnce(page2 as never);
+      vi.spyOn(prisma.jobOffer, 'findMany')
         .mockRejectedValueOnce(new Error('SQLITE_BUSY'))
-        .mockResolvedValueOnce(page2 as never)
         .mockResolvedValueOnce(page2 as never);
       const reconcile = vi.spyOn(store, 'reconcileGroup').mockResolvedValue();
       const warn = vi.spyOn(Logger.prototype, 'warn');
 
       expect(await store.repairUnpublishedRoots()).toEqual({
         repaired: 1,
-        failed: 1,
+        failed: 500,
         retryable: true,
       });
       expect(reconcile).toHaveBeenCalledTimes(1);
@@ -713,23 +721,26 @@ describe('JobOfferStore', () => {
         fingerprint: String(i).padStart(4, '0'),
       }));
       const prisma = moduleRef.get(PrismaService);
+      const groupBy = vi
+        .spyOn(prisma.jobOffer, 'groupBy')
+        .mockResolvedValueOnce(page as never)
+        .mockResolvedValueOnce(page as never)
+        .mockResolvedValueOnce(page as never)
+        .mockResolvedValueOnce([{ fingerprint: '9999' }] as never);
       const find = vi
         .spyOn(prisma.jobOffer, 'findMany')
-        .mockResolvedValueOnce(page as never)
         .mockRejectedValueOnce(new Error('SQLITE_BUSY'))
-        .mockResolvedValueOnce(page as never)
         .mockRejectedValueOnce(new Error('SQLITE_IOERR'))
-        .mockResolvedValueOnce(page as never)
-        .mockRejectedValueOnce({ code: 'P2028' })
-        .mockResolvedValueOnce([{ fingerprint: '9999' }] as never);
+        .mockRejectedValueOnce({ code: 'P2028' });
       const warn = vi.spyOn(Logger.prototype, 'warn');
 
       expect(await store.repairUnpublishedRoots()).toEqual({
         repaired: 0,
-        failed: 3,
+        failed: 1500,
         retryable: true,
       });
-      expect(find).toHaveBeenCalledTimes(6);
+      expect(groupBy).toHaveBeenCalledTimes(3);
+      expect(find).toHaveBeenCalledTimes(3);
       expect(warn).toHaveBeenLastCalledWith(
         expect.stringContaining('3 consecutive database failures'),
       );
@@ -738,9 +749,8 @@ describe('JobOfferStore', () => {
     it('stops after three consecutive database failures, resetting the streak after success', async () => {
       const fingerprints = Array.from({ length: 6 }, (_, i) => ({ fingerprint: String(i) }));
       const prisma = moduleRef.get(PrismaService);
-      vi.spyOn(prisma.jobOffer, 'findMany')
-        .mockResolvedValueOnce(fingerprints as never)
-        .mockResolvedValueOnce(fingerprints as never);
+      vi.spyOn(prisma.jobOffer, 'groupBy').mockResolvedValueOnce(fingerprints as never);
+      vi.spyOn(prisma.jobOffer, 'findMany').mockResolvedValueOnce(fingerprints as never);
       const reconcile = vi
         .spyOn(store, 'reconcileGroup')
         .mockRejectedValueOnce(new Error('SQLITE_BUSY'))
@@ -769,9 +779,8 @@ describe('JobOfferStore', () => {
     it('does not reset the database-failure streak on unclassified errors', async () => {
       const fingerprints = Array.from({ length: 6 }, (_, i) => ({ fingerprint: String(i) }));
       const prisma = moduleRef.get(PrismaService);
-      vi.spyOn(prisma.jobOffer, 'findMany')
-        .mockResolvedValueOnce(fingerprints as never)
-        .mockResolvedValueOnce(fingerprints as never);
+      vi.spyOn(prisma.jobOffer, 'groupBy').mockResolvedValueOnce(fingerprints as never);
+      vi.spyOn(prisma.jobOffer, 'findMany').mockResolvedValueOnce(fingerprints as never);
       const reconcile = vi
         .spyOn(store, 'reconcileGroup')
         .mockRejectedValueOnce(new Error('SQLITE_BUSY'))
@@ -794,12 +803,36 @@ describe('JobOfferStore', () => {
       reconcile.mockRestore();
     });
 
+    it('marks retryable transaction errors such as P2002 as retryable without tripping the DB breaker', async () => {
+      const fingerprints = Array.from({ length: 4 }, (_, i) => ({ fingerprint: String(i) }));
+      const prisma = moduleRef.get(PrismaService);
+      vi.spyOn(prisma.jobOffer, 'groupBy').mockResolvedValueOnce(fingerprints as never);
+      vi.spyOn(prisma.jobOffer, 'findMany').mockResolvedValueOnce(fingerprints as never);
+      const p2002 = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: '7.10.1',
+      });
+      const reconcile = vi
+        .spyOn(store, 'reconcileGroup')
+        .mockRejectedValueOnce(p2002)
+        .mockRejectedValueOnce(p2002)
+        .mockRejectedValueOnce(p2002)
+        .mockResolvedValueOnce();
+
+      expect(await store.repairUnpublishedRoots()).toEqual({
+        repaired: 1,
+        failed: 3,
+        retryable: true,
+      });
+      expect(reconcile).toHaveBeenCalledTimes(4);
+      reconcile.mockRestore();
+    });
+
     it('continues past three consecutive group-specific failures', async () => {
       const fingerprints = Array.from({ length: 5 }, (_, i) => ({ fingerprint: String(i) }));
       const prisma = moduleRef.get(PrismaService);
-      vi.spyOn(prisma.jobOffer, 'findMany')
-        .mockResolvedValueOnce(fingerprints as never)
-        .mockResolvedValueOnce(fingerprints as never);
+      vi.spyOn(prisma.jobOffer, 'groupBy').mockResolvedValueOnce(fingerprints as never);
+      vi.spyOn(prisma.jobOffer, 'findMany').mockResolvedValueOnce(fingerprints as never);
       const reconcile = vi
         .spyOn(store, 'reconcileGroup')
         .mockRejectedValueOnce(new Error('bad data'))

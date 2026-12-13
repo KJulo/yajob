@@ -384,7 +384,57 @@ describe('ScrapeRunService', () => {
     expect(repair).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps shared repair running when one concurrent scrape aborts, and cancels when all abort', async () => {
+  it('waits for an in-flight reconcile to finish after an abort before scrape resolves', async () => {
+    const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
+    const store = moduleRef?.get(JobOfferStore);
+    if (store === undefined) throw new Error('Missing store');
+    for (const title of ['First title', 'Second title']) {
+      const root = await store.upsert(
+        fakeJob('old-source', { externalId: title, title }),
+        new Date('2026-01-01'),
+      );
+      await store.upsert(
+        fakeJob('other-source', { externalId: title, title }),
+        new Date('2026-01-02'),
+      );
+      await prisma.jobOffer.update({
+        where: { id: root.jobOffer.id },
+        data: { unpublishedAt: new Date('2026-01-03') },
+      });
+    }
+    let finishReconcile!: () => void;
+    const reconcile = store.reconcileGroup.bind(store);
+    const reconcileSpy = vi
+      .spyOn(store, 'reconcileGroup')
+      .mockImplementationOnce(async (fingerprint, tx) => {
+        await new Promise<void>((resolve) => {
+          finishReconcile = resolve;
+        });
+        await reconcile(fingerprint, tx);
+      });
+
+    const controller = new AbortController();
+    let settled = false;
+    const scrapePromise = service.scrape(profileId, { signal: controller.signal }).then((res) => {
+      settled = true;
+      return res;
+    });
+    await vi.waitFor(() => {
+      expect(reconcileSpy).toHaveBeenCalledTimes(1);
+    });
+
+    controller.abort();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+
+    finishReconcile();
+    const result = await scrapePromise;
+    expect(result.runs).toEqual([]);
+    // Only the in-flight group ran; the second group was skipped between groups.
+    expect(reconcileSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps shared repair running while another concurrent scrape is active', async () => {
     const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
     const store = moduleRef?.get(JobOfferStore);
     const runStore = moduleRef?.get(ScrapeRunStore);
@@ -405,7 +455,11 @@ describe('ScrapeRunService', () => {
     });
 
     const controllerA = new AbortController();
-    const first = service.scrape(profileId, { signal: controllerA.signal });
+    let firstSettled = false;
+    const first = service.scrape(profileId, { signal: controllerA.signal }).then((res) => {
+      firstSettled = true;
+      return res;
+    });
     const second = service.scrape(profileId);
     await vi.waitFor(() => {
       expect(repair).toHaveBeenCalledTimes(1);
@@ -413,18 +467,19 @@ describe('ScrapeRunService', () => {
     });
     await Promise.resolve();
     controllerA.abort();
-    const resultA = await first;
-    expect(resultA.runs).toEqual([]);
+    await Promise.resolve();
     expect(seenSignals[0]?.aborted).toBe(false);
+    expect(firstSettled).toBe(false);
 
     finishRepair({ repaired: 1, failed: 0, retryable: false });
-    const resultB = await second;
+    const [resultA, resultB] = await Promise.all([first, second]);
+    expect(resultA.runs).toEqual([]);
     expect(resultB.runs[0]?.status).toBe('succeeded');
     await service.scrape(profileId);
     expect(repair).toHaveBeenCalledTimes(1);
   });
 
-  it('cancels repair when the only waiting scrape aborts and lets a later scrape run fresh', async () => {
+  it('cancels shared repair only once every concurrent scrape aborts and lets a later scrape run fresh', async () => {
     const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
     const store = moduleRef?.get(JobOfferStore);
     const runStore = moduleRef?.get(ScrapeRunStore);
@@ -445,25 +500,45 @@ describe('ScrapeRunService', () => {
     });
 
     const controllerA = new AbortController();
-    const first = service.scrape(profileId, { signal: controllerA.signal });
+    const controllerB = new AbortController();
+    let firstSettled = false;
+    let secondSettled = false;
+    const first = service.scrape(profileId, { signal: controllerA.signal }).then((res) => {
+      firstSettled = true;
+      return res;
+    });
+    const second = service.scrape(profileId, { signal: controllerB.signal }).then((res) => {
+      secondSettled = true;
+      return res;
+    });
     await vi.waitFor(() => {
       expect(repair).toHaveBeenCalledTimes(1);
-    });
-    controllerA.abort();
-    expect((await first).runs).toEqual([]);
-    expect(seenSignals[0]?.aborted).toBe(true);
-
-    const second = service.scrape(profileId);
-    await vi.waitFor(() => {
       expect(recovered).toBe(2);
     });
     await Promise.resolve();
-    // Still unwinding first repair; second must not overlap it.
+
+    controllerA.abort();
+    expect(seenSignals[0]?.aborted).toBe(false);
+    controllerB.abort();
+    expect(seenSignals[0]?.aborted).toBe(true);
+    expect(firstSettled).toBe(false);
+    expect(secondSettled).toBe(false);
+
+    const third = service.scrape(profileId);
+    await vi.waitFor(() => {
+      expect(recovered).toBe(3);
+    });
+    await Promise.resolve();
+    // Still unwinding first repair; aborted callers have not resolved early and third must not overlap it.
+    expect(firstSettled).toBe(false);
+    expect(secondSettled).toBe(false);
     expect(repair).toHaveBeenCalledTimes(1);
 
     finishFirst({ repaired: 0, failed: 0, retryable: true });
-    const resultB = await second;
-    expect(resultB.runs[0]?.status).toBe('succeeded');
+    const [resultA, resultB, resultC] = await Promise.all([first, second, third]);
+    expect(resultA.runs).toEqual([]);
+    expect(resultB.runs).toEqual([]);
+    expect(resultC.runs[0]?.status).toBe('succeeded');
     expect(repair).toHaveBeenCalledTimes(2);
   });
 

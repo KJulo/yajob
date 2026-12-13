@@ -136,7 +136,7 @@ export class ScrapeRunService {
   private activeRepair: {
     promise: Promise<void>;
     readonly controller: AbortController;
-    waiters: number;
+    readonly signals: Set<AbortSignal>;
   } | null = null;
 
   constructor(
@@ -257,7 +257,7 @@ export class ScrapeRunService {
     while (!signal.aborted && !this.repairDone) {
       let repair = this.activeRepair;
       if (repair?.controller.signal.aborted === true) {
-        await waitWithSignal(repair.promise, signal);
+        await repair.promise;
         continue;
       }
 
@@ -265,48 +265,35 @@ export class ScrapeRunService {
       if (repair === null) {
         repair = {
           controller: new AbortController(),
-          waiters: 0,
+          signals: new Set<AbortSignal>(),
           promise: Promise.resolve(),
         };
         this.activeRepair = repair;
       }
 
-      repair.waiters += 1;
-      let released = false;
-      const currentRepair = repair;
-      let resolveWait!: () => void;
-      const wait = new Promise<void>((resolve) => {
-        resolveWait = resolve;
-      });
+      const current = repair;
+      current.signals.add(signal);
       const onAbort = (): void => {
-        if (released) return;
-        released = true;
-        currentRepair.waiters -= 1;
-        if (currentRepair.waiters === 0) {
-          currentRepair.controller.abort();
+        if ([...current.signals].every((waiter) => waiter.aborted)) {
+          current.controller.abort();
         }
-        resolveWait();
       };
       signal.addEventListener('abort', onAbort, { once: true });
 
       if (isStarter) {
-        currentRepair.promise = this.runRepair(currentRepair.controller.signal).finally(() => {
-          if (this.activeRepair === currentRepair) {
+        current.promise = this.runRepair(current.controller.signal).finally(() => {
+          if (this.activeRepair === current) {
             this.activeRepair = null;
           }
         });
       }
 
-      void currentRepair.promise.finally(() => {
+      try {
+        await current.promise;
+      } finally {
         signal.removeEventListener('abort', onAbort);
-        if (!released) {
-          released = true;
-          currentRepair.waiters -= 1;
-        }
-        resolveWait();
-      });
-
-      await wait;
+        current.signals.delete(signal);
+      }
       return;
     }
   }
@@ -764,18 +751,4 @@ function messageOf(error: unknown): string {
 
 function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
-}
-
-function waitWithSignal(promise: Promise<void>, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve();
-  return new Promise<void>((resolve) => {
-    const onAbort = (): void => {
-      resolve();
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-    void promise.finally(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve();
-    });
-  });
 }

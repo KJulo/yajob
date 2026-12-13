@@ -283,7 +283,10 @@ export class JobOfferStore {
   }
 
   /** Repairs legacy groups with live postings linked to unpublished roots. */
-  async repairUnpublishedRoots(signal?: AbortSignal): Promise<RepairUnpublishedRootsResult> {
+  async repairUnpublishedRoots(
+    signal?: AbortSignal,
+    chunkSize = REPAIR_CHUNK_SIZE,
+  ): Promise<RepairUnpublishedRootsResult> {
     const counts = { repaired: 0, failed: 0, retryable: false };
     if (signal?.aborted) {
       counts.retryable = true;
@@ -295,16 +298,16 @@ export class JobOfferStore {
     while (!signal?.aborted) {
       let candidates: { fingerprint: string | null }[];
       try {
-        candidates = await this.prisma.jobOffer.findMany({
+        const rows = await this.prisma.jobOffer.groupBy({
+          by: ['fingerprint'],
           where: {
             fingerprint: lastFingerprint === undefined ? { not: null } : { gt: lastFingerprint },
             duplicateOf: { unpublishedAt: { not: null } },
           },
-          select: { fingerprint: true },
-          distinct: ['fingerprint'],
           orderBy: { fingerprint: 'asc' },
-          take: REPAIR_CHUNK_SIZE,
+          take: chunkSize,
         });
+        candidates = rows;
       } catch (error) {
         counts.failed++;
         counts.retryable = true;
@@ -336,7 +339,7 @@ export class JobOfferStore {
           distinct: ['fingerprint'],
         });
       } catch (error) {
-        counts.failed++;
+        counts.failed += fingerprints.length;
         counts.retryable = true;
         if (isDatabaseUnavailable(error)) {
           consecutiveDatabaseFailures++;
@@ -353,7 +356,7 @@ export class JobOfferStore {
           );
           return counts;
         }
-        if (candidates.length < REPAIR_CHUNK_SIZE) break;
+        if (candidates.length < chunkSize) break;
         continue;
       }
 
@@ -372,6 +375,8 @@ export class JobOfferStore {
           if (isDatabaseUnavailable(error)) {
             counts.retryable = true;
             consecutiveDatabaseFailures++;
+          } else if (isRetryableTransactionError(error)) {
+            counts.retryable = true;
           }
           this.logger.warn(
             `Could not repair duplicate group ${fingerprint}: ${error instanceof Error ? error.message : String(error)}`,
@@ -389,7 +394,7 @@ export class JobOfferStore {
         }
       }
 
-      if (candidates.length < REPAIR_CHUNK_SIZE) break;
+      if (candidates.length < chunkSize) break;
     }
 
     if (signal?.aborted) {
