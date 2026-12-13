@@ -263,14 +263,24 @@ async function findByRef(
 /** Reject unsafe stored criteria as well as new input. */
 export function parseManagedSearchProfile(row: SearchProfile): ParsedSearchProfile {
   const profile = parseSearchProfile(row);
+  const includeKeywords = profile.includeKeywords
+    .map((keyword) => keyword.trim())
+    .filter((keyword) => keyword !== '');
+  const excludeKeywords = profile.excludeKeywords
+    .map((keyword) => keyword.trim())
+    .filter((keyword) => keyword !== '');
   if (
-    [...profile.includeKeywords, ...profile.excludeKeywords, profile.location ?? ''].some((value) =>
-      CONTROL_CHARS.test(value.trim()),
+    [...includeKeywords, ...excludeKeywords, profile.location ?? ''].some((value) =>
+      CONTROL_CHARS.test(value),
     )
   ) {
     throw new InvalidSearchProfileError(row.id, 'keywords or location contain control characters.');
   }
-  return profile;
+  return {
+    ...profile,
+    includeKeywords,
+    excludeKeywords,
+  };
 }
 
 /** Accepted work modes for profile input, in their stored spelling. */

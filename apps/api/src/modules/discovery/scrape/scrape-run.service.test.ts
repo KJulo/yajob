@@ -893,6 +893,8 @@ describe('ScrapeRunService', () => {
       data: { includeKeywords: ['Go\r'], excludeKeywords: ['Intern\n'] },
     });
     const trimmed = await service.resolveQuery(profileId);
+    expect(trimmed.profile.includeKeywords).toEqual(['Go']);
+    expect(trimmed.profile.excludeKeywords).toEqual(['Intern']);
     expect(trimmed.query.keywords).toContain('go');
     await prisma.searchProfile.update({
       where: { id: profileId },

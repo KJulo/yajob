@@ -20,7 +20,7 @@ import { CliOutput } from '../../cli-output.js';
 import { formatTable } from '../../format-table.js';
 import { parseDuration } from '../../parse-duration.js';
 import { collectList } from '../../parse-list.js';
-import { formatInvalidProfileError, rejectControlChars } from '../profile/profile.command.js';
+import { formatInvalidProfileError, rejectControlChars } from '../../profile-helpers.js';
 
 interface Options {
   source?: string[];

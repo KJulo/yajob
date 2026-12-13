@@ -256,6 +256,21 @@ describe('SearchProfileService', () => {
       await expect(profiles.remove(first.id)).rejects.toThrow(AmbiguousSearchProfileError);
       expect(await db.prisma.searchProfile.count()).toBe(2);
     });
+
+    it('trims stored keywords and drops empty ones', async () => {
+      await db.prisma.searchProfile.create({
+        data: {
+          name: 'Untrimmed',
+          includeKeywords: ['Go\r', '  ', '\tRust\n'],
+          excludeKeywords: ['Intern\n', '   '],
+          workModes: [],
+        },
+      });
+
+      const found = await profiles.find('Untrimmed');
+      expect(found.includeKeywords).toEqual(['Go', 'Rust']);
+      expect(found.excludeKeywords).toEqual(['Intern']);
+    });
   });
 
   describe('list', () => {

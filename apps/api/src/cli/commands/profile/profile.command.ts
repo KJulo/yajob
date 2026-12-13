@@ -12,6 +12,7 @@ import { CliError } from '../../cli-error.js';
 import { CliOutput } from '../../cli-output.js';
 import { formatTable } from '../../format-table.js';
 import { collectList } from '../../parse-list.js';
+import { formatInvalidProfileError, rejectControlChars } from '../../profile-helpers.js';
 
 interface AddOptions {
   readonly include?: string[];
@@ -259,24 +260,4 @@ function printProfile(output: CliOutput, profile: ParsedSearchProfile): void {
   output.line(`Exclude:    ${profile.excludeKeywords.join(', ') || '(none)'}`);
   output.line(`Location:   ${profile.location ?? ANY_LOCATION}`);
   output.line(`Work modes: ${workModesLabel(profile)}`);
-}
-
-/** Render stored profile errors consistently for CLI users. */
-export function formatInvalidProfileError(
-  error: InvalidSearchProfileError,
-  profile: { id: string; name: string },
-): CliError {
-  return new CliError(
-    error.message
-      .replace(
-        `Search profile "${profile.id}"`,
-        () => `Search profile "${JSON.stringify(profile.name).slice(1, -1)}"`,
-      )
-      .replace(/\s*\n\s*/g, ' '),
-  );
-}
-
-export function rejectControlChars(value: string, field: string): void {
-  if (/\p{Cc}/u.test(value.trim()))
-    throw new CliError(`${field} cannot contain control characters.`);
 }
