@@ -39,6 +39,7 @@ const MAX_TRANSACTION_ATTEMPTS = 6;
 const RETRY_BASE_DELAY_MS = 10;
 const RETRY_MAX_DELAY_MS = 200;
 const MAX_CONSECUTIVE_DATABASE_FAILURES = 3;
+const REPAIR_CHUNK_SIZE = 500;
 
 function isDatabaseUnavailable(error: unknown): boolean {
   const pending: unknown[] = [error];
@@ -277,34 +278,79 @@ export class JobOfferStore {
   /** Repairs legacy groups with live postings linked to unpublished roots. */
   async repairUnpublishedRoots(
     signal?: AbortSignal,
-  ): Promise<{ repaired: number; failed: number }> {
-    const counts = { repaired: 0, failed: 0 };
+    chunkSize = REPAIR_CHUNK_SIZE,
+  ): Promise<{ repaired: number; failed: number; transientOnly: boolean }> {
+    if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) {
+      throw new RangeError('chunkSize must be a positive integer');
+    }
+    const counts = { repaired: 0, failed: 0, transientOnly: false };
     if (signal?.aborted) return counts;
-    const where = {
-      fingerprint: { not: null },
-      duplicateOf: { unpublishedAt: { not: null } },
-    } satisfies Prisma.JobOfferWhereInput;
-    const candidate = await this.prisma.jobOffer.findFirst({ where, select: { id: true } });
-    if (candidate === null || signal?.aborted) return counts;
-    const candidates = await this.prisma.jobOffer.findMany({
-      where,
-      select: { fingerprint: true },
-      distinct: ['fingerprint'],
-    });
-    const fingerprints = candidates.flatMap(({ fingerprint }) =>
-      fingerprint === null ? [] : [fingerprint],
-    );
     let consecutiveDatabaseFailures = 0;
-    for (let offset = 0; offset < fingerprints.length; offset += 500) {
+    let nonDatabaseFailures = 0;
+    let lastFingerprint: string | undefined;
+
+    while (!signal?.aborted) {
+      let candidates: { fingerprint: string | null }[];
+      try {
+        const rows = await this.prisma.jobOffer.groupBy({
+          by: ['fingerprint'],
+          where: {
+            fingerprint: lastFingerprint === undefined ? { not: null } : { gt: lastFingerprint },
+            duplicateOf: { unpublishedAt: { not: null } },
+          },
+          orderBy: { fingerprint: 'asc' },
+          take: chunkSize,
+        });
+        candidates = rows;
+      } catch (error) {
+        counts.failed++;
+        counts.transientOnly = true;
+        this.logger.warn(
+          `Could not query duplicate groups for repair: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return counts;
+      }
+
+      const fingerprints = candidates.flatMap(({ fingerprint }) =>
+        fingerprint === null ? [] : [fingerprint],
+      );
+      if (fingerprints.length === 0) break;
+      lastFingerprint = fingerprints[fingerprints.length - 1];
+
       if (signal?.aborted) break;
-      const liveGroups = await this.prisma.jobOffer.findMany({
-        where: {
-          fingerprint: { in: fingerprints.slice(offset, offset + 500) },
-          unpublishedAt: null,
-        },
-        select: { fingerprint: true },
-        distinct: ['fingerprint'],
-      });
+
+      let liveGroups: { fingerprint: string | null }[];
+      try {
+        liveGroups = await this.prisma.jobOffer.findMany({
+          where: {
+            fingerprint: { in: fingerprints },
+            unpublishedAt: null,
+          },
+          select: { fingerprint: true },
+          distinct: ['fingerprint'],
+        });
+      } catch (error) {
+        counts.failed += fingerprints.length;
+        if (isDatabaseUnavailable(error)) {
+          consecutiveDatabaseFailures++;
+        } else {
+          nonDatabaseFailures++;
+        }
+        this.logger.warn(
+          `Could not query live duplicate groups for repair: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        if (signal?.aborted) break;
+        if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
+          counts.transientOnly = true;
+          this.logger.warn(
+            `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} database failures without a successful repair in between`,
+          );
+          return counts;
+        }
+        if (candidates.length < chunkSize) break;
+        continue;
+      }
+
       for (const { fingerprint } of liveGroups) {
         if (signal?.aborted) break;
         if (fingerprint === null) continue;
@@ -314,22 +360,29 @@ export class JobOfferStore {
           consecutiveDatabaseFailures = 0;
         } catch (error) {
           counts.failed++;
-          consecutiveDatabaseFailures = isDatabaseUnavailable(error)
-            ? consecutiveDatabaseFailures + 1
-            : 0;
+          if (isDatabaseUnavailable(error)) {
+            consecutiveDatabaseFailures++;
+          } else {
+            nonDatabaseFailures++;
+          }
           this.logger.warn(
             `Could not repair duplicate group ${fingerprint}: ${error instanceof Error ? error.message : String(error)}`,
           );
           if (signal?.aborted) break;
           if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
+            counts.transientOnly = true;
             this.logger.warn(
-              `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} consecutive database failures`,
+              `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} database failures without a successful repair in between`,
             );
             return counts;
           }
         }
       }
+
+      if (candidates.length < chunkSize) break;
     }
+
+    counts.transientOnly = counts.failed > 0 && nonDatabaseFailures === 0;
     return counts;
   }
 
