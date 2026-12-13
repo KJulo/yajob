@@ -1,9 +1,9 @@
 import { Test, type TestingModule } from '@nestjs/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestDatabase, type TestDatabase } from '../../../../test/database.js';
 import { testConfigModule } from '../../../../test/fake-job-provider.js';
-import { DatabaseModule, Prisma } from '../../../database/index.js';
+import { DatabaseModule, Prisma, PrismaService } from '../../../database/index.js';
 import { JobOfferQueryService } from './job-offer-query.service.js';
 
 const T1 = new Date('2026-12-01T10:00:00.000Z');
@@ -189,6 +189,39 @@ describe('JobOfferQueryService', () => {
     // Keywords that fold to nothing must throw instead of silently disabling the filter.
     await expect(service.query({ keywords: ['\u0301'] })).rejects.toThrow(RangeError);
     await expect(service.query({ keywords: ['   '] })).rejects.toThrow(RangeError);
+  });
+
+  it('runs the keyword path without an interactive transaction and skips rows changed before hydration', async () => {
+    await seedOffer({ id: 'kw-old', title: 'TypeScript Dev', firstSeenAt: T1 });
+    await seedOffer({ id: 'kw-new', title: 'TypeScript Lead', firstSeenAt: T2 });
+    const prisma = moduleRef.get(PrismaService);
+    const transactionSpy = vi.spyOn(prisma, '$transaction');
+    const delegate = prisma.jobOffer;
+    const originalFindMany = delegate.findMany.bind(delegate);
+    let calls = 0;
+    const findManySpy = vi.spyOn(delegate, 'findMany').mockImplementation(((
+      args: Prisma.JobOfferFindManyArgs,
+    ) => {
+      calls += 1;
+      const result = originalFindMany(args);
+      if (calls !== 1) return result;
+      // Unpublish kw-new right after the candidate scan, before hydration.
+      return result.then(async (rows) => {
+        await database.prisma.jobOffer.update({
+          where: { id: 'kw-new' },
+          data: { unpublishedAt: T3 },
+        });
+        return rows;
+      });
+    }) as unknown as typeof delegate.findMany);
+
+    const result = await service.query({ keywords: ['typescript'], limit: 2 });
+
+    expect(findManySpy).toHaveBeenCalledTimes(2);
+    expect(transactionSpy).not.toHaveBeenCalledWith(expect.any(Function));
+    expect(transactionSpy).not.toHaveBeenCalledWith(expect.any(Function), expect.anything());
+    expect(result.total).toBe(2);
+    expect(result.offers.map((offer) => offer.id)).toEqual(['kw-old']);
   });
 
   describe('--new semantics (latest finished run per source and profile)', () => {

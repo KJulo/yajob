@@ -19,9 +19,10 @@ export interface JobOfferQueryFilter {
   readonly keywords?: readonly string[];
   /**
    * Include only offers first found by the latest finished scrape (`succeeded` or `partial`) of
-   * each `(source, searchProfileId)` for active profiles (`searchProfileId != null`), matching
-   * exact `offer.source === run.source && offer.firstSeenAt === run.startedAt`. Runs of deleted
-   * profiles and sources with no finished runs are ignored.
+   * each `(source, searchProfileId)` for existing (not deleted) profiles (`searchProfileId != null`),
+   * matching exact `offer.source === run.source && offer.firstSeenAt === run.startedAt`. Runs of
+   * deleted profiles and sources with no finished runs are ignored; offers inserted by a run that
+   * ended `failed` never count as new.
    */
   readonly onlyNew?: boolean;
   /**
@@ -211,45 +212,46 @@ export class JobOfferQueryService {
     }
 
     if (foldedKeywords.length > 0) {
-      return this.prisma.$transaction(async (tx) => {
-        const candidates = await tx.jobOffer.findMany({
-          where,
-          select: KEYWORD_MATCH_SELECT,
-          orderBy: OFFER_ORDER_BY,
-        });
-        const matchedIds = candidates
-          .filter((candidate) =>
-            matchesAnyKeyword(
-              candidate.title,
-              candidate.company,
-              parseTags(candidate.tags),
-              foldedKeywords,
-            ),
-          )
-          .map((candidate) => candidate.id);
-        const total = matchedIds.length;
-        const pageIds = filter.limit !== undefined ? matchedIds.slice(0, filter.limit) : matchedIds;
-        if (pageIds.length === 0) {
-          return { offers: [], total: 0 };
-        }
-
-        const byId = new Map<string, QueriedJobOffer>();
-        for (let offset = 0; offset < pageIds.length; offset += FETCH_BY_ID_CHUNK_SIZE) {
-          const chunk = pageIds.slice(offset, offset + FETCH_BY_ID_CHUNK_SIZE);
-          const rows = await tx.jobOffer.findMany({
-            where: { AND: [where, { id: { in: chunk } }] },
-            select: OFFER_SELECT,
-          });
-          for (const row of rows) {
-            byId.set(row.id, toQueriedJobOffer(row));
-          }
-        }
-
-        const offers = pageIds
-          .map((id) => byId.get(id))
-          .filter((offer): offer is QueriedJobOffer => offer !== undefined);
-        return { offers, total };
+      // Plain reads, not an interactive transaction: Prisma aborts those after 5 s, which a large
+      // table can exceed. Hydration re-applies `where`, so a row changed since the scan (e.g.
+      // unpublished) is skipped and the page may come back shorter than requested.
+      const candidates = await this.prisma.jobOffer.findMany({
+        where,
+        select: KEYWORD_MATCH_SELECT,
+        orderBy: OFFER_ORDER_BY,
       });
+      const matchedIds = candidates
+        .filter((candidate) =>
+          matchesAnyKeyword(
+            candidate.title,
+            candidate.company,
+            parseTags(candidate.tags),
+            foldedKeywords,
+          ),
+        )
+        .map((candidate) => candidate.id);
+      const total = matchedIds.length;
+      const pageIds = filter.limit !== undefined ? matchedIds.slice(0, filter.limit) : matchedIds;
+      if (pageIds.length === 0) {
+        return { offers: [], total: 0 };
+      }
+
+      const byId = new Map<string, QueriedJobOffer>();
+      for (let offset = 0; offset < pageIds.length; offset += FETCH_BY_ID_CHUNK_SIZE) {
+        const chunk = pageIds.slice(offset, offset + FETCH_BY_ID_CHUNK_SIZE);
+        const rows = await this.prisma.jobOffer.findMany({
+          where: { AND: [where, { id: { in: chunk } }] },
+          select: OFFER_SELECT,
+        });
+        for (const row of rows) {
+          byId.set(row.id, toQueriedJobOffer(row));
+        }
+      }
+
+      const offers = pageIds
+        .map((id) => byId.get(id))
+        .filter((offer): offer is QueriedJobOffer => offer !== undefined);
+      return { offers, total };
     }
 
     if (filter.limit === undefined) {
