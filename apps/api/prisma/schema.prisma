@@ -104,7 +104,7 @@ model JobOffer {
   lastSeenAt    DateTime  @default(now())
   /// Set only when the source confirms the posting is no longer published (e.g. a 404 on its page).
   unpublishedAt DateTime?
-  /// Most recent attempt to recheck an unpublished posting.
+  /// Most recent confirmation that an unpublished posting is still gone.
   unpublishedCheckedAt DateTime?
   /// Last time the posting was stored at full detail (`NormalizedJob.detailLevel: 'full'`): a
   /// single-phase search result or a merged `fetchDetail()` response. `null` while only a listing

@@ -77,8 +77,9 @@ export interface ScrapeResult {
   readonly runs: readonly SourceRunResult[];
 }
 
-/** Error messages kept in `ScrapeRun.errorMessage` before summarizing the rest as a count. */
+/** Minimum time between definitive checks of an unpublished posting. */
 const UNPUBLISHED_RECHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+/** Error messages kept in `ScrapeRun.errorMessage` before summarizing the rest as a count. */
 const MAX_ERROR_MESSAGES = 5;
 const MAX_ERROR_MESSAGE_LENGTH = 2000;
 
@@ -377,9 +378,8 @@ class JobPipeline {
         },
       };
     }
-    if (this.detailRequestsStopped) return unpublished ? 'unknown' : fallback;
-    if (unpublished)
-      await jobOffers.markUnpublishedCheck(listing.source, listing.externalId, seenAt);
+    // The last confirmed removal remains the best known state when requests have stopped.
+    if (this.detailRequestsStopped) return unpublished ? 'gone' : fallback;
     let result: Awaited<ReturnType<TwoPhaseJobProvider['fetchDetail']>>;
     try {
       result = await provider.fetchDetail(listing.externalId, context);

@@ -209,14 +209,6 @@ export class JobOfferStore {
     });
   }
 
-  /** Records an attempted recheck even if the source request later fails. */
-  async markUnpublishedCheck(source: string, externalId: string, at: Date): Promise<void> {
-    await this.prisma.jobOffer.updateMany({
-      where: { source, externalId, unpublishedAt: { not: null } },
-      data: { unpublishedCheckedAt: at },
-    });
-  }
-
   /** Stores a newly observed gone posting atomically, without exposing a live row. */
   async insertUnpublished(
     job: NormalizedJob,

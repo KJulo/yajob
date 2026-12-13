@@ -84,6 +84,8 @@ posting missing from one run is therefore **not** evidence that it was removed.
 - `JobOffer.unpublishedAt`: set only when the source confirms the posting is gone, for example a
   `404` on its LinkedIn page. GetOnBrd has no public lookup by id, so its provider decides how to
   detect unpublished jobs (its terms ask to drop them within 24 hours).
+- `JobOffer.unpublishedCheckedAt`: last definitive confirmation that the posting is gone; it drives
+  the 24-hour cooldown before a two-phase source rechecks an unpublished posting.
 - `JobOfferMatch` links a posting to each profile that found it, with `firstMatchedAt` /
   `lastMatchedAt`. Keyword results depend on the profile, so `matchedKeywords` and `relevanceScore`
   live here rather than on `JobOffer`. The score is YaJob's own analysis and is kept apart from the
@@ -93,7 +95,8 @@ posting missing from one run is therefore **not** evidence that it was removed.
 
 - **Within a source:** `JobOffer` upserts by `(source, externalId)`, preserving `firstSeenAt`,
   advancing `lastSeenAt`, and merging nullable/list fields without wiping previously stored data.
-  Re-observing a previously unpublished posting clears `unpublishedAt`.
+  A stored previously unpublished posting is rechecked after its 24-hour cooldown; a valid full
+  detail response allows it to be stored again and clears `unpublishedAt`.
 - **Across sources:** `JobOffer.fingerprint` is a SHA-256 hash of normalized title, company (with
   common corporate suffixes stripped) and location (preferring city + country, falling back to
   `locationRaw`, and `'remote'` for location-less remote postings). When either the normalized
@@ -139,7 +142,8 @@ re-check can also pick rows whose detail is old.
 `ScrapeRunService` (YAJ-16) writes one `ScrapeRun` per source per profile run: it opens the row as
 `running` and closes it with `finishedAt` and the metrics. `found` counts every posting the source
 returned, before filtering; `inserted` and `updated` count stored postings, including rejected
-cached details and newly gone postings; `gone` counts confirmed or recently known removals;
+cached details and newly gone postings; `gone` counts confirmed or known removals, including unpublished postings skipped when detail
+requests have stopped;
 `errors` counts failed postings (invalid data, a failed detail fetch or write) plus one for
 a search that stopped on an error. `status` is `succeeded` for a complete search without errors,
 `failed` when the search failed before returning anything, and `partial` otherwise (cut short,

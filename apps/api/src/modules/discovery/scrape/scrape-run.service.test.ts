@@ -446,6 +446,57 @@ describe('ScrapeRunService', () => {
     });
   });
 
+  it.each(['timeout', 'rate_limited', 'invalid detail'] as const)(
+    'does not start a cooldown after a %s recheck',
+    async (failure) => {
+      const job = fakeJob('two');
+      const gone = fakeProvider({ source: 'two', jobs: [fakeListing(job)], details: {} });
+      const service = await boot([gone]);
+      await service.scrape(profileId);
+      const old = new Date(0);
+      await prisma.jobOffer.updateMany({ data: { unpublishedCheckedAt: old } });
+      const failing = fakeProvider({
+        source: 'two',
+        jobs: [fakeListing(job)],
+        ...(failure === 'invalid detail'
+          ? { details: { 'job-1': { ...job, url: 'invalid url' } } }
+          : {
+              detailErrors: {
+                'job-1':
+                  failure === 'rate_limited'
+                    ? new JobProviderError(jobSource('two'), 'rate_limited', 'HTTP 429')
+                    : new Error('timeout'),
+              },
+            }),
+      });
+      const registry = moduleRef?.get(JobProviderRegistry);
+      if (registry === undefined) throw new Error('not booted');
+      vi.spyOn(registry, 'enabledProviders').mockReturnValue([failing]);
+      for (let i = 0; i < 2; i++) {
+        expect((await service.scrape(profileId)).runs[0]).toMatchObject({ errors: 1, gone: 0 });
+        expect((await prisma.jobOffer.findFirstOrThrow()).unpublishedCheckedAt).toEqual(old);
+      }
+      expect(failing.detailRequests).toEqual(['job-1', 'job-1']);
+    },
+  );
+
+  it('counts previously unpublished postings when detail requests have stopped', async () => {
+    const first = fakeJob('two', { externalId: 'a' });
+    const second = fakeJob('two', { externalId: 'b' });
+    const provider = fakeProvider({
+      source: 'two',
+      jobs: [fakeListing(first), fakeListing(second)],
+      detailErrors: { a: new JobProviderError(jobSource('two'), 'rate_limited', 'HTTP 429') },
+    });
+    const service = await boot([provider]);
+    const store = moduleRef?.get(JobOfferStore);
+    if (store === undefined) throw new Error('not booted');
+    await store.insertUnpublished(fakeListing(second), new Date(0));
+    const [run] = (await service.scrape(profileId)).runs;
+    expect(run).toMatchObject({ found: 2, errors: 1, gone: 1 });
+    expect(provider.detailRequests).toEqual(['a']);
+  });
+
   it('refreshes a stored listing rejected after a detail request fails', async () => {
     const job = fakeJob('two', { title: 'Accountant', tags: [], description: null });
     const provider = fakeProvider({
