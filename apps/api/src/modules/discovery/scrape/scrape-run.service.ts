@@ -124,6 +124,14 @@ export class ScrapeRunService {
         : [...new Set(options.sources)].map((source) => this.registry.resolve(source));
     const signal = options.signal ?? new AbortController().signal;
 
+    try {
+      const repaired = await this.jobOffers.repairUnpublishedRoots();
+      if (repaired > 0)
+        this.logger.log(`Repaired ${String(repaired)} duplicate groups with unpublished roots`);
+    } catch (error) {
+      this.logger.warn(`Could not repair duplicate groups: ${messageOf(error)}`);
+    }
+
     const results: SourceRunResult[] = [];
     for (const provider of providers) {
       if (signal.aborted) {

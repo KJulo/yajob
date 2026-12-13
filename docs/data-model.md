@@ -124,7 +124,9 @@ posting missing from one run is therefore **not** evidence that it was removed.
   unpublished, it falls back to the earliest row so the group remains linked. It sets `duplicateOfId` on every member:
   `null` for the canonical root and for any other row from the canonical root's own source
   (same-source postings are never linked to each other), and `canonical.id` directly for rows from
-  other sources (chains never form). If a posting's fingerprint changes, both its new and previous
+  other sources (chains never form). Select canonical offers with both `duplicateOfId IS NULL` and
+  `unpublishedAt IS NULL`, since an unpublished row from the root's source also has no duplicate link.
+  If a posting's fingerprint changes, both its new and previous
   groups are reconciled. `reconcileGroup()` is also exposed publicly so any future hard-delete path
   can re-home surviving rows immediately after `onDelete: SetNull` (today postings are only
   soft-unpublished via `unpublishedAt`).

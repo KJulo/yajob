@@ -220,23 +220,42 @@ export class JobOfferStore {
         where: { source_externalId: { source: job.source, externalId: job.externalId } },
         include: { locations: true },
       });
-      const result =
-        existing === null
-          ? await this.insertOffer(tx, job, at)
-          : { status: 'updated' as const, jobOffer: existing };
+      if (existing === null) {
+        const result = await this.insertOffer(tx, job, at, at);
+        return { ...result, changed: true };
+      }
       await tx.jobOffer.update({
-        where: { id: result.jobOffer.id },
-        data: { unpublishedAt: existing?.unpublishedAt ?? at, unpublishedCheckedAt: at },
+        where: { id: existing.id },
+        data: { unpublishedAt: existing.unpublishedAt ?? at, unpublishedCheckedAt: at },
       });
-      if (result.jobOffer.fingerprint !== null) {
-        await this.reconcileGroupInTx(result.jobOffer.fingerprint, tx);
+      if (existing.fingerprint !== null) {
+        await this.reconcileGroupInTx(existing.fingerprint, tx);
       }
       const jobOffer = await tx.jobOffer.findUniqueOrThrow({
-        where: { id: result.jobOffer.id },
+        where: { id: existing.id },
         include: { locations: true },
       });
-      return { status: result.status, jobOffer, changed: existing?.unpublishedAt == null };
+      return { status: 'updated', jobOffer, changed: existing.unpublishedAt === null };
     });
+  }
+
+  /** Repairs legacy groups with live postings linked to unpublished roots. */
+  async repairUnpublishedRoots(): Promise<number> {
+    const roots = await this.prisma.jobOffer.findMany({
+      where: {
+        unpublishedAt: { not: null },
+        fingerprint: { not: null },
+        duplicates: { some: { unpublishedAt: null } },
+      },
+      select: { fingerprint: true },
+    });
+    const fingerprints = new Set(
+      roots.flatMap(({ fingerprint }) => (fingerprint === null ? [] : [fingerprint])),
+    );
+    for (const fingerprint of fingerprints) {
+      await this.reconcileGroup(fingerprint);
+    }
+    return fingerprints.size;
   }
 
   /**
@@ -276,6 +295,8 @@ export class JobOfferStore {
    *   (two postings from the same source are never linked to each other, e.g. reposted slugs on
    *   the same board). Multiple postings from another source each point directly to the canonical
    *   root, so same-source rows never link to one another there either.
+   * - To select visible canonical offers, require both `duplicateOfId IS NULL` and
+   *   `unpublishedAt IS NULL`: an unpublished same-source row also has a null duplicate link.
    *
    * Exposed publicly so a future hard-delete path (today postings are only soft-unpublished via
    * `unpublishedAt`) can call `reconcileGroup(fingerprint, tx)` after deleting a canonical row
@@ -355,6 +376,7 @@ export class JobOfferStore {
     tx: Prisma.TransactionClient,
     job: NormalizedJob,
     seenAt: Date,
+    unpublishedAt: Date | null = null,
   ): Promise<UpsertJobOfferResult> {
     const locations = deduplicateLocations(job.locations);
     const fingerprint = computeJobFingerprint({
@@ -389,7 +411,8 @@ export class JobOfferStore {
         duplicateOfId: null,
         firstSeenAt: seenAt,
         lastSeenAt: seenAt,
-        unpublishedAt: null,
+        unpublishedAt,
+        unpublishedCheckedAt: unpublishedAt,
         detailFetchedAt: job.detailLevel === 'full' ? seenAt : null,
         ...(locations.length > 0 ? { locations: { create: locations } } : {}),
       },

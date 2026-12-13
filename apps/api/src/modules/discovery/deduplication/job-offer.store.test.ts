@@ -475,6 +475,48 @@ describe('JobOfferStore', () => {
       expect(rows[0]?.unpublishedCheckedAt).toEqual(T4);
     });
 
+    it('repairs stale unpublished roots without rechecking them and leaves healthy gone groups alone', async () => {
+      const root = await store.upsert(fakeJob('getonbrd', { externalId: 'root' }), T1);
+      const live = await store.upsert(fakeJob('linkedin', { externalId: 'live' }), T2);
+      await database.prisma.jobOffer.update({
+        where: { id: root.jobOffer.id },
+        data: { unpublishedAt: T3 },
+      });
+      const goneA = await store.insertUnpublished(
+        fakeJob('getonbrd', { externalId: 'gone-a', title: 'Different title' }),
+        T1,
+      );
+      const goneB = await store.insertUnpublished(
+        fakeJob('linkedin', { externalId: 'gone-b', title: 'Different title' }),
+        T2,
+      );
+
+      expect(await store.repairUnpublishedRoots()).toBe(1);
+      expect(await store.repairUnpublishedRoots()).toBe(0);
+      const rows = await database.prisma.jobOffer.findMany({
+        where: {
+          id: { in: [root.jobOffer.id, live.jobOffer.id, goneA.jobOffer.id, goneB.jobOffer.id] },
+        },
+      });
+      const links = new Map(rows.map((row) => [row.id, row.duplicateOfId]));
+      expect(links.get(root.jobOffer.id)).toBe(live.jobOffer.id);
+      expect(links.get(live.jobOffer.id)).toBeNull();
+      expect(links.get(goneA.jobOffer.id)).toBeNull();
+      expect(links.get(goneB.jobOffer.id)).toBe(goneA.jobOffer.id);
+    });
+
+    it('excludes an unpublished same-source row from canonical offers', async () => {
+      const gone = await store.insertUnpublished(fakeJob('getonbrd', { externalId: 'a1' }), T1);
+      const live = await store.upsert(fakeJob('getonbrd', { externalId: 'a2' }), T2);
+      const other = await store.upsert(fakeJob('linkedin', { externalId: 'l' }), T3);
+      const canonicalOffers = await database.prisma.jobOffer.findMany({
+        where: { fingerprint: live.jobOffer.fingerprint, duplicateOfId: null, unpublishedAt: null },
+      });
+      expect(gone.jobOffer.duplicateOfId).toBeNull();
+      expect(other.jobOffer.duplicateOfId).toBe(live.jobOffer.id);
+      expect(canonicalOffers.map((row) => row.id)).toEqual([live.jobOffer.id]);
+    });
+
     it('restores the earliest root when an unpublished posting is seen again', async () => {
       const job = fakeJob('getonbrd', { externalId: 'root' });
       const root = await store.insertUnpublished(job, T1);
