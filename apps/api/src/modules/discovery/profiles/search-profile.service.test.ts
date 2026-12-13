@@ -66,6 +66,22 @@ describe('SearchProfileService', () => {
       expect(profile.excludeKeywords).toEqual(['Práctica']);
     });
 
+    it('accepts joiners and trims whitespace around keywords and locations', async () => {
+      const profile = await profiles.create({
+        name: '👩‍💻 Jobs',
+        includeKeywords: ['Go\r'],
+        location: 'Chile\t',
+      });
+      expect(profile).toMatchObject({
+        name: '👩‍💻 Jobs',
+        includeKeywords: ['Go'],
+        location: 'Chile',
+      });
+      await expect(
+        profiles.create({ name: 'A\u200cB\u00adC', includeKeywords: ['Go'] }),
+      ).resolves.toBeDefined();
+    });
+
     it('defaults to no excludes, any location and any work mode', async () => {
       const profile = await profiles.create({ name: 'Any', includeKeywords: ['Go'] });
       expect(profile).toMatchObject({ excludeKeywords: [], location: null, workModes: [] });
@@ -93,7 +109,7 @@ describe('SearchProfileService', () => {
       [{ name: 'Front\u2029 end', includeKeywords: ['Go'] }, /control characters/],
       [{ name: 'Bad include', includeKeywords: ['Go\nDev'] }, /keyword cannot contain control/],
       [
-        { name: 'Bad exclude', includeKeywords: ['Go'], excludeKeywords: ['\tIntern'] },
+        { name: 'Bad exclude', includeKeywords: ['Go'], excludeKeywords: ['In\ttern'] },
         /keyword cannot contain control/,
       ],
       [
@@ -183,7 +199,7 @@ describe('SearchProfileService', () => {
       await expect(profiles.find('  ')).rejects.toThrow(SearchProfileNotFoundError);
     });
 
-    it('returns the exact name row without a second lookup', async () => {
+    it('returns the row from the exact-name lookup without fetching it by id', async () => {
       const row = await db.prisma.searchProfile.create({
         data: { name: 'Exact', includeKeywords: ['Go'], excludeKeywords: [], workModes: [] },
       });

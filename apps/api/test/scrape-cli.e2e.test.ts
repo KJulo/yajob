@@ -163,8 +163,8 @@ describe('yajob scrape', () => {
     }
   });
   it.each([
-    ['--keywords', 'Go\n'],
-    ['--location', 'Chile\t'],
+    ['--keywords', 'Go\nDev'],
+    ['--location', 'San\ttiago'],
   ])('rejects controls in %s overrides before calling providers', async (flag, value) => {
     await profile();
     const search = vi.spyOn(FakeJobProvider.prototype, 'search');

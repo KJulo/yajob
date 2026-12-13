@@ -6,11 +6,13 @@ describe('KeywordSchema', () => {
   it('trims valid keywords', () => {
     expect(KeywordSchema.parse('  TypeScript  ')).toBe('TypeScript');
     expect(KeywordSchema.parse('C++')).toBe('C++');
+    expect(KeywordSchema.parse('Go\r\n')).toBe('Go');
   });
 
   it.each([
     ['', 'A keyword cannot be empty.'],
     ['   ', 'A keyword cannot be empty.'],
+    ['Go\tDev', 'A keyword cannot contain control characters.'],
     ['---', 'Keyword "---" has no letters or digits.'],
     // Aborts on punctuation-only without also emitting the length error.
     ['-'.repeat(120), `Keyword "${'-'.repeat(30)}" has no letters or digits.`],

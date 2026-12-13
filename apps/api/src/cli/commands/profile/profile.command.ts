@@ -151,11 +151,13 @@ export class ProfileShowCommand extends CommandRunner {
     } catch (error) {
       if (!(error instanceof InvalidSearchProfileError)) throw error;
       // Show what is stored, so the user can tell what to fix (or remove and add it again).
-      this.output.line(`Name:       ${row.name}`);
+      this.output.line(`Name:       ${JSON.stringify(row.name)}`);
       this.output.line(`ID:         ${row.id}`);
       this.output.line(`Include:    ${JSON.stringify(row.includeKeywords)}`);
       this.output.line(`Exclude:    ${JSON.stringify(row.excludeKeywords)}`);
-      this.output.line(`Location:   ${row.location ?? ANY_LOCATION}`);
+      this.output.line(
+        `Location:   ${row.location === null ? ANY_LOCATION : JSON.stringify(row.location)}`,
+      );
       this.output.line(`Work modes: ${JSON.stringify(row.workModes)}`);
       // The service names the profile by id; the user typed its name.
       throw formatInvalidProfileError(error, row);
@@ -268,11 +270,15 @@ export function formatInvalidProfileError(
 ): CliError {
   return new CliError(
     error.message
-      .replace(`Search profile "${profile.id}"`, () => `Search profile "${profile.name}"`)
+      .replace(
+        `Search profile "${profile.id}"`,
+        () => `Search profile "${JSON.stringify(profile.name).slice(1, -1)}"`,
+      )
       .replace(/\s*\n\s*/g, ' '),
   );
 }
 
 export function rejectControlChars(value: string, field: string): void {
-  if (/\p{Cc}/u.test(value)) throw new CliError(`${field} cannot contain control characters.`);
+  if (/\p{Cc}/u.test(value.trim()))
+    throw new CliError(`${field} cannot contain control characters.`);
 }

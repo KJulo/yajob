@@ -20,7 +20,7 @@ import { KeywordSchema, uniqueIgnoringCase } from '../shared/keyword.schema.js';
 const MAX_NAME_LENGTH = 80;
 /** C0 (U+0000–U+001F), DEL (U+007F) and C1 (U+0080–U+009F) control characters. */
 const CONTROL_CHARS = /\p{Cc}/u;
-const INVISIBLE_NAME_CHARS = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+const INVISIBLE_NAME_CHARS = /[\p{Cc}\u200b\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff]/u;
 
 /** What a new search profile is made of. Keywords are trimmed and de-duplicated (ignoring case). */
 export const SearchProfileInputSchema = z
@@ -28,7 +28,7 @@ export const SearchProfileInputSchema = z
     name: z
       .string()
       .refine((name) => !INVISIBLE_NAME_CHARS.test(name), {
-        error: 'The name cannot contain control characters.',
+        error: 'The name cannot contain invisible or control characters.',
         abort: true,
       })
       .trim()
@@ -44,11 +44,11 @@ export const SearchProfileInputSchema = z
     excludeKeywords: z.array(KeywordSchema).default([]).transform(uniqueIgnoringCase),
     location: z
       .string()
+      .trim()
       .refine((location) => !CONTROL_CHARS.test(location), {
         error: 'The location cannot contain control characters.',
         abort: true,
       })
-      .trim()
       .nullish()
       .transform((location) => (location === '' || location === undefined ? null : location)),
     workModes: z
@@ -260,10 +260,10 @@ async function findByRef(
 }
 
 /** Reject unsafe stored criteria as well as new input. */
-function parseManagedSearchProfile(row: SearchProfile): ParsedSearchProfile {
+export function parseManagedSearchProfile(row: SearchProfile): ParsedSearchProfile {
   const profile = parseSearchProfile(row);
   if (
-    [...profile.includeKeywords, ...profile.excludeKeywords, row.location ?? ''].some((value) =>
+    [...profile.includeKeywords, ...profile.excludeKeywords, profile.location ?? ''].some((value) =>
       CONTROL_CHARS.test(value),
     )
   ) {
