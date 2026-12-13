@@ -166,10 +166,10 @@ describe('yajob profile', () => {
     });
     expect((await yajob('profile', 'list')).stdout).toContain('Unsafe  (invalid profile');
     expect((await yajob('profile', 'show', 'Unsafe')).stderr).toContain(
-      'keywords or location contain control characters',
+      'include keyword "Go\\nDev" contains control characters',
     );
     expect((await yajob('scrape', '--profile', 'Unsafe')).stderr).toContain(
-      'keywords or location contain control characters',
+      'include keyword "Go\\nDev" contains control characters',
     );
   });
 

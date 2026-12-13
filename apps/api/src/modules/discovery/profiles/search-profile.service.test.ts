@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestDatabase, type TestDatabase } from '../../../../test/database.js';
 import type { PrismaService } from '../../../database/index.js';
-import { SearchProfileNotFoundError } from '../scrape/search-profile.js';
+import { InvalidSearchProfileError, SearchProfileNotFoundError } from '../scrape/search-profile.js';
 import {
   AmbiguousSearchProfileError,
   SearchProfileNameTakenError,
@@ -257,12 +257,12 @@ describe('SearchProfileService', () => {
       expect(await db.prisma.searchProfile.count()).toBe(2);
     });
 
-    it('trims stored keywords and drops empty ones', async () => {
+    it('trims, drops empty, and deduplicates stored keywords', async () => {
       await db.prisma.searchProfile.create({
         data: {
           name: 'Untrimmed',
-          includeKeywords: ['Go\r', '  ', '\tRust\n'],
-          excludeKeywords: ['Intern\n', '   '],
+          includeKeywords: ['Go', 'Go\r', '  ', '\tRust\n', 'rust'],
+          excludeKeywords: ['Intern\n', 'intern', '   '],
           workModes: [],
         },
       });
@@ -271,6 +271,52 @@ describe('SearchProfileService', () => {
       expect(found.includeKeywords).toEqual(['Go', 'Rust']);
       expect(found.excludeKeywords).toEqual(['Intern']);
     });
+
+    it('rejects stored profiles whose trimmed include and exclude keywords overlap', async () => {
+      await db.prisma.searchProfile.create({
+        data: {
+          name: 'Overlapping',
+          includeKeywords: ['Go', 'Go\r'],
+          excludeKeywords: ['go\n'],
+          workModes: [],
+        },
+      });
+
+      const finding = profiles.find('Overlapping');
+      await expect(finding).rejects.toBeInstanceOf(InvalidSearchProfileError);
+      await expect(finding).rejects.toThrow(
+        'keywords cannot be both searched for and excluded: go.',
+      );
+    });
+
+    it.each([
+      [
+        'BadInclude',
+        { includeKeywords: ['Go\nDev'], excludeKeywords: [], location: null },
+        'include keyword "Go\\nDev" contains control characters.',
+      ],
+      [
+        'BadExclude',
+        { includeKeywords: ['Go'], excludeKeywords: ['In\ttern'], location: null },
+        'exclude keyword "In\\ttern" contains control characters.',
+      ],
+      [
+        'BadLocation',
+        { includeKeywords: ['Go'], excludeKeywords: [], location: 'San\ttiago' },
+        'location "San\\ttiago" contains control characters.',
+      ],
+    ])(
+      'names the field and escaped value for stored control characters (%s)',
+      async (name, fields, expectedMessage) => {
+        await db.prisma.searchProfile.create({
+          data: { name, ...fields, workModes: [] },
+        });
+
+        const finding = profiles.find(name);
+        await expect(finding).rejects.toBeInstanceOf(InvalidSearchProfileError);
+        await expect(finding).rejects.toThrow(expectedMessage);
+      },
+    );
   });
 
   describe('list', () => {

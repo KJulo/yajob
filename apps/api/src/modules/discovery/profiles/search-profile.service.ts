@@ -263,24 +263,53 @@ async function findByRef(
 /** Reject unsafe stored criteria as well as new input. */
 export function parseManagedSearchProfile(row: SearchProfile): ParsedSearchProfile {
   const profile = parseSearchProfile(row);
-  const includeKeywords = profile.includeKeywords
+  const rawInclude = profile.includeKeywords
     .map((keyword) => keyword.trim())
     .filter((keyword) => keyword !== '');
-  const excludeKeywords = profile.excludeKeywords
+  const rawExclude = profile.excludeKeywords
     .map((keyword) => keyword.trim())
     .filter((keyword) => keyword !== '');
-  if (
-    [...includeKeywords, ...excludeKeywords, profile.location ?? ''].some((value) =>
-      CONTROL_CHARS.test(value),
-    )
-  ) {
-    throw new InvalidSearchProfileError(row.id, 'keywords or location contain control characters.');
+  const badInclude = rawInclude.find((value) => CONTROL_CHARS.test(value));
+  if (badInclude !== undefined) {
+    throw new InvalidSearchProfileError(
+      row.id,
+      `include keyword ${escapeControlChars(badInclude)} contains control characters.`,
+    );
+  }
+  const badExclude = rawExclude.find((value) => CONTROL_CHARS.test(value));
+  if (badExclude !== undefined) {
+    throw new InvalidSearchProfileError(
+      row.id,
+      `exclude keyword ${escapeControlChars(badExclude)} contains control characters.`,
+    );
+  }
+  if (profile.location !== null && CONTROL_CHARS.test(profile.location)) {
+    throw new InvalidSearchProfileError(
+      row.id,
+      `location ${escapeControlChars(profile.location)} contains control characters.`,
+    );
+  }
+  const includeKeywords = uniqueIgnoringCase(rawInclude);
+  const excludeKeywords = uniqueIgnoringCase(rawExclude);
+  const both = overlappingKeywords(includeKeywords, excludeKeywords);
+  if (both.length > 0) {
+    throw new InvalidSearchProfileError(
+      row.id,
+      `keywords cannot be both searched for and excluded: ${both.join(', ')}.`,
+    );
   }
   return {
     ...profile,
     includeKeywords,
     excludeKeywords,
   };
+}
+
+function escapeControlChars(value: string): string {
+  return JSON.stringify(value).replace(
+    /\p{Cc}/gu,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
 }
 
 /** Accepted work modes for profile input, in their stored spelling. */
