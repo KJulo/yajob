@@ -1,29 +1,23 @@
 /**
- * Terminal display-width utilities built on `Intl.Segmenter` and ES2024 Unicode properties.
+ * Terminal display-width helper built on `Intl.Segmenter` and ES2024 Unicode properties.
  *
- * Counts grapheme clusters using terminal cell conventions:
- * - Zero-width clusters (combining marks, controls, format characters such as ZWJ/ZWNJ/soft
- *   hyphen, variation selectors, Hangul Jamo medial/trailing) have width 0.
- * - Emoji presentation sequences (RGI emoji, default emoji presentation without VS15, or
- *   extended pictographs with VS16) have width 2.
- * - East Asian Wide (`W`) and Fullwidth (`F`) characters (UAX #11) have width 2.
- * - All other clusters (including East Asian Ambiguous and Halfwidth) have width 1.
+ * Counts each grapheme cluster as the sum of its code points' `wcwidth` values (`0` for
+ * controls, format characters such as ZWJ/ZWNJ, nonspacing/enclosing combining marks including
+ * variation selectors, and Hangul Jamo medial/trailing; `2` for East Asian Wide/Fullwidth; `1`
+ * otherwise), except emoji clusters (`\p{RGI_Emoji}`, or starting with `\p{Emoji_Presentation}`
+ * other than a lone regional indicator), which count as `2`.
  */
 
 const GRAPHEME_SEGMENTER = new Intl.Segmenter('en', { granularity: 'grapheme' });
 
-// Clusters composed solely of controls, format chars (incl. ZWJ, ZWNJ, soft hyphen), combining
-// marks (incl. variation selectors U+FE00-U+FE0F and U+E0100-U+E01EF), or Hangul Jamo V/T.
-const ZERO_WIDTH_CLUSTER_RE = /^[\p{Cc}\p{Cf}\p{Mn}\p{Me}\u1160-\u11FF\uD7B0-\uD7FF]+$/u;
+const ZERO_WIDTH_CODE_POINT_RE = /^[\p{Cc}\p{Cf}\p{Mn}\p{Me}\u1160-\u11FF\uD7B0-\uD7FF]$/u;
 const RGI_EMOJI_RE = /^\p{RGI_Emoji}$/v;
-const EMOJI_PRESENTATION_RE = /\p{Emoji_Presentation}/u;
-const EXTENDED_PICTOGRAPHIC_RE = /\p{Extended_Pictographic}/u;
-const REGIONAL_INDICATOR_ONLY_RE = /^[\u{1F1E6}-\u{1F1FF}]$/u;
+const EMOJI_PRESENTATION_START_RE = /^\p{Emoji_Presentation}/u;
+const REGIONAL_INDICATOR_RE = /^[\u{1F1E6}-\u{1F1FF}]$/u;
 
 /**
  * Sorted, inclusive `[start, end]` code point ranges for Unicode East Asian Wide (`W`) and
  * Fullwidth (`F`) characters not already covered by `Emoji_Presentation` (Unicode 16/17 UAX #11).
- * Squared CJK/kana symbols (`0x1F200..0x1F265`) are kept intact so they stay wide even with VS15.
  */
 const EAST_ASIAN_WIDE_RANGES: readonly (readonly [number, number])[] = [
   [0x1100, 0x115f], // Hangul Jamo Choseong
@@ -96,33 +90,39 @@ function isEastAsianWide(codePoint: number): boolean {
   return false;
 }
 
-/** Returns the terminal cell width (`0`, `1`, or `2`) of a single grapheme cluster. */
+function codePointDisplayWidth(char: string): number {
+  const codePoint = char.codePointAt(0);
+  if (codePoint === undefined) return 0;
+  if (codePoint >= 0x20 && codePoint <= 0x7e) return 1;
+  if (ZERO_WIDTH_CODE_POINT_RE.test(char)) return 0;
+  if (
+    isEastAsianWide(codePoint) ||
+    (EMOJI_PRESENTATION_START_RE.test(char) && !REGIONAL_INDICATOR_RE.test(char))
+  ) {
+    return 2;
+  }
+  return 1;
+}
+
+/** Returns the terminal cell width of a single grapheme cluster. */
 export function graphemeDisplayWidth(segment: string): number {
   if (segment.length === 1) {
     const code = segment.charCodeAt(0);
     if (code >= 0x20 && code <= 0x7e) return 1;
   }
 
-  if (ZERO_WIDTH_CLUSTER_RE.test(segment)) return 0;
-
   if (
     RGI_EMOJI_RE.test(segment) ||
-    (!segment.includes('\uFE0E') &&
-      !REGIONAL_INDICATOR_ONLY_RE.test(segment) &&
-      (EMOJI_PRESENTATION_RE.test(segment) ||
-        (EXTENDED_PICTOGRAPHIC_RE.test(segment) && segment.includes('\uFE0F'))))
+    (EMOJI_PRESENTATION_START_RE.test(segment) && !REGIONAL_INDICATOR_RE.test(segment))
   ) {
     return 2;
   }
 
+  let width = 0;
   for (const char of segment) {
-    if (ZERO_WIDTH_CLUSTER_RE.test(char)) continue;
-    const codePoint = char.codePointAt(0);
-    if (codePoint !== undefined && isEastAsianWide(codePoint)) return 2;
-    break;
+    width += codePointDisplayWidth(char);
   }
-
-  return 1;
+  return width;
 }
 
 /** Returns the terminal display width (in monospace columns) of `text`. */
@@ -132,30 +132,4 @@ export function displayWidth(text: string): number {
     width += graphemeDisplayWidth(segment);
   }
   return width;
-}
-
-/**
- * Truncates `text` to at most `maxWidth` terminal columns without splitting a grapheme cluster.
- * When `text` exceeds `maxWidth`, appends `ellipsis` (default `'…'`) if it fits within `maxWidth`.
- * The returned string's display width may be `maxWidth - 1` when the next cluster has width 2.
- */
-export function truncateToDisplayWidth(text: string, maxWidth: number, ellipsis = '…'): string {
-  if (maxWidth === Number.POSITIVE_INFINITY) return text;
-  const limit = Math.max(0, Math.floor(Number.isNaN(maxWidth) ? 0 : maxWidth));
-  if (limit === 0) return '';
-  if (displayWidth(text) <= limit) return text;
-
-  const ellipsisWidth = displayWidth(ellipsis);
-  const useEllipsis = ellipsisWidth <= limit;
-  const budget = useEllipsis ? limit - ellipsisWidth : limit;
-
-  let used = 0;
-  let result = '';
-  for (const { segment } of GRAPHEME_SEGMENTER.segment(text)) {
-    const width = graphemeDisplayWidth(segment);
-    if (used + width > budget || (width === 0 && used === budget)) break;
-    result += segment;
-    used += width;
-  }
-  return useEllipsis ? `${result}${ellipsis}` : result;
 }

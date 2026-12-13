@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { displayWidth, truncateToDisplayWidth } from './display-width.js';
+import { displayWidth } from './display-width.js';
 
 describe('displayWidth', () => {
   it('measures ASCII and Latin strings including NFD combining marks', () => {
@@ -11,7 +11,7 @@ describe('displayWidth', () => {
   });
 
   it('counts East Asian Wide and Fullwidth characters as width 2 and Halfwidth as width 1', () => {
-    expect(displayWidth('漢字')).toBe(4);
+    expect(displayWidth('中文')).toBe(4);
     expect(displayWidth('日本語')).toBe(6);
     expect(displayWidth('한국어')).toBe(6);
     expect(displayWidth('ＡＢ')).toBe(4);
@@ -21,7 +21,16 @@ describe('displayWidth', () => {
     expect(displayWidth('か\u3099')).toBe(2);
   });
 
-  it('counts emoji presentation and ZWJ emoji sequences as width 2 and text presentation as width 1', () => {
+  it('counts spacing code points inside multi-codepoint Indic, Thai and Persian clusters per wcwidth', () => {
+    expect(displayWidth('हिन्दी')).toBe(5);
+    expect(displayWidth('का')).toBe(2);
+    expect(displayWidth('กำ')).toBe(2);
+    expect(displayWidth('क\u094D\u200Dष')).toBe(2);
+    expect(displayWidth('क\u094D\u200Cष')).toBe(2);
+    expect(displayWidth('می\u200Cخواهم')).toBe(7);
+  });
+
+  it('counts emoji clusters as width 2 and checks Emoji_Presentation only on the first code point', () => {
     expect(displayWidth('😀')).toBe(2);
     expect(displayWidth('👨\u200D👩\u200D👧')).toBe(2);
     expect(displayWidth('👨\u200D👩\u200D👧\u200D👦')).toBe(2);
@@ -30,59 +39,21 @@ describe('displayWidth', () => {
     expect(displayWidth('❤\uFE0F')).toBe(2);
     expect(displayWidth('❤')).toBe(1);
     expect(displayWidth('❤\uFE0E')).toBe(1);
+    // VS15 does not shrink default Emoji_Presentation characters (matches wcwidth).
+    expect(displayWidth('⚡\uFE0E')).toBe(2);
     expect(displayWidth('1\uFE0F\u20E3')).toBe(2);
     expect(displayWidth('🇺🇸')).toBe(2);
     expect(displayWidth('🇦')).toBe(1);
     expect(displayWidth('🏴󠁧󠁢󠁥󠁮󠁧󠁿')).toBe(2);
+    // Non-emoji base followed by a stray skin-tone modifier sums per code point (1 + 2 = 3).
+    expect(displayWidth('a🏻')).toBe(3);
   });
 
-  it('counts zero-width characters (combining marks, ZWJ, ZWNJ, soft hyphen, variation selectors) as 0', () => {
+  it('counts zero-width combining marks, ZWJ, ZWNJ and variation selectors as 0', () => {
     expect(displayWidth('\u0301')).toBe(0);
     expect(displayWidth('\u200D')).toBe(0);
     expect(displayWidth('\u200C')).toBe(0);
-    expect(displayWidth('\u00AD')).toBe(0);
     expect(displayWidth('\uFE0F')).toBe(0);
-    expect(displayWidth('soft\u00ADhyphen')).toBe(10);
-    // Persian "می‌خواهم" (7 base letters + 1 ZWNJ = width 7).
-    expect(displayWidth('می\u200Cخواهم')).toBe(7);
-  });
-});
-
-describe('truncateToDisplayWidth', () => {
-  it('returns the original string when it already fits', () => {
-    expect(truncateToDisplayWidth('日本語', 6)).toBe('日本語');
-    expect(truncateToDisplayWidth('👨\u200D👩\u200D👧', 2)).toBe('👨\u200D👩\u200D👧');
-    expect(truncateToDisplayWidth('abc', Number.POSITIVE_INFINITY)).toBe('abc');
-  });
-
-  it('truncates at wide-character boundaries without splitting CJK or emoji grapheme clusters', () => {
-    // Budget for prefix is 4 - 1 = 3: '日' (2) fits, '本' (+2 = 4) does not -> '日…' (width 3).
-    expect(truncateToDisplayWidth('日本語テスト', 4)).toBe('日…');
-    expect(displayWidth(truncateToDisplayWidth('日本語テスト', 4))).toBe(3);
-
-    // Budget is 3 - 1 = 2: '日' (2) fits exactly -> '日…' (width 3).
-    expect(truncateToDisplayWidth('日本語', 3)).toBe('日…');
-    expect(displayWidth(truncateToDisplayWidth('日本語', 3))).toBe(3);
-
-    // Without ellipsis: '日' (2) fits, '本' (+2 = 4 > 3) does not -> '日' (width 2).
-    expect(truncateToDisplayWidth('日本語', 3, '')).toBe('日');
-
-    // Family emoji (width 2) after 'a' (width 1): budget 2 cannot fit the emoji without splitting.
-    const family = '👨\u200D👩\u200D👧';
-    expect(truncateToDisplayWidth(`a${family}b`, 3)).toBe('a…');
-    expect(truncateToDisplayWidth(`${family}a`, 2)).toBe('…');
-    expect(truncateToDisplayWidth(`${family}🚀🔥`, 4)).toBe(`${family}…`);
-  });
-
-  it('never splits combining marks from their base character', () => {
-    expect(truncateToDisplayWidth('a\u0301bc', 2)).toBe('a\u0301…');
-    expect(truncateToDisplayWidth('a\u00ADbc', 2)).toBe('a…');
-  });
-
-  it('handles zero, negative, NaN and smaller-than-ellipsis limits safely', () => {
-    expect(truncateToDisplayWidth('abc', 0)).toBe('');
-    expect(truncateToDisplayWidth('abc', -5)).toBe('');
-    expect(truncateToDisplayWidth('abc', Number.NaN)).toBe('');
-    expect(truncateToDisplayWidth('abc', 1, '...')).toBe('a');
+    expect(displayWidth('\uFE0E')).toBe(0);
   });
 });

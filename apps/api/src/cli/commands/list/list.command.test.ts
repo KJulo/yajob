@@ -3,11 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { sanitizeTerminalCell } from './list.command.js';
 
 describe('sanitizeTerminalCell', () => {
-  it('keeps family emoji ZWJ sequences, variation selectors and soft hyphens intact', () => {
+  it('keeps family emoji ZWJ sequences and variation selectors intact', () => {
     const family = '👨\u200D👩\u200D👧';
     expect(sanitizeTerminalCell(`${family} Family Co`)).toBe(`${family} Family Co`);
     expect(sanitizeTerminalCell('I ❤\uFE0F TS')).toBe('I ❤\uFE0F TS');
-    expect(sanitizeTerminalCell('soft\u00ADhyphen')).toBe('soft\u00ADhyphen');
   });
 
   it('keeps Persian ZWNJ and Hindi ZWJ/ZWNJ shaping characters intact', () => {
@@ -31,8 +30,10 @@ describe('sanitizeTerminalCell', () => {
     expect(sanitizeTerminalCell(`Safe${allBidi}Text`)).toBe('SafeText');
   });
 
-  it('strips invisible spoofing format characters (ZWSP, word joiner, BOM, deprecated controls)', () => {
-    expect(sanitizeTerminalCell('\uFEFFFoo\u200BBar\u2060Baz\u206A\u206F')).toBe('FooBarBaz');
+  it('strips soft hyphens, tag characters and all other Unicode format characters besides ZWJ/ZWNJ', () => {
+    const otherCf =
+      '\u00AD\u180E\u200B\u2060\u2061\u2064\u206A\u206F\uFEFF\uFFF9\uFFFB\u{E0001}\u{E0041}\u{E007F}';
+    expect(sanitizeTerminalCell(`Foo${otherCf}Bar`)).toBe('FooBar');
   });
 
   it('normalizes NFD accents to NFC and trims surrounding whitespace', () => {

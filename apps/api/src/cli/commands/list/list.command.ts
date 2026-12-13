@@ -13,24 +13,19 @@ import {
 const DEFAULT_LIST_LIMIT = 50;
 
 /**
- * Unsafe terminal control and spoofing format characters:
- * - `\p{Cc}`: C0/C1 controls and DEL (prevents ANSI/CSI/OSC escape injection).
- * - `\p{Bidi_Control}`: bidi embeddings/overrides (U+202A–U+202E), isolates (U+2066–U+2069),
- *   and directional marks (U+061C, U+200E, U+200F) that can spoof visual display order in
- *   bidi-aware terminals.
- * - U+200B (ZWSP), U+2060 (Word Joiner), U+206A–U+206F (deprecated format controls),
- *   U+FEFF (BOM / ZWNBSP): invisible format characters with no shaping role in single-line cells
- *   that can hide text or spoof URLs and names.
- *
- * Keeps ZWJ (U+200D), ZWNJ (U+200C), soft hyphen (U+00AD) and variation selectors so emoji
- * sequences and scripts such as Persian and Hindi render intact.
+ * C0/C1 control characters (`\p{Cc}`) and all Unicode format characters (`\p{Cf}`) except ZWJ
+ * (`U+200D`) and ZWNJ (`U+200C`). This strips escape/control bytes, all bidi controls
+ * (`U+061C`, `U+200E–U+200F`, `U+202A–U+202E`, `U+2066–U+2069`), soft hyphen (`U+00AD`, which
+ * terminals draw as a visible hyphen in non-wrapping cells), tag characters and other invisible
+ * format controls, while keeping ZWJ/ZWNJ and variation selectors (`\p{Mn}`) needed by emoji
+ * sequences and scripts such as Persian and Hindi.
  */
-const UNSAFE_TERMINAL_CHARS = /[\p{Cc}\p{Bidi_Control}\u200B\u2060\u206A-\u206F\uFEFF]/gu;
+const UNSAFE_TERMINAL_CHARS = /[[\p{Cc}\p{Cf}]--[\u200C\u200D]]/gv;
 
 /**
- * Collapses CR/LF/TAB into spaces, strips C0/C1 controls, bidi controls and invisible spoofing
- * format characters while keeping ZWJ/ZWNJ, soft hyphens and variation selectors, and normalizes
- * to NFC so untrusted scraped text cannot inject escape sequences or spoof display order.
+ * Collapses CR/LF/TAB into spaces, strips C0/C1 controls and Unicode format characters except
+ * ZWJ (`U+200D`) and ZWNJ (`U+200C`), and normalizes to NFC so untrusted scraped text cannot
+ * inject escape sequences or spoof display order.
  */
 export function sanitizeTerminalCell(text: string): string {
   return text

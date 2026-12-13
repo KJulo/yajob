@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { CliStreams } from '../src/cli/cli-output.js';
-import { displayWidth } from '../src/cli/display-width.js';
 import { UTF8_BOM } from '../src/cli/format-csv.js';
 import { runCli } from '../src/cli/run-cli.js';
 import { createTestDatabase, type TestDatabase } from './database.js';
@@ -232,10 +231,13 @@ describe('yajob list and yajob export (end to end)', () => {
       expect(stdout).not.toContain('dup-1');
     });
 
-    it('strips C0/C1 controls, bidi controls and spoofing format chars while keeping ZWJ/ZWNJ/emoji and aligning wide columns', async () => {
+    it('strips C0/C1 controls and format chars except ZWJ/ZWNJ while aligning CJK and emoji columns', async () => {
       const family = '👨\u200D👩\u200D👧';
       const persian = 'برنامه\u200Cنویس';
       const hindi = 'क\u094D\u200Dष';
+      const seenEsc = hoursAgo(2);
+      const seenNfd = hoursAgo(3);
+      const seenUnicode = hoursAgo(4);
       await database.prisma.jobOffer.createMany({
         data: [
           {
@@ -244,10 +246,10 @@ describe('yajob list and yajob export (end to end)', () => {
             externalId: 'esc-test',
             url: 'https://www.getonbrd.com/jobs/esc\u001b]8;;https://evil.test\u0007\u202e\u2066',
             title: '\u001b[31mInjected\tTitle\r\n\u202eLine\u001b[0m',
-            company: '\u009b2J\u200b\u200eBadCo',
+            company: '\u009b2J\u200b\u00ad\u{e0041}BadCo',
             workMode: 'remote',
-            firstSeenAt: hoursAgo(2),
-            lastSeenAt: hoursAgo(2),
+            firstSeenAt: seenEsc,
+            lastSeenAt: seenEsc,
           },
           {
             id: 'offer-nfd',
@@ -258,19 +260,19 @@ describe('yajob list and yajob export (end to end)', () => {
             title: 'Pra\u0301ctica',
             company: 'NormCo',
             workMode: 'remote',
-            firstSeenAt: hoursAgo(3),
-            lastSeenAt: hoursAgo(3),
+            firstSeenAt: seenNfd,
+            lastSeenAt: seenNfd,
           },
           {
             id: 'offer-unicode',
             source: 'getonbrd',
             externalId: 'unicode-test',
             url: 'https://www.getonbrd.com/jobs/unicode',
-            title: `日本語 ${persian} ${hindi}`,
-            company: `${family} Fam\u00ADCo ❤\uFE0F`,
+            title: `中文 ${persian} ${hindi}`,
+            company: `${family} FamCo ❤\uFE0F`,
             workMode: 'remote',
-            firstSeenAt: hoursAgo(4),
-            lastSeenAt: hoursAgo(4),
+            firstSeenAt: seenUnicode,
+            lastSeenAt: seenUnicode,
           },
         ],
       });
@@ -278,39 +280,16 @@ describe('yajob list and yajob export (end to end)', () => {
       const { exitCode, stdout } = await yajob(['list', '--limit', '3']);
 
       expect(exitCode).toBe(0);
-      // No C0/C1 control or bidi control characters anywhere in output except newline separators.
-      expect(stdout.replaceAll('\n', '')).not.toMatch(/[\p{Cc}\p{Bidi_Control}\u200B\uFEFF]/u);
-      expect(stdout).not.toContain('\u202e');
-      expect(stdout).not.toContain('\u2066');
+      // No C0/C1 controls or Unicode format characters (other than ZWJ/ZWNJ) anywhere in output.
+      expect(stdout.replaceAll('\n', '')).not.toMatch(/[[\p{Cc}\p{Cf}]--[\u200C\u200D]]/v);
 
       const lines = stdout.trimEnd().split('\n');
-      expect(lines).toHaveLength(4);
-      expect(lines[1]).toContain('[31mInjected Title Line[0m');
-      expect(lines[1]).toContain('2JBadCo');
-      expect(lines[1]).toContain('https://www.getonbrd.com/jobs/esc]8;;https://evil.test');
-      // NFD title is normalized to NFC and aligns with the header's COMPANY column.
-      expect(lines[2]).toContain('Práctica');
-      expect(lines[2]).not.toContain('Pra\u0301ctica');
-      expect(lines[2]?.indexOf('NormCo')).toBe(lines[0]?.indexOf('COMPANY'));
-      // ZWJ family emoji, Persian ZWNJ, Hindi ZWJ, soft hyphen and variation selector stay intact.
-      expect(lines[3]).toContain(`日本語 ${persian} ${hindi}`);
-      expect(lines[3]).toContain(`${family} Fam\u00ADCo ❤\uFE0F`);
-      // CJK + emoji row aligns its COMPANY and SOURCE columns at the same terminal column as the ASCII header.
-      const headerCompanyCol = displayWidth(
-        (lines[0] ?? '').slice(0, (lines[0] ?? '').indexOf('COMPANY')),
-      );
-      const unicodeCompanyCol = displayWidth(
-        (lines[3] ?? '').slice(0, (lines[3] ?? '').indexOf(`${family} Fam\u00ADCo`)),
-      );
-      expect(unicodeCompanyCol).toBe(headerCompanyCol);
-
-      const headerSourceCol = displayWidth(
-        (lines[0] ?? '').slice(0, (lines[0] ?? '').indexOf('SOURCE')),
-      );
-      const unicodeSourceCol = displayWidth(
-        (lines[3] ?? '').slice(0, (lines[3] ?? '').indexOf('getonbrd')),
-      );
-      expect(unicodeSourceCol).toBe(headerSourceCol);
+      expect(lines).toEqual([
+        `TITLE                       COMPANY      SOURCE    WORK MODE  FOUND       URL`,
+        `[31mInjected Title Line[0m  2JBadCo      getonbrd  remote     ${formatLocalDate(seenEsc)}  https://www.getonbrd.com/jobs/esc]8;;https://evil.test`,
+        `Práctica                    NormCo       getonbrd  remote     ${formatLocalDate(seenNfd)}  https://www.getonbrd.com/jobs/nfd`,
+        `中文 ${persian} ${hindi}          ${family} FamCo ❤\uFE0F  getonbrd  remote     ${formatLocalDate(seenUnicode)}  https://www.getonbrd.com/jobs/unicode`,
+      ]);
     });
 
     it('includes duplicates and unpublished offers with --all', async () => {
