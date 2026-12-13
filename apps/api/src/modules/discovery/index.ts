@@ -17,6 +17,18 @@ export {
   normalizeJobLocation,
   normalizeJobTitle,
 } from './deduplication/normalize.js';
+// Search profiles: the keywords and filters a scrape searches with.
+export {
+  AmbiguousSearchProfileError,
+  overlappingKeywords,
+  PROFILE_WORK_MODES,
+  type SearchProfileInput,
+  SearchProfileInputSchema,
+  type SearchProfileListEntry,
+  SearchProfileNameTakenError,
+  SearchProfileService,
+  SearchProfileValidationError,
+} from './profiles/search-profile.service.js';
 // Stored job offer queries for the CLI and API.
 export {
   type JobOfferQueryFilter,

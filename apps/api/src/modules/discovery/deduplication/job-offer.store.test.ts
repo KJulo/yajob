@@ -1,6 +1,6 @@
 import { Test, type TestingModule } from '@nestjs/testing';
 import { type FullJob, jobSource, type NormalizedJob, type SearchQuery } from '@yajob/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestDatabase, type TestDatabase } from '../../../../test/database.js';
 import {
@@ -436,6 +436,169 @@ describe('JobOfferStore', () => {
       expect(otherCompany.jobOffer.duplicateOfId).toBeNull();
       expect(otherTitle.jobOffer.duplicateOfId).toBeNull();
       expect(otherCity.jobOffer.duplicateOfId).toBeNull();
+    });
+
+    it('chooses a later live posting over an earlier posting first seen gone', async () => {
+      const gone = await store.insertUnpublished(fakeJob('getonbrd', { externalId: 'gone' }), T1);
+      const live = await store.upsert(fakeJob('linkedin', { externalId: 'live' }), T2);
+
+      expect(live.jobOffer.duplicateOfId).toBeNull();
+      const refreshedGone = await database.prisma.jobOffer.findUniqueOrThrow({
+        where: { id: gone.jobOffer.id },
+      });
+      expect(refreshedGone.duplicateOfId).toBe(live.jobOffer.id);
+    });
+
+    it('promotes a live duplicate when the root is unpublished', async () => {
+      const root = await store.upsert(fakeJob('getonbrd', { externalId: 'root' }), T1);
+      const other = await store.upsert(fakeJob('linkedin', { externalId: 'other' }), T2);
+
+      expect(await store.markUnpublished('getonbrd', 'root', T3)).toBe(true);
+      const rows = await database.prisma.jobOffer.findMany({ orderBy: { firstSeenAt: 'asc' } });
+      expect(rows.map((row) => row.duplicateOfId)).toEqual([other.jobOffer.id, null]);
+      expect(rows[0]?.id).toBe(root.jobOffer.id);
+    });
+
+    it('repairs an old unpublished root when it is checked again', async () => {
+      const root = await store.upsert(fakeJob('getonbrd', { externalId: 'root' }), T1);
+      const live = await store.upsert(fakeJob('linkedin', { externalId: 'live' }), T2);
+      // Seed the pre-fix state: a gone canonical row still owns a live duplicate.
+      await database.prisma.jobOffer.update({
+        where: { id: root.jobOffer.id },
+        data: { unpublishedAt: T3, unpublishedCheckedAt: T3 },
+      });
+
+      expect(await store.markUnpublished('getonbrd', 'root', T4)).toBe(false);
+      const rows = await database.prisma.jobOffer.findMany({ orderBy: { firstSeenAt: 'asc' } });
+      expect(rows.map((row) => row.duplicateOfId)).toEqual([live.jobOffer.id, null]);
+      expect(rows[0]?.unpublishedAt).toEqual(T3);
+      expect(rows[0]?.unpublishedCheckedAt).toEqual(T4);
+    });
+
+    it('repairs stale unpublished roots without rechecking them and leaves healthy gone groups alone', async () => {
+      const root = await store.upsert(fakeJob('getonbrd', { externalId: 'root' }), T1);
+      const live = await store.upsert(fakeJob('linkedin', { externalId: 'live' }), T2);
+      await database.prisma.jobOffer.update({
+        where: { id: root.jobOffer.id },
+        data: { unpublishedAt: T3 },
+      });
+      const goneA = await store.insertUnpublished(
+        fakeJob('getonbrd', { externalId: 'gone-a', title: 'Different title' }),
+        T1,
+      );
+      const goneB = await store.insertUnpublished(
+        fakeJob('linkedin', { externalId: 'gone-b', title: 'Different title' }),
+        T2,
+      );
+
+      expect(await store.repairUnpublishedRoots()).toBe(1);
+      expect(await store.repairUnpublishedRoots()).toBe(0);
+      const rows = await database.prisma.jobOffer.findMany({
+        where: {
+          id: { in: [root.jobOffer.id, live.jobOffer.id, goneA.jobOffer.id, goneB.jobOffer.id] },
+        },
+      });
+      const links = new Map(rows.map((row) => [row.id, row.duplicateOfId]));
+      expect(links.get(root.jobOffer.id)).toBe(live.jobOffer.id);
+      expect(links.get(live.jobOffer.id)).toBeNull();
+      expect(links.get(goneA.jobOffer.id)).toBeNull();
+      expect(links.get(goneB.jobOffer.id)).toBe(goneA.jobOffer.id);
+    });
+
+    it('repairs a gone root with a live same-source member and a gone duplicate', async () => {
+      const root = await store.upsert(fakeJob('getonbrd', { externalId: 'a' }), T1);
+      const live = await store.upsert(fakeJob('getonbrd', { externalId: 'b' }), T2);
+      const gone = await store.upsert(fakeJob('linkedin', { externalId: 'c' }), T3);
+      await database.prisma.jobOffer.updateMany({
+        where: { id: { in: [root.jobOffer.id, gone.jobOffer.id] } },
+        data: { unpublishedAt: T4 },
+      });
+
+      expect(await store.repairUnpublishedRoots()).toBe(1);
+      const rows = await database.prisma.jobOffer.findMany({ orderBy: { firstSeenAt: 'asc' } });
+      expect(rows.map((row) => row.duplicateOfId)).toEqual([null, null, live.jobOffer.id]);
+      expect(await store.repairUnpublishedRoots()).toBe(0);
+    });
+
+    it('stops repairing between fingerprint groups when aborted', async () => {
+      for (const title of ['First title', 'Second title']) {
+        const root = await store.upsert(fakeJob('getonbrd', { externalId: title, title }), T1);
+        await store.upsert(fakeJob('linkedin', { externalId: title, title }), T2);
+        await database.prisma.jobOffer.update({
+          where: { id: root.jobOffer.id },
+          data: { unpublishedAt: T3 },
+        });
+      }
+      const controller = new AbortController();
+      const reconcile = store.reconcileGroup.bind(store);
+      const spy = vi.spyOn(store, 'reconcileGroup').mockImplementation(async (fingerprint, tx) => {
+        await reconcile(fingerprint, tx);
+        controller.abort();
+      });
+      expect(await store.repairUnpublishedRoots(controller.signal)).toBe(1);
+      expect(spy).toHaveBeenCalledTimes(1);
+      spy.mockRestore();
+      expect(await store.repairUnpublishedRoots()).toBe(1);
+    });
+
+    it('excludes an unpublished same-source row from canonical offers', async () => {
+      const gone = await store.insertUnpublished(fakeJob('getonbrd', { externalId: 'a1' }), T1);
+      const live = await store.upsert(fakeJob('getonbrd', { externalId: 'a2' }), T2);
+      const other = await store.upsert(fakeJob('linkedin', { externalId: 'l' }), T3);
+      const canonicalOffers = await database.prisma.jobOffer.findMany({
+        where: { fingerprint: live.jobOffer.fingerprint, duplicateOfId: null, unpublishedAt: null },
+      });
+      expect(gone.jobOffer.duplicateOfId).toBeNull();
+      expect(other.jobOffer.duplicateOfId).toBe(live.jobOffer.id);
+      expect(canonicalOffers.map((row) => row.id)).toEqual([live.jobOffer.id]);
+    });
+
+    it('restores the earliest root when an unpublished posting is seen again', async () => {
+      const job = fakeJob('getonbrd', { externalId: 'root' });
+      const root = await store.insertUnpublished(job, T1);
+      const other = await store.upsert(fakeJob('linkedin', { externalId: 'other' }), T2);
+
+      const restored = await store.upsert(job, T3);
+      expect(restored.jobOffer.unpublishedAt).toBeNull();
+      expect(restored.jobOffer.duplicateOfId).toBeNull();
+      const refreshedOther = await database.prisma.jobOffer.findUniqueOrThrow({
+        where: { id: other.jobOffer.id },
+      });
+      expect(refreshedOther.duplicateOfId).toBe(root.jobOffer.id);
+    });
+
+    it('keeps the earliest posting as root when every member is unpublished', async () => {
+      const first = await store.insertUnpublished(fakeJob('getonbrd', { externalId: 'a' }), T1);
+      const second = await store.insertUnpublished(fakeJob('linkedin', { externalId: 'b' }), T2);
+
+      expect(second.jobOffer.duplicateOfId).toBe(first.jobOffer.id);
+      const refreshedFirst = await database.prisma.jobOffer.findUniqueOrThrow({
+        where: { id: first.jobOffer.id },
+      });
+      expect(refreshedFirst.duplicateOfId).toBeNull();
+    });
+
+    it('relinks same-source members when insertUnpublished changes the root', async () => {
+      const first = await store.upsert(fakeJob('getonbrd', { externalId: 'a' }), T1);
+      const second = await store.upsert(fakeJob('linkedin', { externalId: 'b' }), T2);
+      const third = await store.upsert(fakeJob('linkedin', { externalId: 'c' }), T3);
+      const fourth = await store.upsert(fakeJob('getonbrd', { externalId: 'd' }), T4);
+
+      const gone = await store.insertUnpublished(fakeJob('getonbrd', { externalId: 'a' }), T4);
+      expect(gone.jobOffer.duplicateOfId).toBe(second.jobOffer.id);
+      const rows = await database.prisma.jobOffer.findMany({ orderBy: { firstSeenAt: 'asc' } });
+      expect(rows.map((row) => row.id)).toEqual([
+        first.jobOffer.id,
+        second.jobOffer.id,
+        third.jobOffer.id,
+        fourth.jobOffer.id,
+      ]);
+      expect(rows.map((row) => row.duplicateOfId)).toEqual([
+        second.jobOffer.id,
+        null,
+        null,
+        second.jobOffer.id,
+      ]);
     });
 
     it('never links two jobs from the same source even with the same fingerprint', async () => {

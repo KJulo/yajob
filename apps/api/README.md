@@ -29,6 +29,24 @@ pnpm yajob list --since 7d --keyword react    # list stored offers as a table
 pnpm yajob export --format csv --out jobs.csv # export stored offers to CSV or JSON
 ```
 
+### Search profiles
+
+A search profile holds what a scrape searches for: include keywords (expanded with synonyms and
+EN/ES variants before they reach the sources), exclude keywords that discard a job, an optional
+location and the accepted work modes. Names are unique ignoring case, and every command takes a
+profile's name (any case) or id.
+
+```sh
+pnpm yajob profile add Frontend --include "Frontend Developer,React" --exclude Internship \
+  --location Chile --work-mode remote,hybrid
+pnpm yajob profile list            # alias: ls
+pnpm yajob profile show frontend   # the profile and the expanded terms a scrape searches for
+pnpm yajob profile remove frontend # alias: rm; deletes its matches, keeps its scrape runs as history
+```
+
+`--include`, `--exclude` and `--work-mode` take comma-separated values and can be repeated. A
+profile needs at least one include keyword, and a keyword cannot be both included and excluded.
+
 `pnpm yajob` runs the compiled `dist/cli.js`, so rebuild after changing the code. The package also
 declares it as its `yajob` binary.
 

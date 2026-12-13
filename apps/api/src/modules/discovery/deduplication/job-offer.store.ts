@@ -26,6 +26,7 @@ const PEER_SELECT = {
   source: true,
   firstSeenAt: true,
   duplicateOfId: true,
+  unpublishedAt: true,
 } satisfies Prisma.JobOfferSelect;
 
 const PEER_ORDER_BY: Prisma.JobOfferOrderByWithRelationInput[] = [
@@ -162,7 +163,7 @@ function sameLocationSet(
  * - **Null-preserving updates:** mirrors `mergeJobDetail()` — populated fields win, while `null`
  *   scalars, `null` composites (`salary`, `published`), and empty lists (`locations`, `tags`)
  *   preserve existing stored values. Non-null composites replace all of their sub-fields together.
- * - **Cross-source dedup:** after every insert or update, {@link reconcileGroup} recomputes
+ * - **Cross-source dedup:** after every insert, update or publication state change, {@link reconcileGroup} recomputes
  *   `duplicateOfId` across the fingerprint group (and across the old group if a posting's
  *   fingerprint changed). When `computeJobFingerprint()` returns `null` (empty normalized company
  *   or title), the row is stored with `fingerprint: null` and `duplicateOfId: null`.
@@ -219,17 +220,54 @@ export class JobOfferStore {
         where: { source_externalId: { source: job.source, externalId: job.externalId } },
         include: { locations: true },
       });
-      const result =
-        existing === null
-          ? await this.insertOffer(tx, job, at)
-          : { status: 'updated' as const, jobOffer: existing };
-      const jobOffer = await tx.jobOffer.update({
-        where: { id: result.jobOffer.id },
-        data: { unpublishedAt: existing?.unpublishedAt ?? at, unpublishedCheckedAt: at },
+      if (existing === null) {
+        const result = await this.insertOffer(tx, job, at, at);
+        return { ...result, changed: true };
+      }
+      await tx.jobOffer.update({
+        where: { id: existing.id },
+        data: { unpublishedAt: existing.unpublishedAt ?? at, unpublishedCheckedAt: at },
+      });
+      if (existing.fingerprint !== null) {
+        await this.reconcileGroupInTx(existing.fingerprint, tx);
+      }
+      const jobOffer = await tx.jobOffer.findUniqueOrThrow({
+        where: { id: existing.id },
         include: { locations: true },
       });
-      return { status: result.status, jobOffer, changed: existing?.unpublishedAt == null };
+      return { status: 'updated', jobOffer, changed: existing.unpublishedAt === null };
     });
+  }
+
+  /** Repairs legacy groups with live postings linked to unpublished roots. */
+  async repairUnpublishedRoots(signal?: AbortSignal): Promise<number> {
+    if (signal?.aborted) return 0;
+    const candidates = await this.prisma.jobOffer.findMany({
+      where: {
+        fingerprint: { not: null },
+        duplicateOf: { unpublishedAt: { not: null } },
+      },
+      select: { fingerprint: true },
+      distinct: ['fingerprint'],
+    });
+    const fingerprints = candidates.flatMap(({ fingerprint }) =>
+      fingerprint === null ? [] : [fingerprint],
+    );
+    if (fingerprints.length === 0 || signal?.aborted) return 0;
+    const liveGroups = await this.prisma.jobOffer.findMany({
+      where: { fingerprint: { in: fingerprints }, unpublishedAt: null },
+      select: { fingerprint: true },
+      distinct: ['fingerprint'],
+    });
+    let repaired = 0;
+    for (const { fingerprint } of liveGroups) {
+      if (signal?.aborted) break;
+      if (fingerprint !== null) {
+        await this.reconcileGroup(fingerprint);
+        repaired++;
+      }
+    }
+    return repaired;
   }
 
   /**
@@ -241,13 +279,16 @@ export class JobOfferStore {
     return this.runSerializableTransaction(async (tx) => {
       const existing = await tx.jobOffer.findUnique({
         where: { source_externalId: { source, externalId } },
-        select: { unpublishedAt: true },
+        select: { unpublishedAt: true, fingerprint: true },
       });
       if (existing === null) return false;
       await tx.jobOffer.update({
         where: { source_externalId: { source, externalId } },
         data: { unpublishedAt: existing.unpublishedAt ?? at, unpublishedCheckedAt: at },
       });
+      if (existing.fingerprint !== null) {
+        await this.reconcileGroupInTx(existing.fingerprint, tx);
+      }
       return existing.unpublishedAt === null;
     });
   }
@@ -256,8 +297,8 @@ export class JobOfferStore {
    * Recomputes `duplicateOfId` for every row sharing `fingerprint`.
    *
    * Group linking rules:
-   * - The canonical root is the earliest-seen row across all sources, ordered deterministically by
-   *   `(firstSeenAt ASC, id ASC)`.
+   * - The canonical root is the earliest-seen live row across all sources, ordered by
+   *   `(firstSeenAt ASC, id ASC)`. If all rows are unpublished, the earliest row is the root.
    * - The canonical root always has `duplicateOfId = null`.
    * - Every other row from a **different source** than the canonical root points directly to the
    *   canonical root (`duplicateOfId = canonical.id`), so chains never form and a row is never
@@ -266,6 +307,8 @@ export class JobOfferStore {
    *   (two postings from the same source are never linked to each other, e.g. reposted slugs on
    *   the same board). Multiple postings from another source each point directly to the canonical
    *   root, so same-source rows never link to one another there either.
+   * - To select visible canonical offers, require both `duplicateOfId IS NULL` and
+   *   `unpublishedAt IS NULL`: an unpublished same-source row also has a null duplicate link.
    *
    * Exposed publicly so a future hard-delete path (today postings are only soft-unpublished via
    * `unpublishedAt`) can call `reconcileGroup(fingerprint, tx)` after deleting a canonical row
@@ -317,7 +360,7 @@ export class JobOfferStore {
       select: PEER_SELECT,
       orderBy: PEER_ORDER_BY,
     });
-    const canonical = members[0];
+    const canonical = members.find((member) => member.unpublishedAt === null) ?? members[0];
     if (canonical === undefined) {
       return;
     }
@@ -329,7 +372,8 @@ export class JobOfferStore {
       });
     }
 
-    for (const member of members.slice(1)) {
+    for (const member of members) {
+      if (member.id === canonical.id) continue;
       const targetDuplicateOfId = member.source === canonical.source ? null : canonical.id;
       if (member.duplicateOfId !== targetDuplicateOfId) {
         await tx.jobOffer.update({
@@ -344,6 +388,7 @@ export class JobOfferStore {
     tx: Prisma.TransactionClient,
     job: NormalizedJob,
     seenAt: Date,
+    unpublishedAt: Date | null = null,
   ): Promise<UpsertJobOfferResult> {
     const locations = deduplicateLocations(job.locations);
     const fingerprint = computeJobFingerprint({
@@ -378,7 +423,8 @@ export class JobOfferStore {
         duplicateOfId: null,
         firstSeenAt: seenAt,
         lastSeenAt: seenAt,
-        unpublishedAt: null,
+        unpublishedAt,
+        unpublishedCheckedAt: unpublishedAt,
         detailFetchedAt: job.detailLevel === 'full' ? seenAt : null,
         ...(locations.length > 0 ? { locations: { create: locations } } : {}),
       },
