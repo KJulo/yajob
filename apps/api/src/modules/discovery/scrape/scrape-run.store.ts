@@ -188,15 +188,15 @@ export class ScrapeRunStore {
       if (run.ownerPid === null || run.ownerPid <= 0) continue;
       const storedIdentity = run.ownerHostname.slice(localHostname.length + 1);
       const stored = parseIdentity(storedIdentity);
-      if (stored !== null && ownIdentity !== null && stored.pidNs !== ownIdentity.pidNs) continue;
-      const sameNamespace = stored !== null && ownIdentity !== null;
-      let dead = sameNamespace && stored.bootId !== ownIdentity.bootId;
+      const parsed = stored !== null && ownIdentity !== null;
+      let dead = parsed && stored.bootId !== ownIdentity.bootId;
       if (!dead) {
+        if (parsed && stored.pidNs !== ownIdentity.pidNs) continue;
         try {
           process.kill(run.ownerPid, 0);
-          const current = sameNamespace ? parseIdentity(processIdentity(run.ownerPid) ?? '') : null;
+          const current = parsed ? parseIdentity(processIdentity(run.ownerPid) ?? '') : null;
           dead =
-            sameNamespace &&
+            parsed &&
             current !== null &&
             current.bootId === ownIdentity.bootId &&
             stored.start !== current.start;

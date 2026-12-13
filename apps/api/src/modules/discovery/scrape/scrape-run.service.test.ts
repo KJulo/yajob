@@ -254,6 +254,16 @@ describe('ScrapeRunService', () => {
               ownerHostname: `${parts[1] ?? ''}00000000-0000-0000-0000-000000000000:${parts[3] ?? ''}:1`,
             },
           });
+    const otherBootOtherNamespace =
+      parts === null
+        ? null
+        : await prisma.scrapeRun.create({
+            data: {
+              source: 'other-boot-other-namespace',
+              ownerPid: process.pid,
+              ownerHostname: `${parts[1] ?? ''}00000000-0000-0000-0000-000000000000:pid:[0]:1`,
+            },
+          });
     const otherNamespace =
       parts === null
         ? null
@@ -300,6 +310,11 @@ describe('ScrapeRunService', () => {
     if (otherBoot !== null)
       expect(
         (await prisma.scrapeRun.findUniqueOrThrow({ where: { id: otherBoot.id } })).status,
+      ).toBe('failed');
+    if (otherBootOtherNamespace !== null)
+      expect(
+        (await prisma.scrapeRun.findUniqueOrThrow({ where: { id: otherBootOtherNamespace.id } }))
+          .status,
       ).toBe('failed');
     if (oldIdentity !== null)
       expect(
