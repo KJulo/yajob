@@ -459,6 +459,22 @@ describe('JobOfferStore', () => {
       expect(rows[0]?.id).toBe(root.jobOffer.id);
     });
 
+    it('repairs an old unpublished root when it is checked again', async () => {
+      const root = await store.upsert(fakeJob('getonbrd', { externalId: 'root' }), T1);
+      const live = await store.upsert(fakeJob('linkedin', { externalId: 'live' }), T2);
+      // Seed the pre-fix state: a gone canonical row still owns a live duplicate.
+      await database.prisma.jobOffer.update({
+        where: { id: root.jobOffer.id },
+        data: { unpublishedAt: T3, unpublishedCheckedAt: T3 },
+      });
+
+      expect(await store.markUnpublished('getonbrd', 'root', T4)).toBe(false);
+      const rows = await database.prisma.jobOffer.findMany({ orderBy: { firstSeenAt: 'asc' } });
+      expect(rows.map((row) => row.duplicateOfId)).toEqual([live.jobOffer.id, null]);
+      expect(rows[0]?.unpublishedAt).toEqual(T3);
+      expect(rows[0]?.unpublishedCheckedAt).toEqual(T4);
+    });
+
     it('restores the earliest root when an unpublished posting is seen again', async () => {
       const job = fakeJob('getonbrd', { externalId: 'root' });
       const root = await store.insertUnpublished(job, T1);

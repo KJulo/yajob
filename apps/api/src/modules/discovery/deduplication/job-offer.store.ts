@@ -227,7 +227,6 @@ export class JobOfferStore {
       await tx.jobOffer.update({
         where: { id: result.jobOffer.id },
         data: { unpublishedAt: existing?.unpublishedAt ?? at, unpublishedCheckedAt: at },
-        include: { locations: true },
       });
       if (result.jobOffer.fingerprint !== null) {
         await this.reconcileGroupInTx(result.jobOffer.fingerprint, tx);
@@ -256,7 +255,7 @@ export class JobOfferStore {
         where: { source_externalId: { source, externalId } },
         data: { unpublishedAt: existing.unpublishedAt ?? at, unpublishedCheckedAt: at },
       });
-      if (existing.unpublishedAt === null && existing.fingerprint !== null) {
+      if (existing.fingerprint !== null) {
         await this.reconcileGroupInTx(existing.fingerprint, tx);
       }
       return existing.unpublishedAt === null;
