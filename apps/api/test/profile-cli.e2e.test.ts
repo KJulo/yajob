@@ -1,0 +1,183 @@
+import { Test } from '@nestjs/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import type { CliStreams } from '../src/cli/cli-output.js';
+import { CoreModule } from '../src/core.module.js';
+import { runCli } from '../src/cli/run-cli.js';
+import {
+  DiscoveryModule,
+  ScrapeRunService,
+  SearchProfileService,
+} from '../src/modules/discovery/index.js';
+import { createTestDatabase, type TestDatabase } from './database.js';
+import { fakeJob, FakeJobSourceModule } from './fake-job-provider.js';
+
+// `yajob profile` end to end (YAJ-24): each command runs in its own CLI process, as from a shell,
+// against one temporary SQLite file, and a profile made with `profile add` drives a scrape.
+
+interface CliResult {
+  readonly exitCode: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+async function yajob(...args: string[]): Promise<CliResult> {
+  let stdout = '';
+  let stderr = '';
+  const streams: CliStreams = {
+    out: (text) => {
+      stdout += text;
+    },
+    err: (text) => {
+      stderr += text;
+    },
+  };
+  const exitCode = await runCli(args, { streams });
+  return { exitCode, stdout, stderr };
+}
+
+describe('yajob profile', () => {
+  let db: TestDatabase;
+
+  beforeEach(async () => {
+    db = await createTestDatabase();
+    process.env.DATABASE_URL = db.url;
+  });
+
+  afterEach(async () => {
+    process.env.DATABASE_URL = 'file::memory:';
+    await db.cleanup();
+  });
+
+  it('adds, lists, shows and removes a profile', async () => {
+    expect((await yajob('profile', 'list')).stdout).toBe(
+      'No search profiles yet. Create one with "yajob profile add".\n',
+    );
+
+    const added = await yajob(
+      'profile',
+      'add',
+      'Frontend',
+      '--include',
+      'Frontend Developer, React',
+      '-i',
+      'Vue',
+      '--exclude',
+      'Internship',
+      '--location',
+      'Chile',
+      '--work-mode',
+      'remote,Hybrid',
+    );
+    expect(added.stderr).toBe('');
+    expect(added.exitCode).toBe(0);
+    expect(added.stdout).toMatch(/^Created search profile "Frontend" \(\w+\)\.\n/);
+    expect(added.stdout).toContain('Include:    Frontend Developer, React, Vue\n');
+    expect(added.stdout).toContain('Work modes: remote, hybrid\n');
+
+    const listed = await yajob('profile', 'ls');
+    expect(listed.stdout.split('\n')).toEqual([
+      'NAME      INCLUDE                         EXCLUDE     LOCATION  WORK MODES',
+      'Frontend  Frontend Developer, React, Vue  Internship  Chile     remote, hybrid',
+      '',
+    ]);
+
+    const shown = await yajob('profile', 'show', 'frontend');
+    expect(shown.exitCode).toBe(0);
+    expect(shown.stdout).toContain('Location:   Chile\n');
+    expect(shown.stdout).toMatch(/A scrape searches for \d+ terms:\n {2}frontend developer\n/);
+
+    const removed = await yajob('profile', 'rm', 'FRONTEND');
+    expect(removed).toEqual({
+      exitCode: 0,
+      stdout: 'Removed search profile "Frontend" and its 0 matches.\n',
+      stderr: '',
+    });
+    expect(await db.prisma.searchProfile.count()).toBe(0);
+  });
+
+  it.each([
+    [['profile', 'add', 'Empty'], 'yajob: A profile needs at least one include keyword.\n'],
+    [
+      ['profile', 'add', 'Beach', '-i', 'Go', '-w', 'beach'],
+      'yajob: Unknown work mode "beach". Use: onsite, hybrid, remote.\n',
+    ],
+    [
+      ['profile', 'add', 'Overlap', '-i', 'React', '-x', 'react'],
+      'yajob: A keyword cannot be both included and excluded: react.\n',
+    ],
+    [['profile', 'show', 'Nope'], 'yajob: Search profile "Nope" does not exist.\n'],
+    [['profile', 'remove', 'Nope'], 'yajob: Search profile "Nope" does not exist.\n'],
+  ])('fails cleanly: %j', async (args, message) => {
+    expect(await yajob(...args)).toEqual({ exitCode: 1, stdout: '', stderr: message });
+  });
+
+  it('rejects a duplicate name, ignoring case', async () => {
+    await yajob('profile', 'add', 'Frontend', '-i', 'React');
+    expect(await yajob('profile', 'add', 'frontend', '-i', 'Vue')).toEqual({
+      exitCode: 1,
+      stdout: '',
+      stderr: 'yajob: A search profile named "frontend" already exists.\n',
+    });
+  });
+
+  it('prints its help without a subcommand', async () => {
+    const { exitCode, stdout } = await yajob('profile');
+    expect(exitCode).toBe(0);
+    expect(stdout).toMatch(/^Usage: yajob profile/);
+    for (const subcommand of ['add', 'list|ls', 'show', 'remove|rm']) {
+      expect(stdout).toContain(`  ${subcommand}`);
+    }
+  });
+
+  it('creates a profile that a scrape uses (acceptance)', async () => {
+    const created = await yajob(
+      'profile',
+      'add',
+      'Frontend',
+      '-i',
+      'Frontend Developer',
+      '-x',
+      'Internship',
+      '-w',
+      'remote',
+    );
+    expect(created.exitCode).toBe(0);
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        // Built now, so it reads this test's DATABASE_URL (AppModule reads it when imported).
+        CoreModule.forRoot({ logDestination: 'stderr' }),
+        DiscoveryModule,
+        FakeJobSourceModule.register({
+          source: 'fake-board',
+          jobs: [
+            fakeJob('fake-board', { externalId: 'match', title: 'Senior Frontend Developer' }),
+            fakeJob('fake-board', { externalId: 'intern', title: 'Frontend Developer Internship' }),
+            fakeJob('fake-board', { externalId: 'onsite', workMode: 'onsite' }),
+          ],
+        }),
+      ],
+    }).compile();
+    const app = moduleRef.createNestApplication({ logger: false });
+    await app.init();
+    try {
+      const profile = await app.get(SearchProfileService).find('frontend');
+      const result = await app
+        .get(ScrapeRunService)
+        .scrape(profile.id, { sources: ['fake-board'] });
+
+      expect(result.query.keywords).toContain('frontend developer');
+      expect(result.query.workModes).toEqual(['remote']);
+      expect(result.runs).toMatchObject([
+        { source: 'fake-board', status: 'succeeded', found: 3, matched: 1, inserted: 1 },
+      ]);
+      const matches = await db.prisma.jobOfferMatch.findMany({ include: { jobOffer: true } });
+      expect(matches.map((match) => [match.searchProfileId, match.jobOffer.externalId])).toEqual([
+        [profile.id, 'match'],
+      ]);
+    } finally {
+      await app.close();
+    }
+  });
+});

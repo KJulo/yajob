@@ -1,5 +1,6 @@
 import type { Type } from '@nestjs/common';
 
+import { ProfileCommandModule } from './profile/profile.module.js';
 import { SourcesCommandModule } from './sources/sources.module.js';
 
 /**
@@ -8,4 +9,4 @@ import { SourcesCommandModule } from './sources/sources.module.js';
  * the shared core (config, logging, database, HTTP client) is already there. Adding a command is a
  * new folder here plus one entry in this list.
  */
-export const CLI_COMMAND_MODULES: readonly Type[] = [SourcesCommandModule];
+export const CLI_COMMAND_MODULES: readonly Type[] = [ProfileCommandModule, SourcesCommandModule];

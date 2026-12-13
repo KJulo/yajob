@@ -17,6 +17,16 @@ export {
   normalizeJobLocation,
   normalizeJobTitle,
 } from './deduplication/normalize.js';
+// Search profiles: the keywords and filters a scrape searches with.
+export {
+  PROFILE_WORK_MODES,
+  type SearchProfileInput,
+  SearchProfileInputSchema,
+  type SearchProfileListEntry,
+  SearchProfileNameTakenError,
+  SearchProfileService,
+  SearchProfileValidationError,
+} from './profiles/search-profile.service.js';
 // The job provider contract: implemented by source modules, used by the CLI and the orchestrator.
 export { consumeSearch } from './providers/consume-search.js';
 export {
