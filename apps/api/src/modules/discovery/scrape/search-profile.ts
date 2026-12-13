@@ -70,10 +70,12 @@ export function parseSearchProfile(row: SearchProfile): ParsedSearchProfile {
 
 /**
  * The query every provider receives for a profile: its include keywords expanded by the keyword
- * engine (synonyms, EN/ES variants), its location and work modes. Profiles have no age filter yet,
- * so `postedWithinDays` is `null`.
+ * engine (synonyms, EN/ES variants), its location and work modes, and an optional age limit.
  */
-export function buildSearchQuery(profile: ParsedSearchProfile): SearchQuery {
+export function buildSearchQuery(
+  profile: ParsedSearchProfile,
+  postedWithinDays: number | null = null,
+): SearchQuery {
   const keywords = expandKeywords(profile.includeKeywords);
   if (keywords.length === 0) {
     throw new InvalidSearchProfileError(profile.id, 'it has no include keywords.');
@@ -82,6 +84,6 @@ export function buildSearchQuery(profile: ParsedSearchProfile): SearchQuery {
     keywords,
     location: profile.location,
     workModes: [...profile.workModes],
-    postedWithinDays: null,
+    postedWithinDays,
   });
 }

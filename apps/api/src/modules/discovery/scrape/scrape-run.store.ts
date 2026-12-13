@@ -19,8 +19,8 @@ export interface ScrapeRunMetrics {
 export class ScrapeRunStore {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Opens a `running` run of one source for one profile. Resolves its id. */
-  async start(source: string, searchProfileId: string, startedAt: Date): Promise<string> {
+  /** Opens a `running` run of one source (`searchProfileId` is `null` when overrides change what the profile matches). Resolves its id. */
+  async start(source: string, searchProfileId: string | null, startedAt: Date): Promise<string> {
     const run = await this.prisma.scrapeRun.create({
       data: { source, searchProfileId, status: 'running', startedAt },
       select: { id: true },

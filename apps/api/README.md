@@ -47,6 +47,33 @@ pnpm yajob profile remove frontend # alias: rm; deletes its matches, keeps its s
 `--include`, `--exclude` and `--work-mode` take comma-separated values and can be repeated. A
 profile needs at least one include keyword, and a keyword cannot be both included and excluded.
 
+### Scraping
+
+```sh
+pnpm yajob scrape --profile Frontend --source getonbrd
+pnpm yajob scrape --profile Frontend --source linkedin,getonbrd --keywords "fullstack,frontend" \
+  --location Chile --remote --since 24h --with-details
+```
+
+With one saved profile it is selected automatically; with several, choose one with `--profile`.
+Without `--source`, all enabled sources run. See `yajob sources` and `ENABLED_JOB_SOURCES` to
+configure restricted sources. Overrides apply only to this run; exclude keywords stay in effect.
+Durations use minutes, hours, days or weeks, with a minimum of `24h`; durations that are not a
+whole number of days round up with a notice (for example `36h` becomes 2 days).
+Overriding keywords, location or work mode to values that differ from the profile stores offers but
+does not save matches to the profile and records the run with `searchProfileId: null` (so it does
+not count for `yajob list --new`); `--since` alone (or overrides matching the profile) keeps the
+profile id and still saves matches. Without `--with-details`, two-phase listings do not fetch new detail (so gone
+postings are not newly detected), but any previously stored detail is still applied to filtering
+and confirmed gone postings stay unpublished. The summary reports counts per source and in total.
+`NEW` and `UPDATED` count every posting the run stored (including detailed postings rejected by the
+filters and newly gone ones), so they can exceed `MATCHED`. `DUPLICATES` counts matched postings of
+this run that duplicate another source's posting (hidden in views that hide duplicates), counted on
+every run that sees them. A failed source or no runs exits with code 1; interrupting a scrape once
+aborts gracefully and exits with code 130 after printing its summary, while a second interrupt
+forces an immediate exit with code 130 and leaves the current `ScrapeRun` as `running`
+(`yajob list --new` ignores `running` runs).
+
 `pnpm yajob` runs the compiled `dist/cli.js`, so rebuild after changing the code. The package also
 declares it as its `yajob` binary.
 

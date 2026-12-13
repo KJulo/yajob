@@ -20,7 +20,7 @@ import {
 const MAX_NAME_LENGTH = 80;
 const MAX_KEYWORD_LENGTH = 100;
 
-const keyword = z
+export const keyword = z
   .string()
   .trim()
   .min(1, { error: 'A keyword cannot be empty.', abort: true })
@@ -269,7 +269,7 @@ function foldCase(text: string): string {
 }
 
 /** Keeps the first of the keywords the keyword engine reads as the same (case, accents, punctuation). */
-function uniqueIgnoringCase(words: readonly string[]): string[] {
+export function uniqueIgnoringCase(words: readonly string[]): string[] {
   const seen = new Set<string>();
   return words.filter((word) => {
     const key = normalizeKeywords(word);

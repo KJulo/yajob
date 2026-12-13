@@ -134,7 +134,7 @@ showing the warning before a run is the CLI's job.
 
 ## Scrape runs
 
-`ScrapeRunService.scrape(searchProfileId, { sources?, signal? })`, exported from the discovery
+`ScrapeRunService.scrape(searchProfileId, { sources?, signal?, overrides?, fetchDetails? })`, exported from the discovery
 module, is the orchestrator the CLI and the scheduler call. For one search profile it:
 
 1. validates the profile and builds the `SearchQuery` (include keywords expanded with
@@ -144,11 +144,20 @@ module, is the orchestrator the CLI and the scheduler call. For one search profi
 3. for each source, opens a `ScrapeRun`, reads the search with `consumeSearch()` and puts each job
    through contract validation and the profile's filters. For two-phase listings, include-keyword
    matching waits for the detail fetch; other available filters run first. Full detail is cached
-   even when the merged job is rejected, and accepted jobs receive a `JobOfferMatch`. Deferring
+   even when the merged job is rejected, and accepted jobs receive a `JobOfferMatch` unless
+   overrides change the profile's effective include keywords, location or work modes (age-only or
+   equivalent overrides still save matches). Deferring
    include matching can require a detail request for every eligible listing, including listings
    whose titles do not match; on rate-limited providers this can exhaust the request budget sooner;
 4. closes the run with its status and metrics (see
    [data-model.md](data-model.md#scrape-runs)) and returns a summary per source.
+
+Overrides replace include keywords, location, work modes or the posted-within age for this run only;
+they apply to both the query and the filters. `fetchDetails` defaults to true; when false, two-phase
+listings skip network detail fetches (so gone postings are not newly detected and never-detailed
+listings filter on listing data only), while still applying previously stored full detail and
+retaining the last confirmed unpublished state. Each result also counts stored cross-source
+duplicates; this count includes only matched postings and is not persisted on `ScrapeRun`.
 
 The core filters are the keyword matcher (YAJ-13), the work modes, the age (`postedWithinDays`) and,
 when the source does not apply it on its side, the location (whole-token matches within the same place). A job whose

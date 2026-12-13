@@ -1,0 +1,226 @@
+import { Injectable } from '@nestjs/common';
+import { Command, CommandRunner, Option } from 'nest-commander';
+import {
+  AmbiguousSearchProfileError,
+  InvalidScrapeOverridesError,
+  InvalidSearchProfileError,
+  type JobProvider,
+  JobProviderRegistry,
+  JobSourceDisabledError,
+  type ParsedSearchProfile,
+  type ScrapeOptions,
+  ScrapeRunService,
+  SearchProfileNotFoundError,
+  SearchProfileService,
+  type SourceRunResult,
+  UnknownJobSourceError,
+} from '../../../modules/discovery/index.js';
+import { CliError } from '../../cli-error.js';
+import { CliOutput } from '../../cli-output.js';
+import { formatTable } from '../../format-table.js';
+import { parseDuration } from '../../parse-duration.js';
+import { collectList } from '../../parse-list.js';
+
+interface Options {
+  source?: string[];
+  profile?: string;
+  keywords?: string[];
+  location?: string;
+  remote?: boolean;
+  since?: string;
+  withDetails?: boolean;
+}
+
+/**
+ * Installs an interrupt handler for the lifetime of a scrape. A first `SIGINT` aborts gracefully;
+ * a second forces an immediate exit (code 130) without closing the open `ScrapeRun`, leaving it in
+ * `running` status (`yajob list --new` ignores `running` runs).
+ */
+@Injectable()
+export class ScrapeSignals {
+  exit(code: number): void {
+    process.exit(code);
+  }
+
+  listen(handler: () => void): () => void {
+    process.on('SIGINT', handler);
+    return () => {
+      process.removeListener('SIGINT', handler);
+    };
+  }
+}
+
+@Command({ name: 'scrape', description: 'Search enabled job sources with a profile' })
+export class ScrapeCommand extends CommandRunner {
+  constructor(
+    private readonly profiles: SearchProfileService,
+    private readonly registry: JobProviderRegistry,
+    private readonly scraper: ScrapeRunService,
+    private readonly output: CliOutput,
+    private readonly signals: ScrapeSignals,
+  ) {
+    super();
+  }
+
+  async run(_args: string[], options: Options = {}): Promise<void> {
+    if (options.keywords?.length === 0) throw new CliError('--keywords needs at least one keyword');
+    if (options.source?.length === 0) throw new CliError('--source needs at least one source');
+    const since = options.since === undefined ? undefined : parseDuration(options.since);
+    if (since !== undefined && since < 86_400_000)
+      throw new CliError('--since must be at least 24h: sources filter by whole days');
+    const days = since === undefined ? undefined : Math.ceil(since / 86_400_000);
+    const entries = options.profile === undefined ? await this.profiles.list() : [];
+    if (options.profile === undefined && entries.length === 0)
+      throw new CliError('No search profiles. Run yajob profile add first.');
+    if (options.profile === undefined && entries.length > 1)
+      throw new CliError(
+        `Choose a profile with --profile: ${entries.map((entry) => (entry.ok ? entry.profile.name : entry.name)).join(', ')}.`,
+      );
+    const first = entries[0];
+    let profile: ParsedSearchProfile;
+    try {
+      profile =
+        options.profile === undefined && first?.ok
+          ? first.profile
+          : await this.profiles.find(options.profile ?? (first && !first.ok ? first.id : ''));
+    } catch (error) {
+      if (
+        error instanceof AmbiguousSearchProfileError ||
+        error instanceof InvalidSearchProfileError ||
+        error instanceof SearchProfileNotFoundError
+      )
+        throw new CliError(error.message);
+      throw error;
+    }
+    const overrides: NonNullable<ScrapeOptions['overrides']> = {
+      ...(options.keywords !== undefined && { includeKeywords: options.keywords }),
+      ...(options.location !== undefined && { location: options.location }),
+      ...(options.remote && { workModes: ['remote'] }),
+      ...(days !== undefined && { postedWithinDays: days }),
+    };
+    let providers: readonly JobProvider[];
+    try {
+      providers =
+        options.source === undefined
+          ? this.registry.enabledProviders()
+          : [...new Set(options.source)].map((source) => this.registry.resolve(source));
+    } catch (error) {
+      if (error instanceof UnknownJobSourceError || error instanceof JobSourceDisabledError)
+        throw new CliError(`${error.message} See yajob sources.`);
+      throw error;
+    }
+    const sources = providers.map((provider) => provider.metadata.source);
+    const controller = new AbortController();
+    let unregister: (() => void) | undefined;
+    const removeListener = () => {
+      const cleanup = unregister;
+      unregister = undefined;
+      cleanup?.();
+    };
+    const abort = () => {
+      if (controller.signal.aborted) {
+        removeListener();
+        this.signals.exit(130);
+        return;
+      }
+      controller.abort();
+    };
+    unregister = this.signals.listen(abort);
+    let runs: readonly SourceRunResult[];
+    try {
+      ({ runs } = await this.scraper.scrape(profile.id, {
+        sources,
+        overrides,
+        fetchDetails: options.withDetails === true,
+        signal: controller.signal,
+        onStart: (query, effectiveProfile, matchesSaved) => {
+          if (since !== undefined && since % 86_400_000 !== 0)
+            this.output.warn(`--since ${options.since ?? ''} rounded up to ${String(days)} days`);
+          this.output.warn(
+            `Profile: ${effectiveProfile.name}${options.profile === undefined ? ' (automatically selected)' : ''}`,
+          );
+          this.output.warn(`Sources: ${sources.join(', ') || 'none'}`);
+          this.output.warn(
+            `Filters: keywords ${query.keywords.join(', ')}; exclude ${effectiveProfile.excludeKeywords.join(', ') || 'none'}; location ${query.location ?? 'any'}; work modes ${query.workModes.join(', ') || 'any'}; posted within ${query.postedWithinDays === null ? 'any time' : `${String(query.postedWithinDays)} days`}`,
+          );
+          if (!matchesSaved)
+            this.output.warn(
+              `Matches are not saved to profile ${effectiveProfile.name} because --keywords/--location/--remote change what it matches.`,
+            );
+          for (const provider of providers) {
+            if (provider.metadata.restriction !== null)
+              this.output.warn(
+                `${provider.metadata.source} is an opt-in restricted source: ${provider.metadata.restriction.notice}`,
+              );
+          }
+        },
+      }));
+    } catch (error) {
+      if (
+        error instanceof InvalidScrapeOverridesError ||
+        error instanceof InvalidSearchProfileError ||
+        error instanceof SearchProfileNotFoundError
+      )
+        throw new CliError(error.message);
+      throw error;
+    } finally {
+      removeListener();
+    }
+    const keys = ['found', 'matched', 'inserted', 'updated', 'duplicates', 'errors'] as const;
+    const rows = runs.map((run) => [
+      run.source,
+      run.status,
+      ...keys.map((key) => String(run[key])),
+    ]);
+    const totals = keys.map((key) => String(runs.reduce((sum, run) => sum + run[key], 0)));
+    for (const line of formatTable([
+      ['SOURCE', 'STATUS', 'FOUND', 'MATCHED', 'NEW', 'UPDATED', 'DUPLICATES', 'ERRORS'],
+      ...rows,
+      ['TOTAL', '', ...totals],
+    ]))
+      this.output.line(line);
+    for (const run of runs)
+      if (run.status !== 'succeeded' && run.errorMessage !== null)
+        this.output.warn(`${run.source}: ${run.errorMessage}`);
+    const interrupted =
+      controller.signal.aborted &&
+      (runs.length < sources.length ||
+        runs.some((run) => !run.outcome.complete && run.outcome.reason === 'aborted'));
+    if (interrupted) throw new CliError('Interrupted: scrape cancelled.', 130);
+    if (runs.length === 0 || runs.some((run) => run.status === 'failed'))
+      throw new CliError(runs.length === 0 ? 'No sources ran.' : 'One or more sources failed.');
+  }
+  @Option({ flags: '--source <sources>', description: 'Comma-separated sources (repeatable)' })
+  source(value: string, previous?: string[]): string[] {
+    return collectList(value, previous);
+  }
+  @Option({ flags: '--profile <name|id>', description: 'Search profile name or id' }) profile(
+    value: string,
+  ): string {
+    return value;
+  }
+  @Option({ flags: '--keywords <keywords>', description: 'Replace include keywords (repeatable)' })
+  keywords(value: string, previous?: string[]): string[] {
+    return collectList(value, previous);
+  }
+  @Option({ flags: '--location <location>', description: 'Replace profile location' }) location(
+    value: string,
+  ): string {
+    return value;
+  }
+  @Option({ flags: '--remote', description: 'Only remote jobs' }) remote(): boolean {
+    return true;
+  }
+  @Option({
+    flags: '--since <duration>',
+    description: 'Posted within a duration of at least 24h (rounded up to whole days)',
+  })
+  since(value: string): string {
+    parseDuration(value);
+    return value;
+  }
+  @Option({ flags: '--with-details', description: 'Fetch detail for two-phase listings' })
+  withDetails(): boolean {
+    return true;
+  }
+}

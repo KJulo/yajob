@@ -51,12 +51,13 @@ export function createJobFilter(
     if (job.workMode !== null && workModes.size > 0 && !workModes.has(job.workMode)) {
       return { accepted: false, reason: 'work_mode' };
     }
-    if (
-      query.postedWithinDays !== null &&
-      job.published !== null &&
-      job.published.at.getTime() < now().getTime() - query.postedWithinDays * DAY_MS
-    ) {
-      return { accepted: false, reason: 'posted_within' };
+    if (query.postedWithinDays !== null && job.published !== null) {
+      const exactCutoff = now().getTime() - query.postedWithinDays * DAY_MS;
+      const cutoff =
+        job.published.precision === 'day' ? Math.floor(exactCutoff / DAY_MS) * DAY_MS : exactCutoff;
+      if (job.published.at.getTime() < cutoff) {
+        return { accepted: false, reason: 'posted_within' };
+      }
     }
     if (location !== null && location.length > 0 && !matchesLocation(job, location)) {
       return { accepted: false, reason: 'location' };
