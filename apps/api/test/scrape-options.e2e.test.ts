@@ -1,8 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { jobSource, type JobSourceMetadata } from '@yajob/shared';
+import { jobSource, type JobSourceMetadata, type WorkMode } from '@yajob/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CoreModule } from '../src/core.module.js';
+import { PrismaService } from '../src/database/index.js';
 import {
   JobOfferStore,
   type JobSearch,
@@ -185,6 +186,16 @@ describe('scrape options', () => {
       await expect(
         scraper.resolveQuery(profile.id, { includeKeywords: ['x'.repeat(101)] }),
       ).rejects.toThrow('is longer than 100 characters');
+      await expect(scraper.resolveQuery(profile.id, { location: '!!!' })).rejects.toMatchObject({
+        name: 'InvalidScrapeOverridesError',
+        message: 'Location "!!!" has no letters or digits.',
+      });
+      await expect(
+        scraper.resolveQuery(profile.id, { workModes: ['mars' as WorkMode] }),
+      ).rejects.toMatchObject({
+        name: 'InvalidScrapeOverridesError',
+        message: 'Unknown work mode "mars". Use: onsite, hybrid, remote.',
+      });
       const resolved = await scraper.resolveQuery(profile.id, {
         includeKeywords: [' React ', 'react', 'REACT', 'Front-end', 'front end', 'Vue'],
       });
@@ -509,6 +520,45 @@ describe('scrape options', () => {
         rejected: { keywords: 1 },
       });
       expect(await db.prisma.jobOffer.count()).toBe(1);
+    } finally {
+      await app.close();
+      await db.cleanup();
+    }
+  });
+  it('does not count a duplicate when saving the match fails', async () => {
+    const db = await createTestDatabase();
+    process.env.DATABASE_URL = db.url;
+    const module = await Test.createTestingModule({
+      imports: [
+        CoreModule.forRoot({ logDestination: 'stderr' }),
+        FakeJobSourceModule.register({ source: 'fake-first', jobs: [fakeJob('fake-first')] }),
+        FakeJobSourceModule.register({ source: 'fake-second', jobs: [fakeJob('fake-second')] }),
+      ],
+    }).compile();
+    const app = module.createNestApplication({ logger: false });
+    try {
+      await app.init();
+      const profile = await db.prisma.searchProfile.create({
+        data: {
+          name: 'Test',
+          includeKeywords: ['Frontend'],
+          excludeKeywords: [],
+          location: null,
+          workModes: [],
+        },
+      });
+      const prisma = app.get(PrismaService);
+      const originalUpsert = prisma.jobOfferMatch.upsert.bind(prisma.jobOfferMatch);
+      let calls = 0;
+      vi.spyOn(prisma.jobOfferMatch, 'upsert').mockImplementation(((args: unknown) => {
+        calls += 1;
+        if (calls === 2) return Promise.reject(new Error('match write failed'));
+        return originalUpsert(args as Parameters<typeof originalUpsert>[0]);
+      }) as typeof prisma.jobOfferMatch.upsert);
+      const result = await app
+        .get(ScrapeRunService)
+        .scrape(profile.id, { sources: ['fake-first', 'fake-second'] });
+      expect(result.runs[1]).toMatchObject({ matched: 1, inserted: 1, duplicates: 0, errors: 1 });
     } finally {
       await app.close();
       await db.cleanup();

@@ -6,6 +6,7 @@ import {
   normalizeKeywords,
   type SearchQuery,
   type WorkMode,
+  WorkModeSchema,
 } from '@yajob/shared';
 
 import { PrismaService, type ScrapeRunStatus } from '../../../database/index.js';
@@ -173,13 +174,27 @@ export class ScrapeRunService {
     )
       throw new InvalidScrapeOverridesError('postedWithinDays must be a positive integer.');
     const location = overrides.location?.trim();
+    if (location !== undefined && location !== '' && normalizeKeywords(location) === '')
+      throw new InvalidScrapeOverridesError(`Location "${location}" has no letters or digits.`);
+    let workModes: WorkMode[] | undefined;
+    if (overrides.workModes !== undefined) {
+      workModes = [];
+      for (const mode of overrides.workModes) {
+        const parsed = WorkModeSchema.safeParse(mode);
+        if (!parsed.success)
+          throw new InvalidScrapeOverridesError(
+            `Unknown work mode "${mode}". Use: ${WorkModeSchema.options.join(', ')}.`,
+          );
+        if (!workModes.includes(parsed.data)) workModes.push(parsed.data);
+      }
+    }
     const effective: ParsedSearchProfile = {
       ...stored,
       ...(includeKeywords !== undefined && { includeKeywords }),
       ...(overrides.location !== undefined && {
         location: location === '' ? null : (location ?? null),
       }),
-      ...(overrides.workModes !== undefined && { workModes: [...new Set(overrides.workModes)] }),
+      ...(workModes !== undefined && { workModes }),
     };
     const matchesSaved = sameProfileCriteria(stored, effective);
     const profile = matchesSaved ? stored : effective;
@@ -434,7 +449,6 @@ class JobPipeline {
         this.options.seenAt,
       );
       tally[status] += 1;
-      if (jobOffer.duplicateOfId !== null) tally.duplicates += 1;
       if (this.options.matchesSaved)
         await this.options.runs.upsertMatch(
           jobOffer.id,
@@ -442,6 +456,7 @@ class JobPipeline {
           filtered.match,
           this.options.seenAt,
         );
+      if (jobOffer.duplicateOfId !== null) tally.duplicates += 1;
     } catch (error) {
       tally.error(`Could not store ${describe(current)}: ${messageOf(error)}`);
     }

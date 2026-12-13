@@ -4,6 +4,7 @@ import {
   AmbiguousSearchProfileError,
   InvalidScrapeOverridesError,
   InvalidSearchProfileError,
+  type JobProvider,
   JobProviderRegistry,
   JobSourceDisabledError,
   type ParsedSearchProfile,
@@ -97,19 +98,18 @@ export class ScrapeCommand extends CommandRunner {
       ...(options.remote && { workModes: ['remote'] }),
       ...(days !== undefined && { postedWithinDays: days }),
     };
-    let sources: string[];
+    let providers: readonly JobProvider[];
     try {
-      sources =
+      providers =
         options.source === undefined
-          ? this.registry.enabledProviders().map((provider) => provider.metadata.source)
-          : [...new Set(options.source)].map(
-              (source) => this.registry.resolve(source).metadata.source,
-            );
+          ? this.registry.enabledProviders()
+          : [...new Set(options.source)].map((source) => this.registry.resolve(source));
     } catch (error) {
       if (error instanceof UnknownJobSourceError || error instanceof JobSourceDisabledError)
         throw new CliError(`${error.message} See yajob sources.`);
       throw error;
     }
+    const sources = providers.map((provider) => provider.metadata.source);
     const controller = new AbortController();
     let unregister: (() => void) | undefined;
     const removeListener = () => {
@@ -147,6 +147,12 @@ export class ScrapeCommand extends CommandRunner {
             this.output.warn(
               `Matches are not saved to profile ${effectiveProfile.name} because --keywords/--location/--remote change what it matches.`,
             );
+          for (const provider of providers) {
+            if (provider.metadata.restriction !== null)
+              this.output.warn(
+                `${provider.metadata.source} is an opt-in restricted source: ${provider.metadata.restriction.notice}`,
+              );
+          }
         },
       }));
     } catch (error) {
@@ -176,7 +182,11 @@ export class ScrapeCommand extends CommandRunner {
     for (const run of runs)
       if (run.status !== 'succeeded' && run.errorMessage !== null)
         this.output.warn(`${run.source}: ${run.errorMessage}`);
-    if (controller.signal.aborted) throw new CliError('Interrupted: scrape cancelled.', 130);
+    const interrupted =
+      controller.signal.aborted &&
+      (runs.length < sources.length ||
+        runs.some((run) => !run.outcome.complete && run.outcome.reason === 'aborted'));
+    if (interrupted) throw new CliError('Interrupted: scrape cancelled.', 130);
     if (runs.length === 0 || runs.some((run) => run.status === 'failed'))
       throw new CliError(runs.length === 0 ? 'No sources ran.' : 'One or more sources failed.');
   }

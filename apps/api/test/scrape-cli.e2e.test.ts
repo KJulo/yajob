@@ -49,6 +49,7 @@ describe('yajob scrape', () => {
   });
   afterEach(async () => {
     process.env.DATABASE_URL = 'file::memory:';
+    delete process.env.ENABLED_JOB_SOURCES;
     vi.restoreAllMocks();
     await db.cleanup();
   });
@@ -168,17 +169,40 @@ describe('yajob scrape', () => {
       interrupt = handler;
       return cleanup;
     });
-    vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(async function* () {
-      await Promise.resolve();
-      interrupt?.();
-      yield alpha;
-      return { complete: true };
-    });
+    vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(
+      async function* (_query, context) {
+        await Promise.resolve();
+        yield alpha;
+        interrupt?.();
+        context.signal.throwIfAborted();
+        return { complete: true };
+      },
+    );
     const result = await cli('scrape', '--source', 'fake-alpha');
     expect(result.exitCode).toBe(130);
     expect(result.stdout).toContain('TOTAL');
     expect(result.stderr).toContain('Interrupted:');
     expect(exit).not.toHaveBeenCalled();
+    expect(cleanup).toHaveBeenCalledOnce();
+  });
+  it('keeps exit 0 when an interrupt arrives after the last source finishes', async () => {
+    await profile();
+    let interrupt: (() => void) | undefined;
+    const cleanup = vi.fn();
+    vi.spyOn(ScrapeSignals.prototype, 'listen').mockImplementation((handler) => {
+      interrupt = handler;
+      return cleanup;
+    });
+    vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(async function* () {
+      await Promise.resolve();
+      yield alpha;
+      interrupt?.();
+      return { complete: true };
+    });
+    const result = await cli('scrape', '--source', 'fake-alpha');
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('TOTAL');
+    expect(result.stderr).not.toContain('Interrupted:');
     expect(cleanup).toHaveBeenCalledOnce();
   });
   it('removes the handler and exits immediately on a second interrupt', async () => {
@@ -190,18 +214,62 @@ describe('yajob scrape', () => {
       interrupt = handler;
       return cleanup;
     });
-    vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(async function* () {
-      await Promise.resolve();
-      interrupt?.();
-      interrupt?.();
-      yield alpha;
-      return { complete: true };
-    });
+    vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(
+      async function* (_query, context) {
+        await Promise.resolve();
+        interrupt?.();
+        interrupt?.();
+        context.signal.throwIfAborted();
+        yield alpha;
+        return { complete: true };
+      },
+    );
     const result = await cli('scrape', '--source', 'fake-alpha');
     expect(exit).toHaveBeenCalledExactlyOnceWith(130);
     expect(cleanup).toHaveBeenCalledOnce();
     expect(cleanup.mock.invocationCallOrder[0]).toBeLessThan(exit.mock.invocationCallOrder[0] ?? 0);
     expect(result.exitCode).toBe(130);
+  });
+  it('prints the restriction notice before running an opt-in restricted source', async () => {
+    await profile();
+    process.env.ENABLED_JOB_SOURCES = 'fake-alpha,fake-disabled';
+    const events: string[] = [];
+    const search = vi
+      .spyOn(FakeJobProvider.prototype, 'search')
+      .mockImplementation(async function* (_query, context) {
+        events.push('search');
+        await Promise.resolve();
+        context.signal.throwIfAborted();
+        yield fakeJob('fake-disabled', { published: null });
+        return { complete: true };
+      });
+    let stdout = '';
+    let stderr = '';
+    const exitCode = await runCli(['scrape', '--source', 'fake-disabled'], {
+      commands: [TestCommandModule],
+      streams: {
+        out: (text) => {
+          events.push('stdout');
+          stdout += text;
+        },
+        err: (text) => {
+          if (text.includes('opt-in restricted source')) events.push('notice');
+          stderr += text;
+        },
+      },
+    });
+    expect(exitCode).toBe(0);
+    expect(search).toHaveBeenCalledOnce();
+    expect(stderr).toContain('fake-disabled is an opt-in restricted source: Restricted');
+    expect(stdout).toContain('TOTAL');
+    expect(events.indexOf('notice')).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf('notice')).toBeLessThan(events.indexOf('search'));
+    expect(events.indexOf('notice')).toBeLessThan(events.indexOf('stdout'));
+
+    search.mockRestore();
+    const normal = await cli('scrape', '--source', 'fake-alpha');
+    expect(normal.exitCode).toBe(0);
+    expect(normal.stderr).not.toContain('opt-in restricted source');
   });
   it('maps overlapping keyword overrides to a clean error', async () => {
     await db.prisma.searchProfile.create({
