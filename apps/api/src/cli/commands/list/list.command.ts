@@ -12,8 +12,17 @@ import {
 
 const DEFAULT_LIST_LIMIT = 50;
 
-function singleLine(text: string): string {
-  return text.replace(/[\r\n\t]+/g, ' ').trim();
+/**
+ * Strips C0/C1 control characters (`U+0000..U+001F`, `U+007F..U+009F`, i.e. Unicode `Cc`) after
+ * collapsing CR/LF/TAB into spaces so untrusted scraped text cannot inject terminal escape
+ * sequences, and normalizes to NFC so combining accents do not skew column padding.
+ */
+export function sanitizeTerminalCell(text: string): string {
+  return text
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\p{Cc}/gu, '')
+    .normalize('NFC')
+    .trim();
 }
 
 function formatDate(date: Date): string {
@@ -45,17 +54,19 @@ export class ListCommand extends CommandRunner {
       return;
     }
 
-    const rows = result.offers.map((offer) => [
-      singleLine(offer.title),
-      singleLine(offer.company),
-      offer.source,
-      offer.workMode ?? '-',
-      formatDate(offer.publishedAt ?? offer.firstSeenAt),
-      offer.url,
-    ]);
+    const rows = result.offers.map((offer) =>
+      [
+        offer.title,
+        offer.company,
+        offer.source,
+        offer.workMode ?? '-',
+        formatDate(offer.firstSeenAt),
+        offer.url,
+      ].map(sanitizeTerminalCell),
+    );
 
     for (const line of formatTable([
-      ['TITLE', 'COMPANY', 'SOURCE', 'WORK MODE', 'DATE', 'URL'],
+      ['TITLE', 'COMPANY', 'SOURCE', 'WORK MODE', 'FOUND', 'URL'],
       ...rows,
     ])) {
       this.output.line(line);
@@ -94,7 +105,7 @@ export class ListCommand extends CommandRunner {
 
   @Option({
     flags: '--new',
-    description: 'Only offers first seen in the most recent scrape run of their source',
+    description: 'Only offers first found by the latest finished scrape of each source and profile',
   })
   parseNew(): boolean {
     return true;

@@ -44,7 +44,8 @@ declares it as its `yajob` binary.
 
 Both `yajob list` and `yajob export` sort newest first (`firstSeenAt` descending) and hide
 cross-source duplicates (`duplicateOfId != null`) and unpublished offers (`unpublishedAt != null`)
-by default; pass `--all` to include them.
+by default; pass `--all` to include them. `yajob list` prints a table with columns `TITLE`,
+`COMPANY`, `SOURCE`, `WORK MODE`, `FOUND` (`firstSeenAt` as `YYYY-MM-DD`) and `URL`.
 
 ```sh
 pnpm yajob list [--source a,b] [--since 7d] [--keyword text] [--new] [--limit 50] [--all]
@@ -55,15 +56,19 @@ pnpm yajob export --format csv|json [--out file] [--source a,b] [--since 7d] [--
 - `--since`: offers first seen within a duration (`30m`, `24h`, `7d`, `2w`).
 - `--keyword`: repeatable or comma-separated case- and accent-insensitive filter matched against
   title, company or tags (an offer matches if any keyword matches).
-- `--new`: offers first seen in the most recent `ScrapeRun` of their source
-  (`firstSeenAt >= max(ScrapeRun.startedAt)` per source; sources with no runs match nothing).
+- `--new`: offers first found by the latest finished scrape (`succeeded` or `partial`) of each
+  source and profile (sources with no finished runs match nothing).
 - `--limit`: positive integer (`list` defaults to `50` and prints a `Showing N of M offers` notice
   on stderr when truncated; `export` has no limit by default).
 - `export --format csv`: RFC 4180 CSV with CRLF line endings, a leading UTF-8 BOM (`\uFEFF`) so
-  Excel and Google Sheets open accented text cleanly, and formula-injection guarding (`'` prefix on
-  cells starting with `=`, `+`, `-`, `@`, tab or CR). `export --format json` writes a pretty-printed
-  UTF-8 JSON array without a BOM, with ISO-8601 dates. Without `--out`, output goes to stdout; with
-  `--out`, the parent directory must exist and a summary line is written to stderr.
+  Excel and Google Sheets open accented text cleanly, `tags` joined with `"; "` for spreadsheet
+  readability, and formula-injection guarding (`'` prefix on string cells starting with a tab or CR,
+  or whose first non-whitespace character is `=`, `+`, `-` or `@`; numeric columns stay plain
+  numbers).
+- `export --format json`: pretty-printed UTF-8 JSON array without a BOM, with ISO-8601 dates and
+  `tags` kept as an array of strings.
+- Without `--out`, output goes to stdout; with `--out`, the parent directory must exist and a
+  summary line is written to stderr.
 
 ### Adding a command
 

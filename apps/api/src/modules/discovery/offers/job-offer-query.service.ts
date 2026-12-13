@@ -18,8 +18,9 @@ export interface JobOfferQueryFilter {
    */
   readonly keywords?: readonly string[];
   /**
-   * Include only offers first seen in the most recent `ScrapeRun` of their source
-   * (`firstSeenAt >= max(ScrapeRun.startedAt)` per source; sources with no runs match nothing).
+   * Include only offers first found by the latest finished scrape (`succeeded` or `partial`) of
+   * each `(source, searchProfileId)` (`offer.source === run.source && offer.firstSeenAt ===
+   * run.startedAt`). Sources with no finished runs match nothing.
    */
   readonly onlyNew?: boolean;
   /**
@@ -77,12 +78,22 @@ const OFFER_SELECT = {
   tags: true,
 } satisfies Prisma.JobOfferSelect;
 
+const KEYWORD_MATCH_SELECT = {
+  id: true,
+  title: true,
+  company: true,
+  tags: true,
+} satisfies Prisma.JobOfferSelect;
+
 type SelectedJobOfferRow = Prisma.JobOfferGetPayload<{ select: typeof OFFER_SELECT }>;
 
 const OFFER_ORDER_BY: Prisma.JobOfferOrderByWithRelationInput[] = [
   { firstSeenAt: 'desc' },
   { id: 'asc' },
 ];
+
+const FINISHED_RUN_STATUSES = ['succeeded', 'partial'] as const;
+const FETCH_BY_ID_CHUNK_SIZE = 500;
 
 function parseTags(value: Prisma.JsonValue | null): string[] {
   if (!Array.isArray(value)) {
@@ -117,8 +128,13 @@ function foldText(text: string): string {
   return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-function matchesAnyKeyword(offer: QueriedJobOffer, foldedKeywords: readonly string[]): boolean {
-  const fields = [offer.title, offer.company, ...offer.tags].map(foldText);
+function matchesAnyKeyword(
+  title: string,
+  company: string,
+  tags: readonly string[],
+  foldedKeywords: readonly string[],
+): boolean {
+  const fields = [title, company, ...tags].map(foldText);
   return foldedKeywords.some((keyword) => fields.some((field) => field.includes(keyword)));
 }
 
@@ -126,8 +142,9 @@ function matchesAnyKeyword(offer: QueriedJobOffer, foldedKeywords: readonly stri
  * Queries stored `JobOffer` rows for the CLI and future API endpoints.
  *
  * Uses portable Prisma queries only (no raw SQL, no SQLite-specific `LIKE` behavior): keyword
- * filtering is performed in memory with case- and accent-folding so SQLite and PostgreSQL behave
- * identically.
+ * filtering scans a minimal projection `(id, title, company, tags)` with case- and accent-folding
+ * in memory so SQLite and PostgreSQL behave identically, then hydrates full rows only for the
+ * returned page.
  */
 @Injectable()
 export class JobOfferQueryService {
@@ -156,19 +173,28 @@ export class JobOfferQueryService {
 
     if (filter.onlyNew) {
       const latestRuns = await this.prisma.scrapeRun.groupBy({
-        by: ['source'],
+        by: ['source', 'searchProfileId'],
+        where: {
+          status: { in: [...FINISHED_RUN_STATUSES] },
+          ...(sources !== undefined ? { source: { in: sources } } : {}),
+        },
         _max: { startedAt: true },
-        ...(sources !== undefined ? { where: { source: { in: sources } } } : {}),
       });
+
+      const seenPairs = new Set<string>();
       const newConditions: Prisma.JobOfferWhereInput[] = [];
       for (const run of latestRuns) {
-        if (run._max.startedAt !== null) {
-          newConditions.push({
-            source: run.source,
-            firstSeenAt: { gte: run._max.startedAt },
-          });
-        }
+        const startedAt = run._max.startedAt;
+        if (startedAt === null) continue;
+        const key = `${run.source}\0${startedAt.getTime().toString()}`;
+        if (seenPairs.has(key)) continue;
+        seenPairs.add(key);
+        newConditions.push({
+          source: run.source,
+          firstSeenAt: startedAt,
+        });
       }
+
       if (newConditions.length === 0) {
         return { offers: [], total: 0 };
       }
@@ -179,16 +205,43 @@ export class JobOfferQueryService {
     const foldedKeywords = (filter.keywords ?? []).map(foldText).filter((value) => value !== '');
 
     if (foldedKeywords.length > 0) {
-      const rows = await this.prisma.jobOffer.findMany({
+      const candidates = await this.prisma.jobOffer.findMany({
         where,
-        select: OFFER_SELECT,
+        select: KEYWORD_MATCH_SELECT,
         orderBy: OFFER_ORDER_BY,
       });
-      const matched = rows
-        .map(toQueriedJobOffer)
-        .filter((offer) => matchesAnyKeyword(offer, foldedKeywords));
-      const offers = filter.limit !== undefined ? matched.slice(0, filter.limit) : matched;
-      return { offers, total: matched.length };
+      const matchedIds = candidates
+        .filter((candidate) =>
+          matchesAnyKeyword(
+            candidate.title,
+            candidate.company,
+            parseTags(candidate.tags),
+            foldedKeywords,
+          ),
+        )
+        .map((candidate) => candidate.id);
+      const total = matchedIds.length;
+      const pageIds = filter.limit !== undefined ? matchedIds.slice(0, filter.limit) : matchedIds;
+      if (pageIds.length === 0) {
+        return { offers: [], total: 0 };
+      }
+
+      const byId = new Map<string, QueriedJobOffer>();
+      for (let offset = 0; offset < pageIds.length; offset += FETCH_BY_ID_CHUNK_SIZE) {
+        const chunk = pageIds.slice(offset, offset + FETCH_BY_ID_CHUNK_SIZE);
+        const rows = await this.prisma.jobOffer.findMany({
+          where: { id: { in: chunk } },
+          select: OFFER_SELECT,
+        });
+        for (const row of rows) {
+          byId.set(row.id, toQueriedJobOffer(row));
+        }
+      }
+
+      const offers = pageIds
+        .map((id) => byId.get(id))
+        .filter((offer): offer is QueriedJobOffer => offer !== undefined);
+      return { offers, total };
     }
 
     if (filter.limit === undefined) {
@@ -201,7 +254,7 @@ export class JobOfferQueryService {
       return { offers, total: offers.length };
     }
 
-    const [total, rows] = await Promise.all([
+    const [total, rows] = await this.prisma.$transaction([
       this.prisma.jobOffer.count({ where }),
       this.prisma.jobOffer.findMany({
         where,

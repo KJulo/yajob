@@ -10,6 +10,7 @@ const T1 = new Date('2026-12-01T10:00:00.000Z');
 const T2 = new Date('2026-12-05T10:00:00.000Z');
 const T3 = new Date('2026-12-10T10:00:00.000Z');
 const T4 = new Date('2026-12-12T10:00:00.000Z');
+const T5 = new Date('2026-12-13T10:00:00.000Z');
 
 describe('JobOfferQueryService', () => {
   let database: TestDatabase;
@@ -30,6 +31,17 @@ describe('JobOfferQueryService', () => {
     await moduleRef.close();
     await database.cleanup();
   });
+
+  async function seedProfile(name: string) {
+    return database.prisma.searchProfile.create({
+      data: {
+        name,
+        includeKeywords: ['TypeScript'],
+        excludeKeywords: [],
+        workModes: [],
+      },
+    });
+  }
 
   async function seedOffer(overrides: Partial<Prisma.JobOfferUncheckedCreateInput> = {}) {
     const id = overrides.id ?? `offer-${Math.random().toString(36).slice(2, 10)}`;
@@ -175,39 +187,168 @@ describe('JobOfferQueryService', () => {
     expect(qa.offers[0]?.tags).toEqual([]);
   });
 
-  it('filters --new to offers first seen in the most recent scrape run per source', async () => {
-    await database.prisma.scrapeRun.createMany({
-      data: [
-        { source: 'getonbrd', status: 'succeeded', startedAt: T1, finishedAt: T1 },
-        { source: 'getonbrd', status: 'succeeded', startedAt: T3, finishedAt: T3 },
-        { source: 'linkedin', status: 'partial', startedAt: T2, finishedAt: T2 },
-      ],
+  describe('--new semantics (latest finished run per source and profile)', () => {
+    it('keeps profile A offers new after a later scrape of profile B on the same source inserts nothing', async () => {
+      const profileA = await seedProfile('Profile A');
+      const profileB = await seedProfile('Profile B');
+
+      await database.prisma.scrapeRun.createMany({
+        data: [
+          {
+            source: 'getonbrd',
+            searchProfileId: profileA.id,
+            status: 'succeeded',
+            startedAt: T1,
+            finishedAt: T1,
+            inserted: 1,
+          },
+          {
+            source: 'getonbrd',
+            searchProfileId: profileB.id,
+            status: 'succeeded',
+            startedAt: T2,
+            finishedAt: T2,
+            inserted: 0,
+          },
+        ],
+      });
+
+      await seedOffer({ id: 'offer-x', source: 'getonbrd', firstSeenAt: T1 });
+
+      const result = await service.query({ onlyNew: true });
+      expect(result.total).toBe(1);
+      expect(result.offers.map((offer) => offer.id)).toEqual(['offer-x']);
     });
 
-    await seedOffer({ id: 'gob-old', source: 'getonbrd', firstSeenAt: T1 });
-    await seedOffer({ id: 'gob-new', source: 'getonbrd', firstSeenAt: T3 });
-    await seedOffer({ id: 'li-new', source: 'linkedin', firstSeenAt: T2 });
-    // Source with no ScrapeRun rows must never match --new.
-    await seedOffer({ id: 'norun-offer', source: 'other', firstSeenAt: T4 });
+    it('ignores later failed and running runs when determining the latest finished run', async () => {
+      const profileA = await seedProfile('Profile A');
 
-    const newOffers = await service.query({ onlyNew: true });
-    expect(newOffers.total).toBe(2);
-    expect(newOffers.offers.map((offer) => offer.id)).toEqual(['gob-new', 'li-new']);
+      await database.prisma.scrapeRun.createMany({
+        data: [
+          {
+            source: 'getonbrd',
+            searchProfileId: profileA.id,
+            status: 'partial',
+            startedAt: T1,
+            finishedAt: T1,
+            inserted: 1,
+          },
+          {
+            source: 'getonbrd',
+            searchProfileId: profileA.id,
+            status: 'failed',
+            startedAt: T2,
+            finishedAt: T2,
+          },
+          {
+            source: 'getonbrd',
+            searchProfileId: profileA.id,
+            status: 'running',
+            startedAt: T3,
+          },
+        ],
+      });
 
-    // Combining --new with --source on a source without runs returns nothing.
-    const noRuns = await service.query({ onlyNew: true, sources: ['other'] });
-    expect(noRuns).toEqual({ offers: [], total: 0 });
+      await seedOffer({ id: 'offer-from-finished', source: 'getonbrd', firstSeenAt: T1 });
+      // An offer inserted during an in-progress run is not yet part of a finished run.
+      await seedOffer({ id: 'offer-from-running', source: 'getonbrd', firstSeenAt: T3 });
 
-    // Combining --new with --since intersects both conditions.
-    const intersected = await service.query({ onlyNew: true, since: T3 });
-    expect(intersected.offers.map((offer) => offer.id)).toEqual(['gob-new']);
-  });
+      const result = await service.query({ onlyNew: true });
+      expect(result.total).toBe(1);
+      expect(result.offers.map((offer) => offer.id)).toEqual(['offer-from-finished']);
+    });
 
-  it('returns nothing for --new when no scrape runs exist', async () => {
-    await seedOffer({ id: 'only-offer', firstSeenAt: T1 });
+    it('replaces previous offers of profile A when a second finished run of profile A inserts Y', async () => {
+      const profileA = await seedProfile('Profile A');
 
-    const result = await service.query({ onlyNew: true });
-    expect(result).toEqual({ offers: [], total: 0 });
+      await database.prisma.scrapeRun.createMany({
+        data: [
+          {
+            source: 'getonbrd',
+            searchProfileId: profileA.id,
+            status: 'succeeded',
+            startedAt: T1,
+            finishedAt: T1,
+            inserted: 1,
+          },
+          {
+            source: 'getonbrd',
+            searchProfileId: profileA.id,
+            status: 'succeeded',
+            startedAt: T3,
+            finishedAt: T3,
+            inserted: 1,
+          },
+        ],
+      });
+
+      await seedOffer({ id: 'offer-x-old', source: 'getonbrd', firstSeenAt: T1 });
+      await seedOffer({ id: 'offer-y-new', source: 'getonbrd', firstSeenAt: T3 });
+
+      const result = await service.query({ onlyNew: true });
+      expect(result.total).toBe(1);
+      expect(result.offers.map((offer) => offer.id)).toEqual(['offer-y-new']);
+    });
+
+    it('groups runs with deleted profiles (searchProfileId null) per source and excludes sources without finished runs', async () => {
+      await database.prisma.scrapeRun.createMany({
+        data: [
+          {
+            source: 'getonbrd',
+            searchProfileId: null,
+            status: 'succeeded',
+            startedAt: T1,
+            finishedAt: T1,
+          },
+          {
+            source: 'getonbrd',
+            searchProfileId: null,
+            status: 'succeeded',
+            startedAt: T3,
+            finishedAt: T3,
+          },
+          {
+            source: 'linkedin',
+            searchProfileId: null,
+            status: 'partial',
+            startedAt: T2,
+            finishedAt: T2,
+          },
+          {
+            source: 'only-failed',
+            searchProfileId: null,
+            status: 'failed',
+            startedAt: T4,
+            finishedAt: T4,
+          },
+        ],
+      });
+
+      await seedOffer({ id: 'gob-old', source: 'getonbrd', firstSeenAt: T1 });
+      await seedOffer({ id: 'gob-new', source: 'getonbrd', firstSeenAt: T3 });
+      await seedOffer({ id: 'li-new', source: 'linkedin', firstSeenAt: T2 });
+      await seedOffer({ id: 'failed-only-offer', source: 'only-failed', firstSeenAt: T4 });
+      await seedOffer({ id: 'norun-offer', source: 'other', firstSeenAt: T5 });
+
+      const newOffers = await service.query({ onlyNew: true });
+      expect(newOffers.total).toBe(2);
+      expect(newOffers.offers.map((offer) => offer.id)).toEqual(['gob-new', 'li-new']);
+
+      // Combining --new with --source on a source without finished runs returns nothing.
+      const noRuns = await service.query({ onlyNew: true, sources: ['only-failed'] });
+      expect(noRuns).toEqual({ offers: [], total: 0 });
+
+      // Combining --new with --since intersects both conditions.
+      const intersected = await service.query({ onlyNew: true, since: T3 });
+      expect(intersected.offers.map((offer) => offer.id)).toEqual(['gob-new']);
+    });
+
+    it('returns nothing for --new when no finished scrape runs exist', async () => {
+      await seedOffer({ id: 'only-offer', firstSeenAt: T1 });
+
+      const result = await service.query({ onlyNew: true });
+      expect(result).toEqual({ offers: [], total: 0 });
+    });
   });
 
   it('applies limit while preserving total count and rejects invalid limits', async () => {

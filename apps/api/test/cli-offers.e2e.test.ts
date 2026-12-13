@@ -41,6 +41,7 @@ describe('yajob list and yajob export (end to end)', () => {
 
   const OLD_RUN_AT = daysAgo(14);
   const LATEST_GOB_RUN_AT = hoursAgo(6);
+  const FAILED_GOB_RUN_AT = hoursAgo(1);
   const LATEST_LI_RUN_AT = daysAgo(2);
 
   beforeEach(async () => {
@@ -57,6 +58,12 @@ describe('yajob list and yajob export (end to end)', () => {
           status: 'succeeded',
           startedAt: LATEST_GOB_RUN_AT,
           finishedAt: LATEST_GOB_RUN_AT,
+        },
+        {
+          source: 'getonbrd',
+          status: 'failed',
+          startedAt: FAILED_GOB_RUN_AT,
+          finishedAt: FAILED_GOB_RUN_AT,
         },
         {
           source: 'linkedin',
@@ -84,7 +91,7 @@ describe('yajob list and yajob export (end to end)', () => {
         salaryCurrency: 'USD',
         salaryPeriod: 'month',
         tags: ['React', 'Ñuñoa', 'TypeScript'],
-        publishedAt: new Date('2026-12-10T00:00:00.000Z'),
+        publishedAt: new Date('2026-11-15T00:00:00.000Z'),
         publishedAtPrecision: 'instant',
         firstSeenAt: LATEST_GOB_RUN_AT,
         lastSeenAt: LATEST_GOB_RUN_AT,
@@ -98,7 +105,7 @@ describe('yajob list and yajob export (end to end)', () => {
         externalId: '987654321',
         url: 'https://www.linkedin.com/jobs/view/987654321',
         title: 'Backend Engineer',
-        company: '=EvilCorp',
+        company: ' =EvilCorp',
         locationRaw: 'Santiago, Chile',
         workMode: null,
         seniority: 'Senior',
@@ -177,23 +184,72 @@ describe('yajob list and yajob export (end to end)', () => {
   });
 
   describe('yajob list', () => {
-    it('prints a formatted table newest first, hiding duplicates and unpublished offers by default', async () => {
+    it('prints a formatted table newest first with FOUND = firstSeenAt, hiding duplicates and unpublished offers', async () => {
       const { exitCode, stdout, stderr } = await yajob(['list']);
 
       expect(exitCode).toBe(0);
       expect(stderr).toBe('');
       const lines = stdout.trimEnd().split('\n');
       expect(lines).toHaveLength(4);
-      expect(lines[0]).toMatch(/^TITLE\s+COMPANY\s+SOURCE\s+WORK MODE\s+DATE\s+URL$/);
+      expect(lines[0]).toMatch(/^TITLE\s+COMPANY\s+SOURCE\s+WORK MODE\s+FOUND\s+URL$/);
       expect(lines[1]).toContain('Práctica Frontend React');
-      expect(lines[1]).toContain('2026-12-10');
-      // Null publishedAt falls back to firstSeenAt; null workMode prints as `-`.
+      // FOUND uses firstSeenAt (matching sort order and --since), not publishedAt (2026-11-15).
+      expect(lines[1]).toContain(LATEST_GOB_RUN_AT.toISOString().slice(0, 10));
+      expect(lines[1]).not.toContain('2026-11-15');
+      // Null workMode prints as `-`.
       expect(lines[2]).toContain('Backend Engineer');
       expect(lines[2]).toContain(LATEST_LI_RUN_AT.toISOString().slice(0, 10));
       expect(lines[2]).toMatch(/linkedin\s+-\s+/);
       expect(lines[3]).toContain('Legacy Java Developer');
+      expect(lines[3]).toContain(OLD_RUN_AT.toISOString().slice(0, 10));
       expect(stdout).not.toContain('Closed Position');
       expect(stdout).not.toContain('dup-1');
+    });
+
+    it('strips C0/C1 terminal control characters from every cell and normalizes NFD text to NFC', async () => {
+      await database.prisma.jobOffer.createMany({
+        data: [
+          {
+            id: 'offer-esc',
+            source: 'getonbrd',
+            externalId: 'esc-test',
+            url: 'https://www.getonbrd.com/jobs/esc\u001b]8;;https://evil.test\u0007',
+            title: '\u001b[31mInjected\tTitle\r\nLine\u001b[0m',
+            company: '\u009b2JBadCo',
+            workMode: 'remote',
+            firstSeenAt: hoursAgo(2),
+            lastSeenAt: hoursAgo(2),
+          },
+          {
+            id: 'offer-nfd',
+            source: 'getonbrd',
+            externalId: 'nfd-test',
+            url: 'https://www.getonbrd.com/jobs/nfd',
+            // NFD: `a` + combining acute accent (U+0301), length 9 in NFD vs 8 in NFC.
+            title: 'Pra\u0301ctica',
+            company: 'NormCo',
+            workMode: 'remote',
+            firstSeenAt: hoursAgo(3),
+            lastSeenAt: hoursAgo(3),
+          },
+        ],
+      });
+
+      const { exitCode, stdout } = await yajob(['list', '--limit', '2']);
+
+      expect(exitCode).toBe(0);
+      // No C0/C1 control characters anywhere in output except newline line separators.
+      expect(stdout.replaceAll('\n', '')).not.toMatch(/\p{Cc}/u);
+
+      const lines = stdout.trimEnd().split('\n');
+      expect(lines).toHaveLength(3);
+      expect(lines[1]).toContain('[31mInjected Title Line[0m');
+      expect(lines[1]).toContain('2JBadCo');
+      expect(lines[1]).toContain('https://www.getonbrd.com/jobs/esc]8;;https://evil.test');
+      // NFD title is normalized to NFC and aligns with the header's COMPANY column.
+      expect(lines[2]).toContain('Práctica');
+      expect(lines[2]).not.toContain('Pra\u0301ctica');
+      expect(lines[2]?.indexOf('NormCo')).toBe(lines[0]?.indexOf('COMPANY'));
     });
 
     it('includes duplicates and unpublished offers with --all', async () => {
@@ -257,7 +313,7 @@ describe('yajob list and yajob export (end to end)', () => {
       expect(comma.stdout).toContain('Legacy Java Developer');
     });
 
-    it('filters by --new using the most recent scrape run of each source', async () => {
+    it('filters by --new using the latest finished scrape run of each source and profile (ignoring later failed runs)', async () => {
       const { exitCode, stdout } = await yajob(['list', '--new']);
 
       expect(exitCode).toBe(0);
@@ -288,7 +344,7 @@ describe('yajob list and yajob export (end to end)', () => {
   });
 
   describe('yajob export', () => {
-    it('exports UTF-8 CSV with BOM, CRLF, formula guard and accents to stdout', async () => {
+    it('exports UTF-8 CSV with BOM, CRLF, formula guard (incl. leading whitespace) and accents to stdout', async () => {
       const { exitCode, stdout, stderr } = await yajob(['export', '--format', 'csv']);
 
       expect(exitCode).toBe(0);
@@ -301,7 +357,7 @@ describe('yajob list and yajob export (end to end)', () => {
       expect(lines[1]).toContain('offer-gob-new,Práctica Frontend React,Acme SpA,getonbrd,hybrid');
       expect(lines[1]).toContain('"Ñuñoa, Santiago, Chile"');
       expect(lines[1]).toContain('React; Ñuñoa; TypeScript');
-      expect(lines[2]).toContain("'=EvilCorp");
+      expect(lines[2]).toContain("' =EvilCorp");
     });
 
     it('writes a CSV file starting with UTF-8 BOM bytes EF BB BF and reports on stderr', async () => {
@@ -322,7 +378,7 @@ describe('yajob list and yajob export (end to end)', () => {
       expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
       const text = bytes.toString('utf8');
       expect(text).toContain('Práctica Frontend React');
-      expect(text).toContain("'=EvilCorp");
+      expect(text).toContain("' =EvilCorp");
     });
 
     it('exports pretty JSON without BOM and with ISO date strings', async () => {
@@ -360,7 +416,7 @@ describe('yajob list and yajob export (end to end)', () => {
           salaryMax: 1800,
           salaryCurrency: 'USD',
           salaryPeriod: 'month',
-          publishedAt: '2026-12-10T00:00:00.000Z',
+          publishedAt: '2026-11-15T00:00:00.000Z',
           firstSeenAt: LATEST_GOB_RUN_AT.toISOString(),
           lastSeenAt: LATEST_GOB_RUN_AT.toISOString(),
           url: 'https://www.getonbrd.com/jobs/practica-frontend',

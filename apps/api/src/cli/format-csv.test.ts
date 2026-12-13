@@ -3,10 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { formatCsv, formatCsvCell, UTF8_BOM } from './format-csv.js';
 
 describe('formatCsvCell', () => {
-  it('formats null and undefined as empty string and numbers as text', () => {
+  it('formats null and undefined as empty string and keeps numeric values unguarded', () => {
     expect(formatCsvCell(null)).toBe('');
     expect(formatCsvCell(undefined)).toBe('');
     expect(formatCsvCell(4500)).toBe('4500');
+    expect(formatCsvCell(-250)).toBe('-250');
     expect(formatCsvCell('plain')).toBe('plain');
   });
 
@@ -24,8 +25,17 @@ describe('formatCsvCell', () => {
     ['@SUM(1,2)', `"'@SUM(1,2)"`],
     ['\tcmd', "'\tcmd"],
     ['\rcmd', `"'` + '\rcmd"'],
-  ])('guards against formula injection for %j', (input, expected) => {
+    [' =HYPERLINK("http://evil")', `"' =HYPERLINK(""http://evil"")"`],
+    ['\u00a0+1', "'\u00a0+1"],
+    ['   -1+1', "'   -1+1"],
+    ['\n@SUM(A1)', `"'` + '\n@SUM(A1)"'],
+  ])('guards string cells against formula injection for %j', (input, expected) => {
     expect(formatCsvCell(input)).toBe(expected);
+  });
+
+  it('does not guard benign strings with leading whitespace', () => {
+    expect(formatCsvCell('  Senior Engineer')).toBe('  Senior Engineer');
+    expect(formatCsvCell('\u00a0Santiago')).toBe('\u00a0Santiago');
   });
 
   it('preserves accented Spanish text without escaping', () => {

@@ -216,7 +216,7 @@ export class ExportCommand extends CommandRunner {
 
   @Option({
     flags: '--new',
-    description: 'Only offers first seen in the most recent scrape run of their source',
+    description: 'Only offers first found by the latest finished scrape of each source and profile',
   })
   parseNew(): boolean {
     return true;

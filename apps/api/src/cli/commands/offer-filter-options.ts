@@ -26,8 +26,8 @@ const MAX_LIMIT = 2_147_483_647;
 export const OFFER_FILTER_HELP_FOOTER = `
 Notes:
   By default, cross-source duplicates and unpublished offers are hidden. Pass --all to include them.
-  --new shows only offers first seen in the most recent scrape run of their source
-  (firstSeenAt >= max(ScrapeRun.startedAt) per source; sources with no runs match nothing).`;
+  --new shows only offers first found by the latest finished scrape of each source and profile
+  (succeeded or partial runs; sources with no finished runs match nothing).`;
 
 /** Appends one raw CLI flag value onto an accumulated list (supports repeatable flags). */
 export function collectOption(value: string, previous: string[] = []): string[] {
