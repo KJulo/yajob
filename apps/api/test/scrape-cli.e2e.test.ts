@@ -93,6 +93,17 @@ describe('yajob scrape', () => {
     expect(result.exitCode).toBe(1);
     expect(result.stderr).toContain('--with-details and --no-details cannot be used together');
   });
+  it('prints the recheck note on a successful listing-only run', async () => {
+    await profile();
+    vi.spyOn(FakeJobProvider.prototype, 'fetchDetail').mockResolvedValue({ status: 'gone' });
+    expect((await cli('scrape', '--source', 'fake-beta')).exitCode).toBe(0);
+    await db.prisma.jobOffer.updateMany({ data: { unpublishedCheckedAt: new Date(0) } });
+    const result = await cli('scrape', '--source', 'fake-beta', '--no-details');
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toContain(
+      '1 previously-unpublished postings could not be rechecked; run without --no-details',
+    );
+  });
   it('selects profiles and rejects missing or ambiguous profiles', async () => {
     expect((await cli('scrape')).stderr).toContain('yajob profile add');
     const first = await profile();

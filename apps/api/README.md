@@ -67,8 +67,9 @@ profile id and still saves matches. LinkedIn detail is fetched by default: each 
 passes the listing pre-filter costs one detail request. Detail is cached using `detailFetchedAt`,
 and unpublished postings are rechecked at most every 24 hours. A rate limit or block stops detail
 requests for the rest of the run. Use `--no-details` to skip these requests; stored detail is still
-applied to filtering and confirmed gone postings stay unpublished. `--with-details` remains accepted
-for compatibility. The summary reports counts per source and in total.
+applied to filtering. Confirmed gone postings stay unpublished; after the cooldown they are skipped
+as unknown until detail can be rechecked, with a run note when rechecking is unavailable.
+`--with-details` remains accepted for compatibility. The summary reports counts per source and in total.
 `NEW` and `UPDATED` count every posting the run stored (including detailed postings rejected by the
 filters and newly gone ones), so they can exceed `MATCHED`. `DUPLICATES` counts matched postings of
 this run that duplicate another source's posting (hidden in views that hide duplicates), counted on
