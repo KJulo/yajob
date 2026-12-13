@@ -161,7 +161,9 @@ export class ProfileShowCommand extends CommandRunner {
     this.output.line(`Created:    ${row.createdAt.toISOString()}`);
     this.output.line(`Updated:    ${row.updatedAt.toISOString()}`);
     this.output.line();
-    this.output.line(`A scrape searches for ${String(keywords.length)} terms:`);
+    this.output.line(
+      `A scrape searches for ${String(keywords.length)} ${keywords.length === 1 ? 'term' : 'terms'}:`,
+    );
     for (const keyword of keywords) {
       this.output.line(`  ${keyword}`);
     }

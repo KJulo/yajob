@@ -38,14 +38,17 @@ async function yajob(...args: string[]): Promise<CliResult> {
 
 describe('yajob profile', () => {
   let db: TestDatabase;
+  let previousDatabaseUrl: string | undefined;
 
   beforeEach(async () => {
     db = await createTestDatabase();
+    previousDatabaseUrl = process.env.DATABASE_URL;
     process.env.DATABASE_URL = db.url;
   });
 
   afterEach(async () => {
-    process.env.DATABASE_URL = 'file::memory:';
+    if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousDatabaseUrl;
     await db.cleanup();
   });
 
@@ -130,7 +133,7 @@ describe('yajob profile', () => {
     expect(await yajob('profile', 'add', 'frontend', '-i', 'Vue')).toEqual({
       exitCode: 1,
       stdout: '',
-      stderr: 'yajob: A search profile named "frontend" already exists.\n',
+      stderr: 'yajob: A search profile named "Frontend" already exists.\n',
     });
   });
 

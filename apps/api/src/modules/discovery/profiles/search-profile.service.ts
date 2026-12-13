@@ -10,6 +10,7 @@ import { z } from 'zod';
 
 import { Prisma, PrismaService, type SearchProfile } from '../../../database/index.js';
 import {
+  buildSearchQuery,
   InvalidSearchProfileError,
   type ParsedSearchProfile,
   parseSearchProfile,
@@ -22,7 +23,7 @@ const MAX_KEYWORD_LENGTH = 100;
 const keyword = z
   .string()
   .trim()
-  .min(1, 'A keyword cannot be empty.')
+  .min(1, { error: 'A keyword cannot be empty.', abort: true })
   // The keyword engine ignores punctuation; a keyword made only of it would match nothing.
   .refine((word) => normalizeKeywords(word) !== '', {
     error: (issue) => `Keyword "${String(issue.input)}" has no letters or digits.`,
@@ -112,6 +113,15 @@ export class SearchProfileValidationError extends Error {
   }
 }
 
+/** `ref` is the id of one profile and the name of another. */
+export class AmbiguousSearchProfileError extends Error {
+  override readonly name = 'AmbiguousSearchProfileError';
+
+  constructor(readonly ref: string) {
+    super(`"${ref}" is the id of one search profile and the name of another; rename one of them.`);
+  }
+}
+
 /** Another profile already has this name (names are compared ignoring case). */
 export class SearchProfileNameTakenError extends Error {
   override readonly name = 'SearchProfileNameTakenError';
@@ -142,8 +152,15 @@ export class SearchProfileService {
     const data = parsed.data;
     try {
       const row = await this.prisma.$transaction(async (tx) => {
-        if ((await findByNameIgnoringCase(tx, data.name)) !== null) {
-          throw new SearchProfileNameTakenError(data.name);
+        const taken = await findByNameIgnoringCase(tx, data.name);
+        if (taken !== null) {
+          throw new SearchProfileNameTakenError(taken.name);
+        }
+        // A name equal to another profile's id would make that id ambiguous.
+        if ((await tx.searchProfile.findUnique({ where: { id: data.name } })) !== null) {
+          throw new SearchProfileValidationError([
+            `"${data.name}" is the id of another search profile; choose another name.`,
+          ]);
         }
         return tx.searchProfile.create({ data });
       });
@@ -169,7 +186,10 @@ export class SearchProfileService {
     );
     return rows.map((row) => {
       try {
-        return { ok: true, profile: parseSearchProfile(row), row };
+        const profile = parseSearchProfile(row);
+        // Same check as a scrape: the include keywords must give at least one search term.
+        buildSearchQuery(profile);
+        return { ok: true, profile, row };
       } catch (error) {
         if (error instanceof InvalidSearchProfileError) {
           return { ok: false, id: row.id, name: row.name, error };
@@ -212,8 +232,8 @@ export class SearchProfileService {
 }
 
 /**
- * The profile identified by `ref` (an id wins, so a name that looks like an id cannot hide
- * another profile) or named `ref` ignoring case.
+ * The profile identified by `ref` or named `ref` ignoring case. New names cannot equal an existing
+ * id, but older rows could; a ref that is one profile's id and another's name is refused.
  */
 async function findByRef(
   prisma: Pick<Prisma.TransactionClient, 'searchProfile'>,
@@ -221,10 +241,12 @@ async function findByRef(
 ): Promise<SearchProfile | null> {
   const wanted = ref.trim();
   if (wanted === '') return null;
-  return (
-    (await prisma.searchProfile.findUnique({ where: { id: wanted } })) ??
-    (await findByNameIgnoringCase(prisma, wanted))
-  );
+  const byId = await prisma.searchProfile.findUnique({ where: { id: wanted } });
+  const byName = await findByNameIgnoringCase(prisma, wanted);
+  if (byId !== null && byName !== null && byId.id !== byName.id) {
+    throw new AmbiguousSearchProfileError(wanted);
+  }
+  return byId ?? byName;
 }
 
 /** Accepted work modes for profile input, in their stored spelling. */
@@ -234,10 +256,11 @@ function foldCase(text: string): string {
   return text.toLocaleLowerCase('en-US');
 }
 
+/** Keeps the first of the keywords the keyword engine reads as the same (case, accents, punctuation). */
 function uniqueIgnoringCase(words: readonly string[]): string[] {
   const seen = new Set<string>();
   return words.filter((word) => {
-    const key = foldCase(word);
+    const key = normalizeKeywords(word);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

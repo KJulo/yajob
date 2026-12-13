@@ -4,6 +4,7 @@ import { createTestDatabase, type TestDatabase } from '../../../../test/database
 import type { PrismaService } from '../../../database/index.js';
 import { SearchProfileNotFoundError } from '../scrape/search-profile.js';
 import {
+  AmbiguousSearchProfileError,
   SearchProfileNameTakenError,
   SearchProfileService,
   SearchProfileValidationError,
@@ -55,6 +56,16 @@ describe('SearchProfileService', () => {
       expect(profile.excludeKeywords).toEqual(['Internship', 'Práctica', 'Senior', 'Java']);
     });
 
+    it('keeps one of the keywords the keyword engine reads as the same', async () => {
+      const profile = await profiles.create({
+        name: 'Folded',
+        includeKeywords: ['Front-end', 'front end', 'FRONT END'],
+        excludeKeywords: ['Práctica', 'Practica', 'práctica.'],
+      });
+      expect(profile.includeKeywords).toEqual(['Front-end']);
+      expect(profile.excludeKeywords).toEqual(['Práctica']);
+    });
+
     it('defaults to no excludes, any location and any work mode', async () => {
       const profile = await profiles.create({ name: 'Any', includeKeywords: ['Go'] });
       expect(profile).toMatchObject({ excludeKeywords: [], location: null, workModes: [] });
@@ -67,7 +78,7 @@ describe('SearchProfileService', () => {
       [{ name: ' ', includeKeywords: ['Go'] }, /name cannot be empty/],
       [{ name: 'x'.repeat(81), includeKeywords: ['Go'] }, /longer than 80/],
       [{ name: 'No keywords', includeKeywords: [] }, /at least one include keyword/],
-      [{ name: 'Blank keyword', includeKeywords: ['  '] }, /keyword cannot be empty/],
+      [{ name: 'Blank keyword', includeKeywords: ['  '] }, /^A keyword cannot be empty\.$/],
       [
         { name: 'Long keyword', includeKeywords: ['Go', 'y'.repeat(101)] },
         /Keyword "y{30}…" is longer than 100 characters/,
@@ -112,7 +123,8 @@ describe('SearchProfileService', () => {
       await expect(profiles.create({ name: 'FRONTEND', includeKeywords: ['Vue'] })).rejects.toThrow(
         SearchProfileNameTakenError,
       );
-      await expect(profiles.create({ name: 'Frontend', includeKeywords: ['Vue'] })).rejects.toThrow(
+      // The error names the existing profile, not the attempted spelling.
+      await expect(profiles.create({ name: 'frontEND', includeKeywords: ['Vue'] })).rejects.toThrow(
         'A search profile named "Frontend" already exists.',
       );
       expect(await db.prisma.searchProfile.count()).toBe(1);
@@ -130,13 +142,23 @@ describe('SearchProfileService', () => {
       await expect(profiles.find('  ')).rejects.toThrow(SearchProfileNotFoundError);
     });
 
-    it('prefers an id over a profile named like it', async () => {
+    it('refuses a name equal to another profile id', async () => {
       const first = await profiles.create({ name: 'First', includeKeywords: ['React'] });
-      const impostor = await profiles.create({ name: first.id, includeKeywords: ['Vue'] });
+      await expect(profiles.create({ name: first.id, includeKeywords: ['Vue'] })).rejects.toThrow(
+        `"${first.id}" is the id of another search profile; choose another name.`,
+      );
+    });
 
-      expect((await profiles.find(first.id)).id).toBe(first.id);
-      expect((await profiles.remove(first.id)).id).toBe(first.id);
-      expect((await profiles.find(first.id)).id).toBe(impostor.id);
+    it('refuses a ref that is one profile id and another profile name', async () => {
+      const first = await profiles.create({ name: 'First', includeKeywords: ['React'] });
+      // Only older rows can be like this: create() refuses such a name.
+      await db.prisma.searchProfile.create({
+        data: { name: first.id, includeKeywords: ['Vue'], excludeKeywords: [], workModes: [] },
+      });
+
+      await expect(profiles.find(first.id)).rejects.toThrow(AmbiguousSearchProfileError);
+      await expect(profiles.remove(first.id)).rejects.toThrow(AmbiguousSearchProfileError);
+      expect(await db.prisma.searchProfile.count()).toBe(2);
     });
   });
 
@@ -147,6 +169,10 @@ describe('SearchProfileService', () => {
       await db.prisma.searchProfile.create({
         data: { name: 'Broken', includeKeywords: 'react', excludeKeywords: [], workModes: [] },
       });
+      // Parses, but gives no search term: a scrape would refuse it too.
+      await db.prisma.searchProfile.create({
+        data: { name: 'Empty', includeKeywords: ['-'], excludeKeywords: [], workModes: [] },
+      });
 
       const entries = await profiles.list();
 
@@ -155,6 +181,7 @@ describe('SearchProfileService', () => {
       ).toEqual([
         ['alpha', true],
         ['Broken', false],
+        ['Empty', false],
         ['Zeta', true],
       ]);
     });
