@@ -38,6 +38,7 @@ const PEER_ORDER_BY: Prisma.JobOfferOrderByWithRelationInput[] = [
 const MAX_TRANSACTION_ATTEMPTS = 6;
 const RETRY_BASE_DELAY_MS = 10;
 const RETRY_MAX_DELAY_MS = 200;
+const MAX_CONSECUTIVE_REPAIR_FAILURES = 3;
 
 const RETRYABLE_PRISMA_CODES = new Set([
   // SQLite busy / lock-upgrade conflict mapped by `@prisma/adapter-better-sqlite3` ("Operation has timed out").
@@ -260,6 +261,7 @@ export class JobOfferStore {
     const fingerprints = candidates.flatMap(({ fingerprint }) =>
       fingerprint === null ? [] : [fingerprint],
     );
+    let consecutiveFailures = 0;
     for (let offset = 0; offset < fingerprints.length; offset += 500) {
       if (signal?.aborted) break;
       const liveGroups = await this.prisma.jobOffer.findMany({
@@ -276,10 +278,18 @@ export class JobOfferStore {
         try {
           await this.reconcileGroup(fingerprint);
           counts.repaired++;
+          consecutiveFailures = 0;
         } catch (error) {
-          if (signal?.aborted) break;
           counts.failed++;
+          consecutiveFailures++;
           this.logger.warn(`Could not repair duplicate group ${fingerprint}: ${String(error)}`);
+          if (signal?.aborted) break;
+          if (consecutiveFailures >= MAX_CONSECUTIVE_REPAIR_FAILURES) {
+            this.logger.warn(
+              `Stopping duplicate group repair after ${String(consecutiveFailures)} consecutive failures`,
+            );
+            return counts;
+          }
         }
       }
     }

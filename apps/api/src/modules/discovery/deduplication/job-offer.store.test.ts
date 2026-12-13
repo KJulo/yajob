@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { type FullJob, jobSource, type NormalizedJob, type SearchQuery } from '@yajob/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -562,6 +563,54 @@ describe('JobOfferStore', () => {
       first.mockRestore();
       find.mockRestore();
       reconcile.mockRestore();
+    });
+
+    it('stops after three consecutive failures, resetting the streak after success', async () => {
+      const fingerprints = Array.from({ length: 6 }, (_, i) => ({ fingerprint: String(i) }));
+      const prisma = moduleRef.get(PrismaService);
+      const first = vi
+        .spyOn(prisma.jobOffer, 'findFirst')
+        .mockResolvedValueOnce({ id: 'x' } as never);
+      const find = vi
+        .spyOn(prisma.jobOffer, 'findMany')
+        .mockResolvedValueOnce(fingerprints as never)
+        .mockResolvedValueOnce(fingerprints as never);
+      const reconcile = vi
+        .spyOn(store, 'reconcileGroup')
+        .mockRejectedValueOnce(new Error('busy'))
+        .mockResolvedValueOnce()
+        .mockRejectedValue(new Error('busy'));
+      const warn = vi.spyOn(Logger.prototype, 'warn');
+      expect(await store.repairUnpublishedRoots()).toEqual({ repaired: 1, failed: 4 });
+      expect(reconcile).toHaveBeenCalledTimes(5);
+      expect(warn).toHaveBeenCalledTimes(5);
+      expect(warn).toHaveBeenLastCalledWith(expect.stringContaining('3 consecutive failures'));
+      first.mockRestore();
+      find.mockRestore();
+      reconcile.mockRestore();
+      warn.mockRestore();
+    });
+
+    it('counts and logs a failure even when the reconcile aborts the signal', async () => {
+      const root = await store.upsert(fakeJob('getonbrd', { externalId: 'root' }), T1);
+      await store.upsert(fakeJob('linkedin', { externalId: 'live' }), T2);
+      await database.prisma.jobOffer.update({
+        where: { id: root.jobOffer.id },
+        data: { unpublishedAt: T3 },
+      });
+      const controller = new AbortController();
+      const reconcile = vi.spyOn(store, 'reconcileGroup').mockImplementation(() => {
+        controller.abort();
+        return Promise.reject(new Error('busy'));
+      });
+      const warn = vi.spyOn(Logger.prototype, 'warn');
+      expect(await store.repairUnpublishedRoots(controller.signal)).toEqual({
+        repaired: 0,
+        failed: 1,
+      });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(String(root.jobOffer.fingerprint)));
+      reconcile.mockRestore();
+      warn.mockRestore();
     });
 
     it('stops repairing between fingerprint groups when aborted', async () => {

@@ -135,7 +135,8 @@ const MAX_ERROR_MESSAGE_LENGTH = 2000;
 @Injectable()
 export class ScrapeRunService {
   private readonly logger = new Logger(ScrapeRunService.name);
-  private repairStarted = false;
+  private repairDone = false;
+  private repairInFlight: Promise<void> | undefined;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -219,15 +220,23 @@ export class ScrapeRunService {
     const signal = options.signal ?? new AbortController().signal;
     options.onStart?.(query, profile, matchesSaved);
 
-    if (!signal.aborted && !this.repairStarted) {
-      this.repairStarted = true;
-      try {
-        const { repaired } = await this.jobOffers.repairUnpublishedRoots(signal);
-        if (repaired > 0)
-          this.logger.log(`Repaired ${String(repaired)} duplicate groups with unpublished roots`);
-      } catch (error) {
-        this.logger.warn(`Could not repair duplicate groups: ${messageOf(error)}`);
-      }
+    if (!signal.aborted && !this.repairDone) {
+      this.repairInFlight ??= this.jobOffers
+        .repairUnpublishedRoots(signal)
+        .then(({ repaired, failed }) => {
+          if (repaired > 0 || failed > 0)
+            this.logger.log(
+              `Repaired ${String(repaired)} duplicate groups with unpublished roots, ${String(failed)} failed`,
+            );
+          if (failed === 0 && !signal.aborted) this.repairDone = true;
+        })
+        .catch((error: unknown) => {
+          this.logger.warn(`Could not repair duplicate groups: ${messageOf(error)}`);
+        })
+        .finally(() => {
+          this.repairInFlight = undefined;
+        });
+      await this.repairInFlight;
     }
 
     const results: SourceRunResult[] = [];
