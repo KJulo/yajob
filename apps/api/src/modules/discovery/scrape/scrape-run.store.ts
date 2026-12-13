@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { KeywordMatchResult } from '@yajob/shared';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readlinkSync } from 'node:fs';
 import { hostname } from 'node:os';
 
 import { PrismaService, type ScrapeRunStatus } from '../../../database/index.js';
@@ -10,23 +10,38 @@ const STALE_RUN_AGE_MS = 12 * 60 * 60 * 1000;
 const DEAD_OWNER_MESSAGE = 'Scrape owner process no longer exists';
 const EXPIRED_RUN_MESSAGE = 'Scrape run exceeded the 12-hour recovery limit';
 
-// Linux start ticks are stable for a process and, with the boot id, distinguish PID reuse.
+// Linux start ticks, boot id, and PID namespace distinguish PID reuse within one namespace.
 function processIdentity(pid: number): string | null {
   try {
     const stat = readFileSync(`/proc/${String(pid)}/stat`, 'utf8');
     const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
     const start = fields[19];
     if (start === undefined) return null;
-    return `${readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()}:${start}`;
+    const bootId = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+    const pidNs = readlinkSync('/proc/self/ns/pid').trim();
+    return `${bootId}:${pidNs}:${start}`;
   } catch {
     return null;
   }
+}
+
+interface ParsedIdentity {
+  readonly bootId: string;
+  readonly pidNs: string;
+  readonly start: string;
+}
+
+function parseIdentity(value: string): ParsedIdentity | null {
+  const match = /^([0-9a-f-]{36}):(pid:\[[0-9]+\]):([0-9]+)$/i.exec(value);
+  if (match?.[1] === undefined || match[2] === undefined || match[3] === undefined) return null;
+  return { bootId: match[1], pidNs: match[2], start: match[3] };
 }
 
 const localHostname = hostname();
 const fallbackKey = Symbol.for('yajob.scrapeRun.processIdentity');
 const shared = globalThis as unknown as Record<symbol, string | undefined>;
 const identity = processIdentity(process.pid) ?? (shared[fallbackKey] ??= `local:${randomUUID()}`);
+const ownIdentity = parseIdentity(identity);
 // Keep legacy hostname-only rows readable without a schema migration.
 const owner = `${localHostname}\n${identity}`;
 
@@ -105,7 +120,11 @@ export class ScrapeRunStore {
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await failRunning();
+      try {
+        await failRunning();
+      } catch {
+        // Still wait for pending starts and retry; a second failure will propagate.
+      }
       const pending = [...this.pendingStarts];
       const settled = await Promise.race([
         Promise.allSettled(pending).then(() => true),
@@ -162,15 +181,20 @@ export class ScrapeRunStore {
         continue;
       if (run.ownerPid === null || run.ownerPid <= 0) continue;
       const storedIdentity = run.ownerHostname.slice(localHostname.length + 1);
-      const stored = /^([0-9a-f-]{36}):([0-9]+)$/i.exec(storedIdentity);
-      const own = /^([0-9a-f-]{36}):([0-9]+)$/i.exec(identity);
-      let dead = Boolean(stored && own && stored[1] !== own[1]);
+      const stored = parseIdentity(storedIdentity);
+      const sameNamespace =
+        stored !== null && ownIdentity !== null && stored.pidNs === ownIdentity.pidNs;
+      let dead = sameNamespace && stored.bootId !== ownIdentity.bootId;
       if (!dead) {
         try {
           process.kill(run.ownerPid, 0);
-          const current = stored && own ? processIdentity(run.ownerPid) : null;
+          const current = sameNamespace ? parseIdentity(processIdentity(run.ownerPid) ?? '') : null;
           dead =
-            current !== null && current.split(':')[0] === own?.[1] && storedIdentity !== current;
+            sameNamespace &&
+            current !== null &&
+            current.pidNs === ownIdentity.pidNs &&
+            current.bootId === ownIdentity.bootId &&
+            stored.start !== current.start;
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code === 'EPERM') continue;
           if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {

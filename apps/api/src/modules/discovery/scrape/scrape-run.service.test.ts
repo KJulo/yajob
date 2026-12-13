@@ -233,13 +233,6 @@ describe('ScrapeRunService', () => {
     const legacy = await prisma.scrapeRun.create({
       data: { source: 'legacy', ownerPid: process.pid, ownerHostname: hostname() },
     });
-    const otherBoot = await prisma.scrapeRun.create({
-      data: {
-        source: 'other-boot',
-        ownerPid: process.pid,
-        ownerHostname: `${hostname()}\n00000000-0000-0000-0000-000000000000:1`,
-      },
-    });
     const fallback = await prisma.scrapeRun.create({
       data: {
         source: 'fallback',
@@ -248,7 +241,29 @@ describe('ScrapeRunService', () => {
       },
     });
     const firstRun = await prisma.scrapeRun.findUniqueOrThrow({ where: { id: first } });
-    const parts = /^(.+\n[0-9a-f-]{36}:)([0-9]+)$/i.exec(firstRun.ownerHostname ?? '');
+    const parts = /^(.+\n)([0-9a-f-]{36}):(pid:\[[0-9]+\]):([0-9]+)$/i.exec(
+      firstRun.ownerHostname ?? '',
+    );
+    const otherBoot =
+      parts === null
+        ? null
+        : await prisma.scrapeRun.create({
+            data: {
+              source: 'other-boot',
+              ownerPid: process.pid,
+              ownerHostname: `${parts[1] ?? ''}00000000-0000-0000-0000-000000000000:${parts[3] ?? ''}:1`,
+            },
+          });
+    const otherNamespace =
+      parts === null
+        ? null
+        : await prisma.scrapeRun.create({
+            data: {
+              source: 'other-namespace',
+              ownerPid: process.pid,
+              ownerHostname: `${parts[1] ?? ''}${parts[2] ?? ''}:pid:[0]:${String(BigInt(parts[4] ?? '0') + 1n)}`,
+            },
+          });
     const oldIdentity =
       parts === null
         ? null
@@ -256,7 +271,7 @@ describe('ScrapeRunService', () => {
             data: {
               source: 'old-identity',
               ownerPid: process.pid,
-              ownerHostname: `${parts[1] ?? ''}${String(BigInt(parts[2] ?? '0') + 1n)}`,
+              ownerHostname: `${parts[1] ?? ''}${parts[2] ?? ''}:${parts[3] ?? ''}:${String(BigInt(parts[4] ?? '0') + 1n)}`,
             },
           });
     await store.failInterrupted();
@@ -278,9 +293,14 @@ describe('ScrapeRunService', () => {
         'running',
       );
     }
-    expect((await prisma.scrapeRun.findUniqueOrThrow({ where: { id: otherBoot.id } })).status).toBe(
-      parts === null ? 'running' : 'failed',
-    );
+    if (otherNamespace !== null)
+      expect(
+        (await prisma.scrapeRun.findUniqueOrThrow({ where: { id: otherNamespace.id } })).status,
+      ).toBe('running');
+    if (otherBoot !== null)
+      expect(
+        (await prisma.scrapeRun.findUniqueOrThrow({ where: { id: otherBoot.id } })).status,
+      ).toBe('failed');
     if (oldIdentity !== null)
       expect(
         (await prisma.scrapeRun.findUniqueOrThrow({ where: { id: oldIdentity.id } })).status,
@@ -379,6 +399,39 @@ describe('ScrapeRunService', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('retries forced cleanup after an initial failure and rethrows only if both fail', async () => {
+    let resolveStart: (value: { id: string }) => void = () => undefined;
+    const start = new Promise<{ id: string }>((resolve) => {
+      resolveStart = resolve;
+    });
+    const updateMany = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('busy'))
+      .mockResolvedValueOnce({ count: 1 });
+    const store = new ScrapeRunStore({
+      scrapeRun: { create: () => start, updateMany },
+    } as unknown as PrismaService);
+    const starting = store.start('test', null, new Date());
+    const cleanup = store.failInterrupted();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(updateMany).toHaveBeenCalledOnce();
+    resolveStart({ id: 'run' });
+    await starting;
+    await expect(cleanup).resolves.toBeUndefined();
+    expect(updateMany).toHaveBeenCalledTimes(2);
+
+    const failing = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('busy-1'))
+      .mockRejectedValueOnce(new Error('busy-2'));
+    const store2 = new ScrapeRunStore({
+      scrapeRun: { create: () => Promise.resolve({ id: 'run' }), updateMany: failing },
+    } as unknown as PrismaService);
+    await expect(store2.failInterrupted()).rejects.toThrow('busy-2');
+    expect(failing).toHaveBeenCalledTimes(2);
   });
 
   it('runs every enabled source when none are named', async () => {
