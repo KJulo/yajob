@@ -247,13 +247,18 @@ describe('scrape options', () => {
       });
       expect(listing.runs[0]).toMatchObject({
         gone: 0,
+        unrecheckedUnpublished: 1,
         matched: 0,
         updated: 0,
         status: 'succeeded',
+        errorMessage: null,
+        note: '1 previously-unpublished posting could not be rechecked; detail fetching is disabled.',
       });
-      expect(listing.runs[0]?.errorMessage).toContain(
-        '1 previously-unpublished postings could not be rechecked; run without --no-details',
-      );
+      const listingRunId = listing.runs[0]?.runId;
+      if (listingRunId == null) throw new Error('Expected runId');
+      expect(
+        (await db.prisma.scrapeRun.findUniqueOrThrow({ where: { id: listingRunId } })).errorMessage,
+      ).toBeNull();
       expect(
         (await db.prisma.jobOffer.findUniqueOrThrow({ where: { id: gone.id } })).unpublishedAt,
       ).not.toBeNull();

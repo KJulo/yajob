@@ -106,10 +106,12 @@ describe('yajob scrape', () => {
     const result = await cli('scrape', '--source', 'fake-beta', '--no-details');
     expect(result.exitCode).toBe(0);
     expect(result.stderr).toContain(
-      '1 previously-unpublished postings could not be rechecked; run without --no-details',
+      'fake-beta: 1 previously-unpublished posting could not be rechecked; detail fetching is disabled. Run without --no-details to recheck.',
     );
     expect((await db.prisma.jobOffer.findFirstOrThrow()).unpublishedAt).not.toBeNull();
     expect(await db.prisma.jobOfferMatch.count()).toBe(0);
+    const runs = await db.prisma.scrapeRun.findMany({ orderBy: { startedAt: 'asc' } });
+    expect(runs[1]).toMatchObject({ status: 'succeeded', errorMessage: null });
   });
   it('applies stored detail when --no-details skips requests', async () => {
     const savedProfile = await profile();

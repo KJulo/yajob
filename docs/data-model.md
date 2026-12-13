@@ -145,13 +145,17 @@ re-check can also pick rows whose detail is old.
 `ScrapeRunService` (YAJ-16) writes one `ScrapeRun` per source per profile run: it opens the row as
 `running` and closes it with `finishedAt` and the metrics. `found` counts every posting the source
 returned, before filtering; `inserted` and `updated` count stored postings, including rejected
-cached details and newly gone postings; `gone` counts confirmed or known removals, including unpublished postings skipped when detail
-requests have stopped;
-`errors` counts failed postings (invalid data, a failed detail fetch or write) plus one for
-a search that stopped on an error. `status` is `succeeded` for a complete search without errors,
+cached details and newly gone postings; `gone` counts removals confirmed on this run and previously
+unpublished postings still within their 24-hour cooldown (previously unpublished postings past
+cooldown skipped when detail requests are disabled or stopped are left unknown rather than counted
+in `gone`); `errors` counts failed postings (invalid data, a failed detail fetch or write) plus one
+for a search that stopped on an error. `status` is `succeeded` for a complete search without errors,
 `failed` when the search failed before returning anything, and `partial` otherwise (cut short,
-including by the provider's request budget, or with some errors). `errorMessage` summarizes the
-first few problems. Accepted postings receive a `JobOfferMatch` for the profile, with the keyword
+including by the provider's request budget, or with some errors). `errorMessage` is `null` on
+`succeeded` runs and summarizes the first few problems or early stops on `partial`/`failed` runs
+(including a count of unrechecked unpublished postings when detail requests stopped after a rate
+limit or block; runs with detail fetching disabled report unrechecked postings via an unpersisted
+run note instead). Accepted postings receive a `JobOfferMatch` for the profile, with the keyword
 engine's `matchedKeywords` and `relevanceScore`. `ScrapeRun.searchProfileId` is `null` for a deleted
 profile or a run with overrides that change what the profile matches; such runs do not count for
 `--new`.
