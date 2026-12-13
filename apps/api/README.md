@@ -52,7 +52,7 @@ profile needs at least one include keyword, and a keyword cannot be both include
 ```sh
 pnpm yajob scrape --profile Frontend --source getonbrd
 pnpm yajob scrape --profile Frontend --source linkedin,getonbrd --keywords "fullstack,frontend" \
-  --location Chile --remote --since 24h --with-details
+  --location Chile --remote --since 24h
 ```
 
 With one saved profile it is selected automatically; with several, choose one with `--profile`.
@@ -63,9 +63,12 @@ whole number of days round up with a notice (for example `36h` becomes 2 days).
 Overriding keywords, location or work mode to values that differ from the profile stores offers but
 does not save matches to the profile and records the run with `searchProfileId: null` (so it does
 not count for `yajob list --new`); `--since` alone (or overrides matching the profile) keeps the
-profile id and still saves matches. Without `--with-details`, two-phase listings do not fetch new detail (so gone
-postings are not newly detected), but any previously stored detail is still applied to filtering
-and confirmed gone postings stay unpublished. The summary reports counts per source and in total.
+profile id and still saves matches. LinkedIn detail is fetched by default: each new posting that
+passes the listing pre-filter costs one detail request. Detail is cached using `detailFetchedAt`,
+and unpublished postings are rechecked at most every 24 hours. A rate limit or block stops detail
+requests for the rest of the run. Use `--no-details` to skip these requests; stored detail is still
+applied to filtering and confirmed gone postings stay unpublished. `--with-details` remains accepted
+for compatibility. The summary reports counts per source and in total.
 `NEW` and `UPDATED` count every posting the run stored (including detailed postings rejected by the
 filters and newly gone ones), so they can exceed `MATCHED`. `DUPLICATES` counts matched postings of
 this run that duplicate another source's posting (hidden in views that hide duplicates), counted on

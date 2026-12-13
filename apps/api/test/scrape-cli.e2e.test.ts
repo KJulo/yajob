@@ -77,6 +77,22 @@ describe('yajob scrape', () => {
     expect(await db.prisma.jobOffer.count({ where: { duplicateOfId: { not: null } } })).toBe(1);
     expect(await db.prisma.jobOfferMatch.count()).toBe(2);
   });
+  it.each([[[]], [['--with-details']]])('fetches detail with flags %j', async (flags) => {
+    await profile();
+    const detail = vi.spyOn(FakeJobProvider.prototype, 'fetchDetail');
+    const result = await cli('scrape', '--source', 'fake-beta', ...flags);
+    expect(result.exitCode).toBe(0);
+    expect(detail).toHaveBeenCalledOnce();
+    expect((await db.prisma.jobOffer.findFirstOrThrow()).detailFetchedAt).not.toBeNull();
+  });
+  it.each([
+    ['--with-details', '--no-details'],
+    ['--no-details', '--with-details'],
+  ])('rejects conflicting detail flags %s %s', async (...flags) => {
+    const result = await cli('scrape', ...flags);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('--with-details and --no-details cannot be used together');
+  });
   it('selects profiles and rejects missing or ambiguous profiles', async () => {
     expect((await cli('scrape')).stderr).toContain('yajob profile add');
     const first = await profile();
@@ -108,6 +124,7 @@ describe('yajob scrape', () => {
       'Chile',
       '--since',
       '24h',
+      '--no-details',
     );
     expect(result.exitCode).toBe(0);
     expect(search.mock.calls[0]?.[0]).toMatchObject({
