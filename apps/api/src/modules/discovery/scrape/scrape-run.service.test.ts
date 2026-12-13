@@ -233,6 +233,32 @@ describe('ScrapeRunService', () => {
     const legacy = await prisma.scrapeRun.create({
       data: { source: 'legacy', ownerPid: process.pid, ownerHostname: hostname() },
     });
+    const otherBoot = await prisma.scrapeRun.create({
+      data: {
+        source: 'other-boot',
+        ownerPid: process.pid,
+        ownerHostname: `${hostname()}\n00000000-0000-0000-0000-000000000000:1`,
+      },
+    });
+    const fallback = await prisma.scrapeRun.create({
+      data: {
+        source: 'fallback',
+        ownerPid: process.pid,
+        ownerHostname: `${hostname()}\nlocal:other`,
+      },
+    });
+    const firstRun = await prisma.scrapeRun.findUniqueOrThrow({ where: { id: first } });
+    const parts = /^(.+\n[0-9a-f-]{36}:)([0-9]+)$/i.exec(firstRun.ownerHostname ?? '');
+    const oldIdentity =
+      parts === null
+        ? null
+        : await prisma.scrapeRun.create({
+            data: {
+              source: 'old-identity',
+              ownerPid: process.pid,
+              ownerHostname: `${parts[1] ?? ''}${String(BigInt(parts[2] ?? '0') + 1n)}`,
+            },
+          });
     await store.failInterrupted();
     for (const id of [first, second]) {
       expect(await prisma.scrapeRun.findUniqueOrThrow({ where: { id } })).toMatchObject({
@@ -247,12 +273,15 @@ describe('ScrapeRunService', () => {
       'running',
     );
     await store.recoverStale();
-    expect((await prisma.scrapeRun.findUniqueOrThrow({ where: { id: reused.id } })).status).toBe(
-      'failed',
-    );
-    expect((await prisma.scrapeRun.findUniqueOrThrow({ where: { id: legacy.id } })).status).toBe(
-      'failed',
-    );
+    for (const run of [reused, legacy, otherBoot, fallback]) {
+      expect((await prisma.scrapeRun.findUniqueOrThrow({ where: { id: run.id } })).status).toBe(
+        'running',
+      );
+    }
+    if (oldIdentity !== null)
+      expect(
+        (await prisma.scrapeRun.findUniqueOrThrow({ where: { id: oldIdentity.id } })).status,
+      ).toBe('failed');
   });
 
   it('does not recover a differently cased hostname matched by SQLite LIKE', async () => {
@@ -317,20 +346,33 @@ describe('ScrapeRunService', () => {
     await starting;
     await cleanup;
     expect(updateMany).toHaveBeenCalledTimes(2);
+    await expect(store.start('after', null, new Date())).resolves.toBe('run');
   });
 
   it('bounds the wait for a stuck start and still retries cleanup', async () => {
     vi.useFakeTimers();
     try {
       const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+      let resolveStart: (value: { id: string }) => void = () => undefined;
+      const start = new Promise<{ id: string }>((resolve) => {
+        resolveStart = resolve;
+      });
       const store = new ScrapeRunStore({
-        scrapeRun: { create: () => new Promise(() => undefined), updateMany },
+        scrapeRun: { create: () => start, updateMany },
       } as unknown as PrismaService);
-      void store.start('test', null, new Date());
+      const starting = store.start('test', null, new Date());
       const cleanup = store.failInterrupted();
-      await vi.advanceTimersByTimeAsync(500);
+      await vi.advanceTimersByTimeAsync(300);
       await cleanup;
       expect(updateMany).toHaveBeenCalledTimes(2);
+      resolveStart({ id: 'late-run' });
+      await starting;
+      await vi.waitFor(() => {
+        expect(updateMany).toHaveBeenCalledTimes(3);
+      });
+      expect(updateMany.mock.calls[2]?.[0]).toMatchObject({
+        where: { id: 'late-run', status: 'running' },
+      });
     } finally {
       vi.useRealTimers();
     }

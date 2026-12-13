@@ -24,7 +24,9 @@ function processIdentity(pid: number): string | null {
 }
 
 const localHostname = hostname();
-const identity = processIdentity(process.pid) ?? `local:${randomUUID()}`;
+const fallbackKey = Symbol.for('yajob.scrapeRun.processIdentity');
+const shared = globalThis as unknown as Record<symbol, string | undefined>;
+const identity = processIdentity(process.pid) ?? (shared[fallbackKey] ??= `local:${randomUUID()}`);
 // Keep legacy hostname-only rows readable without a schema migration.
 const owner = `${localHostname}\n${identity}`;
 
@@ -43,24 +45,26 @@ export interface ScrapeRunMetrics {
 @Injectable()
 export class ScrapeRunStore {
   private readonly logger = new Logger(ScrapeRunStore.name);
-  private readonly pendingStarts = new Set<Promise<unknown>>();
+  private readonly pendingStarts = new Set<Promise<{ id: string }>>();
   private interrupted = false;
   constructor(private readonly prisma: PrismaService) {}
 
   /** Opens a `running` run of one source (`searchProfileId` is `null` when overrides change what the profile matches). Resolves its id. */
   async start(source: string, searchProfileId: string | null, startedAt: Date): Promise<string> {
     if (this.interrupted) throw new Error('Cannot start a run during forced cleanup');
-    const pending = this.prisma.scrapeRun.create({
-      data: {
-        source,
-        searchProfileId,
-        status: 'running',
-        startedAt,
-        ownerPid: process.pid,
-        ownerHostname: owner,
-      },
-      select: { id: true },
-    });
+    const pending = this.prisma.scrapeRun
+      .create({
+        data: {
+          source,
+          searchProfileId,
+          status: 'running',
+          startedAt,
+          ownerPid: process.pid,
+          ownerHostname: owner,
+        },
+        select: { id: true },
+      })
+      .then((run) => run);
     this.pendingStarts.add(pending);
     try {
       return (await pending).id;
@@ -97,19 +101,40 @@ export class ScrapeRunStore {
         },
       });
     };
-    await failRunning();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await Promise.race([
-        Promise.allSettled([...this.pendingStarts]),
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, 500);
+      await failRunning();
+      const pending = [...this.pendingStarts];
+      const settled = await Promise.race([
+        Promise.allSettled(pending).then(() => true),
+        new Promise<false>((resolve) => {
+          timer = setTimeout(() => {
+            resolve(false);
+          }, 300);
         }),
       ]);
+      if (!settled) {
+        // A start still unresolved when the process exits relies on recoverStale.
+        for (const start of pending) {
+          void start
+            .then(async ({ id }) => {
+              await this.prisma.scrapeRun.updateMany({
+                where: { id, ownerPid: process.pid, ownerHostname: owner, status: 'running' },
+                data: {
+                  status: 'failed',
+                  finishedAt: new Date(),
+                  errorMessage: 'Interrupted (forced exit)',
+                },
+              });
+            })
+            .catch(() => undefined);
+        }
+      }
+      await failRunning();
     } finally {
       clearTimeout(timer);
+      this.interrupted = false;
     }
-    await failRunning();
   }
 
   async recoverStale(): Promise<void> {
@@ -139,15 +164,11 @@ export class ScrapeRunStore {
       try {
         process.kill(run.ownerPid, 0);
         const storedIdentity = run.ownerHostname.slice(localHostname.length + 1);
-        const currentIdentity =
-          run.ownerPid === process.pid
-            ? identity
-            : storedIdentity.startsWith('local:')
-              ? null
-              : processIdentity(run.ownerPid);
-        dead =
-          (run.ownerPid === process.pid && run.ownerHostname !== owner) ||
-          Boolean(storedIdentity && currentIdentity && storedIdentity !== currentIdentity);
+        const stored = /^([0-9a-f-]{36}):([0-9]+)$/i.exec(storedIdentity);
+        const own = /^([0-9a-f-]{36}):([0-9]+)$/i.exec(identity);
+        const current =
+          stored && own && stored[1] === own[1] ? processIdentity(run.ownerPid) : null;
+        dead = current !== null && current.split(':')[0] === own?.[1] && storedIdentity !== current;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'EPERM') continue;
         if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
