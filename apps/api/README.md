@@ -64,8 +64,8 @@ Overriding keywords, location or work mode to values that differ from the profil
 does not save matches to the profile and records the run with `searchProfileId: null` (so it does
 not count for `yajob list --new`); `--since` alone (or overrides matching the profile) keeps the
 profile id and still saves matches. For two-phase sources, each listing without cached detail that
-passes the location, age and work-mode filters costs a detail request, including postings stored
-earlier without detail. Keyword matching happens after detail fetching. Detail is cached using
+passes the location, age, work-mode and exclude-keyword filters costs a detail request, including
+postings stored earlier without detail. Include keywords are checked after detail fetching. Detail is cached using
 `detailFetchedAt`, and unpublished postings are rechecked at most every 24 hours. A rate limit or block stops detail
 requests for the rest of the run. Use `--no-details` to skip these requests; stored detail is still
 applied to filtering. Confirmed gone postings stay unpublished; after the cooldown they are skipped

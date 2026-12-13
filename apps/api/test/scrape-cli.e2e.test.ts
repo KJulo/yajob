@@ -123,6 +123,7 @@ describe('yajob scrape', () => {
       return { complete: true };
     });
     expect((await cli('scrape', '--source', 'fake-beta')).exitCode).toBe(0);
+    expect((await db.prisma.jobOffer.findFirstOrThrow()).detailFetchedAt).not.toBeNull();
     expect(await db.prisma.jobOfferMatch.count()).toBe(1);
     await db.prisma.jobOfferMatch.deleteMany();
     const detail = vi.spyOn(FakeJobProvider.prototype, 'fetchDetail');
