@@ -25,4 +25,23 @@ describe('formatTable', () => {
   it('returns no lines for no rows', () => {
     expect(formatTable([])).toEqual([]);
   });
+
+  it('aligns CJK, emoji, Hindi, Persian ZWNJ and combining-mark rows with ASCII rows', () => {
+    const family = '👨\u200D👩\u200D👧';
+    expect(
+      formatTable([
+        ['TITLE', 'COMPANY', 'SOURCE'],
+        ['Senior Dev', 'Acme', 'getonbrd'],
+        ['中文開発', `${family} Co`, 'linkedin'],
+        ['می\u200Cخواهم', 'Pra\u0301ctica', 'getonbrd'],
+        ['हिन्दी', '🚀 Labs', 'linkedin'],
+      ]),
+    ).toEqual([
+      'TITLE       COMPANY   SOURCE',
+      'Senior Dev  Acme      getonbrd',
+      `中文開発    ${family} Co     linkedin`,
+      'می\u200Cخواهم     Pra\u0301ctica  getonbrd',
+      'हिन्दी       🚀 Labs   linkedin',
+    ]);
+  });
 });

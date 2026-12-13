@@ -231,19 +231,25 @@ describe('yajob list and yajob export (end to end)', () => {
       expect(stdout).not.toContain('dup-1');
     });
 
-    it('strips C0/C1 control and Unicode format characters (incl. U+202E) from every cell and normalizes NFD to NFC', async () => {
+    it('strips C0/C1 controls and format chars except ZWJ/ZWNJ while aligning CJK and emoji columns', async () => {
+      const family = '👨\u200D👩\u200D👧';
+      const persian = 'برنامه\u200Cنویس';
+      const hindi = 'क\u094D\u200Dष';
+      const seenEsc = hoursAgo(2);
+      const seenNfd = hoursAgo(3);
+      const seenUnicode = hoursAgo(4);
       await database.prisma.jobOffer.createMany({
         data: [
           {
             id: 'offer-esc',
             source: 'getonbrd',
             externalId: 'esc-test',
-            url: 'https://www.getonbrd.com/jobs/esc\u001b]8;;https://evil.test\u0007\u202e',
+            url: 'https://www.getonbrd.com/jobs/esc\u001b]8;;https://evil.test\u0007\u202e\u2066',
             title: '\u001b[31mInjected\tTitle\r\n\u202eLine\u001b[0m',
-            company: '\u009b2J\u200bBadCo',
+            company: '\u009b2J\u200b\u00ad\u{e0041}BadCo',
             workMode: 'remote',
-            firstSeenAt: hoursAgo(2),
-            lastSeenAt: hoursAgo(2),
+            firstSeenAt: seenEsc,
+            lastSeenAt: seenEsc,
           },
           {
             id: 'offer-nfd',
@@ -254,28 +260,36 @@ describe('yajob list and yajob export (end to end)', () => {
             title: 'Pra\u0301ctica',
             company: 'NormCo',
             workMode: 'remote',
-            firstSeenAt: hoursAgo(3),
-            lastSeenAt: hoursAgo(3),
+            firstSeenAt: seenNfd,
+            lastSeenAt: seenNfd,
+          },
+          {
+            id: 'offer-unicode',
+            source: 'getonbrd',
+            externalId: 'unicode-test',
+            url: 'https://www.getonbrd.com/jobs/unicode',
+            title: `中文 ${persian} ${hindi}`,
+            company: `${family} FamCo ❤\uFE0F`,
+            workMode: 'remote',
+            firstSeenAt: seenUnicode,
+            lastSeenAt: seenUnicode,
           },
         ],
       });
 
-      const { exitCode, stdout } = await yajob(['list', '--limit', '2']);
+      const { exitCode, stdout } = await yajob(['list', '--limit', '3']);
 
       expect(exitCode).toBe(0);
-      // No C0/C1 control or Unicode format characters anywhere in output except newline line separators.
-      expect(stdout.replaceAll('\n', '')).not.toMatch(/[\p{Cc}\p{Cf}]/u);
-      expect(stdout).not.toContain('\u202e');
+      // No C0/C1 controls or Unicode format characters (other than ZWJ/ZWNJ) anywhere in output.
+      expect(stdout.replaceAll('\n', '')).not.toMatch(/[[\p{Cc}\p{Cf}]--[\u200C\u200D]]/v);
 
       const lines = stdout.trimEnd().split('\n');
-      expect(lines).toHaveLength(3);
-      expect(lines[1]).toContain('[31mInjected Title Line[0m');
-      expect(lines[1]).toContain('2JBadCo');
-      expect(lines[1]).toContain('https://www.getonbrd.com/jobs/esc]8;;https://evil.test');
-      // NFD title is normalized to NFC and aligns with the header's COMPANY column.
-      expect(lines[2]).toContain('Práctica');
-      expect(lines[2]).not.toContain('Pra\u0301ctica');
-      expect(lines[2]?.indexOf('NormCo')).toBe(lines[0]?.indexOf('COMPANY'));
+      expect(lines).toEqual([
+        `TITLE                       COMPANY      SOURCE    WORK MODE  FOUND       URL`,
+        `[31mInjected Title Line[0m  2JBadCo      getonbrd  remote     ${formatLocalDate(seenEsc)}  https://www.getonbrd.com/jobs/esc]8;;https://evil.test`,
+        `Práctica                    NormCo       getonbrd  remote     ${formatLocalDate(seenNfd)}  https://www.getonbrd.com/jobs/nfd`,
+        `中文 ${persian} ${hindi}          ${family} FamCo ❤\uFE0F  getonbrd  remote     ${formatLocalDate(seenUnicode)}  https://www.getonbrd.com/jobs/unicode`,
+      ]);
     });
 
     it('includes duplicates and unpublished offers with --all', async () => {

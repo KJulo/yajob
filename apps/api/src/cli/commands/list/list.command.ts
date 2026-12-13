@@ -13,15 +13,24 @@ import {
 const DEFAULT_LIST_LIMIT = 50;
 
 /**
- * Strips C0/C1 control characters (`\p{Cc}`) and Unicode format characters (`\p{Cf}`, including
- * bidi overrides/isolates, zero-width characters and BOM) after collapsing CR/LF/TAB into spaces
- * so untrusted scraped text cannot inject terminal escape sequences or spoof display order, and
- * normalizes to NFC so combining accents do not skew column padding.
+ * C0/C1 control characters (`\p{Cc}`) and all Unicode format characters (`\p{Cf}`) except ZWJ
+ * (`U+200D`) and ZWNJ (`U+200C`). This strips escape/control bytes, all bidi controls
+ * (`U+061C`, `U+200E–U+200F`, `U+202A–U+202E`, `U+2066–U+2069`), soft hyphen (`U+00AD`, which
+ * terminals draw as a visible hyphen in non-wrapping cells), tag characters and other invisible
+ * format controls, while keeping ZWJ/ZWNJ and variation selectors (`\p{Mn}`) needed by emoji
+ * sequences and scripts such as Persian and Hindi.
+ */
+const UNSAFE_TERMINAL_CHARS = /[[\p{Cc}\p{Cf}]--[\u200C\u200D]]/gv;
+
+/**
+ * Collapses CR/LF/TAB into spaces, strips C0/C1 controls and Unicode format characters except
+ * ZWJ (`U+200D`) and ZWNJ (`U+200C`), and normalizes to NFC so untrusted scraped text cannot
+ * inject escape sequences or spoof display order.
  */
 export function sanitizeTerminalCell(text: string): string {
   return text
     .replace(/[\r\n\t]+/g, ' ')
-    .replace(/[\p{Cc}\p{Cf}]/gu, '')
+    .replace(UNSAFE_TERMINAL_CHARS, '')
     .normalize('NFC')
     .trim();
 }
