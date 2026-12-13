@@ -132,6 +132,7 @@ const MAX_ERROR_MESSAGE_LENGTH = 2000;
 @Injectable()
 export class ScrapeRunService {
   private readonly logger = new Logger(ScrapeRunService.name);
+  private repairDone = false;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -215,11 +216,15 @@ export class ScrapeRunService {
     const signal = options.signal ?? new AbortController().signal;
     options.onStart?.(query, profile, matchesSaved);
 
-    if (!signal.aborted) {
+    if (!signal.aborted && !this.repairDone) {
       try {
-        const repaired = await this.jobOffers.repairUnpublishedRoots(signal);
-        if (repaired > 0)
-          this.logger.log(`Repaired ${String(repaired)} duplicate groups with unpublished roots`);
+        const { repaired, failed } = await this.jobOffers.repairUnpublishedRoots(signal);
+        const message = `Repaired ${String(repaired)} duplicate groups with unpublished roots, ${String(failed)} failed`;
+        if (failed > 0) this.logger.warn(message);
+        else if (repaired > 0) this.logger.log(message);
+        // The signal can change while the repair awaits database operations.
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        if (failed === 0 && !signal.aborted) this.repairDone = true;
       } catch (error) {
         this.logger.warn(`Could not repair duplicate groups: ${messageOf(error)}`);
       }
