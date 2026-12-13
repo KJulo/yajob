@@ -56,7 +56,6 @@ export class ProfileAddCommand extends CommandRunner {
     description: 'Keywords to search for, comma-separated (repeatable; at least one)',
   })
   parseInclude(value: string, previous?: string[]): string[] {
-    rejectControlChars(value, 'A keyword');
     return collectList(value, previous);
   }
 
@@ -65,7 +64,6 @@ export class ProfileAddCommand extends CommandRunner {
     description: 'Keywords that discard a job, comma-separated (repeatable)',
   })
   parseExclude(value: string, previous?: string[]): string[] {
-    rejectControlChars(value, 'A keyword');
     return collectList(value, previous);
   }
 

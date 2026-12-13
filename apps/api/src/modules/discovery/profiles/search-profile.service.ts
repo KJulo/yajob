@@ -20,7 +20,8 @@ import { KeywordSchema, uniqueIgnoringCase } from '../shared/keyword.schema.js';
 const MAX_NAME_LENGTH = 80;
 /** C0 (U+0000–U+001F), DEL (U+007F) and C1 (U+0080–U+009F) control characters. */
 const CONTROL_CHARS = /\p{Cc}/u;
-const INVISIBLE_NAME_CHARS = /[\p{Cc}\u200b\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff]/u;
+const INVISIBLE_NAME_CHARS =
+  /[\p{Cc}\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/u;
 
 /** What a new search profile is made of. Keywords are trimmed and de-duplicated (ignoring case). */
 export const SearchProfileInputSchema = z
@@ -264,7 +265,7 @@ export function parseManagedSearchProfile(row: SearchProfile): ParsedSearchProfi
   const profile = parseSearchProfile(row);
   if (
     [...profile.includeKeywords, ...profile.excludeKeywords, profile.location ?? ''].some((value) =>
-      CONTROL_CHARS.test(value),
+      CONTROL_CHARS.test(value.trim()),
     )
   ) {
     throw new InvalidSearchProfileError(row.id, 'keywords or location contain control characters.');

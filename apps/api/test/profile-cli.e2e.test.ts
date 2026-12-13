@@ -190,9 +190,17 @@ describe('yajob profile', () => {
   });
 
   it('trims surrounding control whitespace from profile fields', async () => {
-    const result = await yajob('profile', 'add', 'Whitespace', '-i', 'Go\r', '-l', 'Chile\t');
+    const result = await yajob(
+      'profile',
+      'add',
+      'Whitespace',
+      '-i',
+      'Go\t,Rust\r',
+      '-l',
+      'Chile\t',
+    );
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain('Include:    Go\n');
+    expect(result.stdout).toContain('Include:    Go, Rust\n');
     expect(result.stdout).toContain('Location:   Chile\n');
   });
 

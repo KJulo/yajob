@@ -890,6 +890,21 @@ describe('ScrapeRunService', () => {
     expect((await service.resolveQuery(profileId)).query.location).toBe('Chile');
     await prisma.searchProfile.update({
       where: { id: profileId },
+      data: { includeKeywords: ['Go\r'], excludeKeywords: ['Intern\n'] },
+    });
+    const trimmed = await service.resolveQuery(profileId);
+    expect(trimmed.query.keywords).toContain('go');
+    await prisma.searchProfile.update({
+      where: { id: profileId },
+      data: { includeKeywords: ['Go\tDev'] },
+    });
+    await expect(service.resolveQuery(profileId)).rejects.toBeInstanceOf(InvalidSearchProfileError);
+    await prisma.searchProfile.update({
+      where: { id: profileId },
+      data: { includeKeywords: ['Go'] },
+    });
+    await prisma.searchProfile.update({
+      where: { id: profileId },
       data: { location: 'San\ttiago' },
     });
     await expect(service.resolveQuery(profileId)).rejects.toBeInstanceOf(InvalidSearchProfileError);

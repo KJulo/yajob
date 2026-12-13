@@ -173,6 +173,13 @@ describe('yajob scrape', () => {
     expect(result.stderr).toContain('cannot contain control characters');
     expect(search).not.toHaveBeenCalled();
   });
+  it('trims whitespace around each comma-separated keyword', async () => {
+    await profile();
+    const search = vi.spyOn(FakeJobProvider.prototype, 'search');
+    const result = await cli('scrape', '--source', 'fake-alpha', '--keywords', 'Go\t,Rust\r');
+    expect(result.exitCode).toBe(0);
+    expect(search.mock.calls[0]?.[0].keywords).toEqual(expect.arrayContaining(['go', 'rust']));
+  });
   it('passes overrides to the query and stores listings without detail with --no-details', async () => {
     await profile();
     const search = vi.spyOn(FakeJobProvider.prototype, 'search');

@@ -244,7 +244,6 @@ export class ScrapeCommand extends CommandRunner {
   }
   @Option({ flags: '--keywords <keywords>', description: 'Replace include keywords (repeatable)' })
   keywords(value: string, previous?: string[]): string[] {
-    rejectControlChars(value, 'A keyword');
     return collectList(value, previous);
   }
   @Option({ flags: '--location <location>', description: 'Replace profile location' }) location(
