@@ -162,6 +162,69 @@ describe('application CLI', () => {
     expect(linked.events.some((event) => event.note === 'follow up')).toBe(true);
   });
 
+  it('allows a new URL application after rejection', async () => {
+    await yajob('apply', 'https://a.example/rejected');
+    const original = await db.prisma.application.findFirstOrThrow();
+    await yajob('status', original.id, 'rejected');
+    expect((await yajob('apply', original.url)).exitCode).toBe(0);
+    expect(await db.prisma.application.count()).toBe(2);
+  });
+
+  it('creates an unlinked snapshot when the offer belongs to a withdrawn application', async () => {
+    const offer = await db.prisma.jobOffer.create({
+      data: {
+        id: 'withdrawn-offer',
+        source: 'board',
+        externalId: 'withdrawn',
+        url: 'https://a.example/withdrawn',
+        title: 'Engineer',
+        company: 'Acme',
+      },
+    });
+    await yajob('apply', offer.id);
+    const original = await db.prisma.application.findFirstOrThrow();
+    await yajob('status', original.id, 'withdrawn');
+    const result = await yajob('apply', offer.id);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(
+      `Not linked: job offer ${offer.id} belongs to the earlier application ${original.id} (withdrawn).`,
+    );
+    expect(
+      await db.prisma.application.findFirstOrThrow({ where: { jobOfferId: null } }),
+    ).toMatchObject({
+      url: offer.url,
+      title: offer.title,
+      company: offer.company,
+      source: offer.source,
+    });
+    expect(await db.prisma.application.count()).toBe(2);
+    expect((await yajob('apply', offer.id)).stderr).toContain('already exists for this URL.');
+  });
+
+  it('does not link a final unlinked URL application to an offer', async () => {
+    await yajob('apply', 'https://a.example/final');
+    const original = await db.prisma.application.findFirstOrThrow();
+    await yajob('status', original.id, 'rejected');
+    const offer = await db.prisma.jobOffer.create({
+      data: {
+        id: 'final-url',
+        source: 'board',
+        externalId: 'final-url',
+        url: original.url,
+        title: 'Engineer',
+        company: 'Acme',
+      },
+    });
+    expect((await yajob('apply', offer.id)).exitCode).toBe(0);
+    expect(
+      await db.prisma.application.findUniqueOrThrow({ where: { id: original.id } }),
+    ).toMatchObject({ jobOfferId: null, status: 'rejected' });
+    expect(
+      await db.prisma.application.findFirstOrThrow({ where: { jobOfferId: offer.id } }),
+    ).toMatchObject({ status: 'applied' });
+    expect(await db.prisma.application.count()).toBe(2);
+  });
+
   it('uses the URL for blank offer titles and omits blank companies', async () => {
     const blankTitle = await db.prisma.jobOffer.create({
       data: {

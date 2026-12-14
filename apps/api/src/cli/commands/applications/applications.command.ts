@@ -33,6 +33,9 @@ function parseNote(value: string): string {
   if (!note) throw new CliError('The note cannot be empty.');
   return note;
 }
+function isFinal(status: ApplicationStatus): boolean {
+  return Object.hasOwn(ALLOWED_TRANSITIONS, status) && ALLOWED_TRANSITIONS[status].length === 0;
+}
 function hrefOf(text: string): string {
   const value = trimAsciiWhitespace(text);
   try {
@@ -117,15 +120,18 @@ export class ApplyCommand extends CommandRunner {
     try {
       const all = await this.applications.list();
       const sameUrl = all
-        .filter((app) => hrefOf(app.url) === targetHref)
+        .filter((app) => !isFinal(app.status) && hrefOf(app.url) === targetHref)
         .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+      const existing =
+        input.jobOfferId === undefined
+          ? undefined
+          : all.find((app) => app.jobOfferId === input.jobOfferId);
       if (input.jobOfferId !== undefined) {
-        const existing = all.find((app) => app.jobOfferId === input.jobOfferId);
-        if (existing)
+        if (existing && !isFinal(existing.status))
           throw new CliError(
             `Job offer "${escapeTerminalText(input.jobOfferId)}" already has application ${escapeTerminalText(existing.id)}.`,
           );
-        const unlinked = sameUrl.find((app) => app.jobOfferId === null);
+        const unlinked = existing ? undefined : sameUrl.find((app) => app.jobOfferId === null);
         if (unlinked) {
           const offerId = input.jobOfferId;
           let application;
@@ -197,14 +203,20 @@ export class ApplyCommand extends CommandRunner {
         throw new CliError(
           `Application ${escapeTerminalText(sameUrl[0].id)} already exists for this URL.`,
         );
+      const { jobOfferId, ...snapshot } = input;
       const application = await this.applications.create({
-        ...input,
+        ...snapshot,
+        ...(!existing && jobOfferId !== undefined && { jobOfferId }),
         status,
         ...(note !== undefined && { note }),
       });
       this.output.line(
         `Created application ${escapeTerminalText(application.id)} (${application.status}): ${applicationTarget(application)}`,
       );
+      if (existing && jobOfferId !== undefined)
+        this.output.line(
+          `Not linked: job offer ${escapeTerminalText(jobOfferId)} belongs to the earlier application ${escapeTerminalText(existing.id)} (${existing.status}).`,
+        );
     } catch (error) {
       if (error instanceof ApplicationJobOfferConflictError)
         throw new CliError(
