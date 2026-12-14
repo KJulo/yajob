@@ -509,6 +509,7 @@ describe('ScrapeRunService', () => {
 
     expect(run?.runId).toBeNull();
     expect(run?.status).toBe('failed');
+    expect(run?.errors).toBe(0);
     expect(run?.outcome).toMatchObject({ complete: false, reason: 'aborted' });
     expect(run?.errorMessage).toBe('Interrupted (forced exit): source did not start');
     expect(errorSpy).not.toHaveBeenCalled();

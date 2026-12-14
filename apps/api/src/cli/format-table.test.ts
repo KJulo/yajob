@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { escapeTerminalText } from '../modules/discovery/index.js';
 import { formatTable, sanitizeTerminalCell, sanitizeTerminalUrl } from './format-table.js';
 
 describe('sanitizeTerminalCell', () => {
@@ -284,6 +285,56 @@ describe('formatTable', () => {
         preserveWhitespaceColumns: [0],
       }),
     ).toEqual(['x\\u00a0\\ufe0f', 'x\\u3000\\u0301y', 'x\\u2800\\u200d\\u0301\\ufe0fy']);
+  });
+
+  it('escapes marks following upstream and literal escapes before normalization', () => {
+    const names = [
+      escapeTerminalText('x\u3164'),
+      `${escapeTerminalText('x\u3164')}\uFE0F`,
+      `${escapeTerminalText('x\u200B')}\u0307`,
+      '\\u0041\u0301',
+      '\\u{e0001}\uFE0F',
+    ];
+    const rows = formatTable(
+      names.map((name) => [name]),
+      { preserveWhitespaceColumns: [0] },
+    );
+    expect(rows).toEqual([
+      'x\\u3164',
+      'x\\u3164\\ufe0f',
+      'x\\u200b\\u0307',
+      '\\u0041\\u0301',
+      '\\u{e0001}\\ufe0f',
+    ]);
+    expect(rows[0]).not.toBe(rows[1]);
+  });
+
+  it('escapes joiners and variation selectors adjacent to ASCII in profile names', () => {
+    const names = ['Acme', 'Ac\u200Dme', 'Ac\u200Cme', 'Acme\uFE0F', 'Acme \u200Dx'];
+    const rows = formatTable(
+      names.map((name) => [name]),
+      { preserveWhitespaceColumns: [0] },
+    );
+    expect(rows).toEqual(['Acme', 'Ac\\u200dme', 'Ac\\u200cme', 'Acme\\ufe0f', 'Acme \\u200dx']);
+    expect(new Set(rows).size).toBe(names.length);
+  });
+
+  it('preserves keycaps, emoji and script shaping, non-ASCII selectors, and ASCII combining marks', () => {
+    const names = [
+      '1\uFE0F\u20E3',
+      '#\uFE0F\u20E3',
+      '👨\u200D👩\u200D👧',
+      '\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645',
+      '\u2764\uFE0F',
+      '\u845B\u{E0100}',
+      'q\u0303',
+    ];
+    expect(
+      formatTable(
+        names.map((name) => [name]),
+        { preserveWhitespaceColumns: [0] },
+      ),
+    ).toEqual(names);
   });
 
   it('keeps ASCII edge spaces and marks on a final visible character in profile names', () => {

@@ -420,7 +420,7 @@ export class ScrapeRunService {
     } catch (error) {
       const lateStart = error instanceof ScrapeRunLateStartError;
       if (lateStart) {
-        tally.error('Interrupted (forced exit): source did not start');
+        tally.recordErrorMessage('Interrupted (forced exit): source did not start');
         this.logger.warn(`Scrape run of "${source}" did not start: ${messageOf(error)}`);
       } else {
         tally.error(`Run failed: ${messageOf(error)}`);

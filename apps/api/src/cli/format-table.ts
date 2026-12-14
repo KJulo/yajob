@@ -19,13 +19,12 @@ const BLANK_FILLER_CHARS =
   /[\u2800\u3164\uFFA0]|\u115F(?![\u1161-\u11A7\uD7B0-\uD7C6])|(?<![\u1100-\u115E\uA960-\uA97C])\u1160/g;
 
 /**
- * What the profile name column escapes: every `\p{White_Space}` code point other than U+0020 and
- * every `BLANK_FILLER_CHARS` match, together with the run of non-whitespace zero-width or unsafe
- * code points right after it (so a combining mark or variation selector cannot attach to the last
- * hex digit of the escape).
+ * Matches a non-space whitespace character, blank filler, or existing lowercase Unicode escape,
+ * followed by non-whitespace zero-width or unsafe code points. The tail is handled before NFC so
+ * marks cannot attach to or compose with the final hex digit of either kind of escape.
  */
 const PROFILE_NAME_ESCAPED_RUN = new RegExp(
-  String.raw`(?:[\p{White_Space}--[\u0020]]|${BLANK_FILLER_CHARS.source})[[\p{Cc}\p{Cf}\p{Cs}\p{Mn}\p{Me}\u1160-\u11FF\uD7B0-\uD7FF]--\p{White_Space}]*`,
+  String.raw`(\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|[\p{White_Space}--[\u0020]]|${BLANK_FILLER_CHARS.source})([[\p{Cc}\p{Cf}\p{Cs}\p{Mn}\p{Me}\u1160-\u11FF\uD7B0-\uD7FF]--\p{White_Space}]*)`,
   'gv',
 );
 
@@ -44,6 +43,9 @@ const SINGLE_UNSAFE_TERMINAL_CHAR = /^[[\p{Cc}\p{Cf}\p{Cs}]--[\u200C\u200D]]$/v;
 const UNSAFE_TERMINAL_CHARS = /[[\p{Cc}\p{Cf}\p{Cs}]--[\u200C\u200D]]/gv;
 
 const SINGLE_WHITESPACE = /^\p{White_Space}$/u;
+const VARIATION_SELECTOR = /^\p{Variation_Selector}$/u;
+const PRINTABLE_ASCII = /^[\u0020-\u007E]$/u;
+const KEYCAP_BASE = /^[0-9#*]$/u;
 
 /** Any code point outside printable non-space ASCII (`0x21`–`0x7E`). */
 const NON_PRINTABLE_ASCII_URL_CHAR = /[^\u0021-\u007E]/gu;
@@ -117,15 +119,13 @@ function escapeProfileNameChar(char: string): string {
 }
 
 /**
- * Escapes a `PROFILE_NAME_ESCAPED_RUN` match: the blank and the zero-width code points after it are
- * escaped, and unsafe code points in that run are dropped as `UNSAFE_TERMINAL_CHARS` would.
+ * Keeps an existing escape or escapes a blank, then escapes its zero-width tail while dropping
+ * unsafe code points as `UNSAFE_TERMINAL_CHARS` would.
  */
-function escapeProfileNameRun(run: string): string {
-  let out = '';
-  let first = true;
-  for (const char of run) {
-    if (first || !SINGLE_UNSAFE_TERMINAL_CHAR.test(char)) out += escapeProfileNameChar(char);
-    first = false;
+function escapeProfileNameRun(_run: string, lead: string, tail: string): string {
+  let out = lead.startsWith('\\') ? lead : escapeProfileNameChar(lead);
+  for (const char of tail) {
+    if (!SINGLE_UNSAFE_TERMINAL_CHAR.test(char)) out += escapeProfileNameChar(char);
   }
   return out;
 }
@@ -147,16 +147,15 @@ export function sanitizeTerminalCell(text: string): string {
 }
 
 /**
- * Sanitizes columns such as profile names where exact spacing matters, so names that differ only
- * in their blanks print differently: every `\p{White_Space}` code point other than U+0020 (tabs and
- * line breaks included) and every blank filler is escaped in `escapeTerminalText`'s format
- * (`\u00a0`, `\u2800`, `\u{xxxxx}`), as are zero-width code points right after such a blank (so
- * `x` + NBSP + U+FE0F prints `x\u00a0\ufe0f`, not a variation selector on the hex digit), then unsafe controls/format characters are stripped as in
- * `sanitizeTerminalCell`, the text is normalized to NFC, and leading zero-width code points plus a
- * trailing standalone ZWJ/ZWNJ and any zero-width code points after it are escaped the same way
- * rather than dropped, so `Acme`, `Acme` + ZWJ and a leading combining mark + `Acme` print
- * differently (combining marks/variation selectors on a final visible character are kept as they
- * are). Nothing is trimmed, U+0020 is never collapsed, and the output is printable text that
+ * Sanitizes columns such as profile names where exact spacing matters. First, non-ASCII-space
+ * whitespace and blank fillers are escaped in `escapeTerminalText`'s format (`\u00a0`, `\u2800`,
+ * `\u{xxxxx}`); zero-width tails after these blanks or existing escapes are also escaped, while
+ * unsafe characters in those tails are dropped. Then unsafe controls and format characters are
+ * stripped as in `sanitizeTerminalCell`, and the text is normalized to NFC. Finally, leading
+ * zero-width characters, trailing standalone ZWJ/ZWNJ runs, joiners adjacent to printable ASCII,
+ * and variation selectors after printable ASCII are escaped, except selectors in keycap sequences.
+ * Combining marks and selectors after non-ASCII visible characters remain intact. Nothing is
+ * trimmed, U+0020 is never collapsed, and the output is printable text that
  * `displayWidth` measures correctly. Backslashes are not escaped, so escapes already applied
  * upstream by `escapeTerminalText` pass through unchanged; a literally typed `\u00a0` therefore
  * looks the same as an escaped one (as in `profile show`/`remove`). In `profile list`, U+115F and
@@ -172,11 +171,21 @@ function sanitizeTerminalCellPreservingWhitespace(text: string): string {
   let start = 0;
   while (start < chars.length && isZeroWidthCodePoint(chars[start] ?? '')) start += 1;
   const end = Math.max(start, trailingZeroWidthEdgeStart(chars));
-  return [
-    ...chars.slice(0, start).map(escapeProfileNameChar),
-    ...chars.slice(start, end),
-    ...chars.slice(end).map(escapeProfileNameChar),
-  ].join('');
+  return chars
+    .map((char, index) => {
+      const previous = chars[index - 1] ?? '';
+      const next = chars[index + 1] ?? '';
+      const joiner = char === '\u200C' || char === '\u200D';
+      const keycap =
+        (char === '\uFE0E' || char === '\uFE0F') && KEYCAP_BASE.test(previous) && next === '\u20E3';
+      const escape =
+        index < start ||
+        index >= end ||
+        (joiner && (PRINTABLE_ASCII.test(previous) || PRINTABLE_ASCII.test(next))) ||
+        (VARIATION_SELECTOR.test(char) && PRINTABLE_ASCII.test(previous) && !keycap);
+      return escape ? escapeProfileNameChar(char) : char;
+    })
+    .join('');
 }
 
 /**
