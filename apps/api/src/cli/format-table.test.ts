@@ -163,17 +163,23 @@ describe('sanitizeTerminalUrl', () => {
     );
   });
 
-  it('shows embedded tab/CR/LF, backslashes and %2e%2e segments as stored', () => {
+  it('shows embedded tab/CR/LF encoded, backslashes as %5C and %2e%2e segments as stored', () => {
     expect(sanitizeTerminalUrl('https://example.com/a\tb\r\nc')).toBe(
       'https://example.com/a%09b%0D%0Ac',
     );
     expect(sanitizeTerminalUrl('https://example.com\\jobs\\1')).toBe(
-      'https://example.com\\jobs\\1',
+      'https://example.com%5Cjobs%5C1',
     );
     expect(sanitizeTerminalUrl('https://example.com/a/%2e%2e/b/../c')).toBe(
       'https://example.com/a/%2e%2e/b/../c',
     );
     expect(sanitizeTerminalUrl('HTTPS://Example.COM:443/x')).toBe('HTTPS://Example.COM:443/x');
+  });
+
+  it('encodes a backslash before userinfo so a URL cannot fake its host', () => {
+    expect(sanitizeTerminalUrl('https://evil.test\\@good.com/job')).toBe(
+      'https://evil.test%5C@good.com/job',
+    );
   });
 
   it('keeps clean ASCII URLs intact', () => {
@@ -279,16 +285,31 @@ describe('formatTable', () => {
     ]);
   });
 
-  it('strips a leading combining mark and a trailing lone ZWJ from profile names but keeps ASCII edge spaces', () => {
+  it('escapes leading zero-width code points and a trailing lone ZWJ/ZWNJ edge in profile names so they stay distinct', () => {
+    const rows = formatTable(
+      [['Acme'], ['Acme\u200D'], ['\u0301Acme'], ['Acme\u200C\u0301'], ['\u{E0100}x']],
+      { preserveWhitespaceColumns: [0] },
+    );
+    expect(rows).toEqual([
+      'Acme',
+      'Acme\\u200d',
+      '\\u0301Acme',
+      'Acme\\u200c\\u0301',
+      '\\u{e0100}x',
+    ]);
+    expect(new Set(rows).size).toBe(rows.length);
+  });
+
+  it('keeps ASCII edge spaces and marks on a final visible character in profile names', () => {
     expect(
       formatTable(
         [
-          ['\u0301Acme\u200D', 'x'],
           ['  Acme  ', 'y'],
           ['Fam ❤\uFE0F', 'z'],
+          ['Pra\u0301', 'w'],
         ],
         { preserveWhitespaceColumns: [0] },
       ),
-    ).toEqual(['Acme      x', '  Acme    y', 'Fam ❤\uFE0F    z']);
+    ).toEqual(['  Acme    y', 'Fam ❤\uFE0F    z', 'Prá       w']);
   });
 });

@@ -40,8 +40,12 @@ const UNSAFE_TERMINAL_CHARS = /[[\p{Cc}\p{Cf}\p{Cs}]--[\u200C\u200D]]/gv;
 
 const SINGLE_WHITESPACE = /^\p{White_Space}$/u;
 
-/** Any code point outside printable non-space ASCII (`0x21`–`0x7E`). */
-const NON_PRINTABLE_ASCII_URL_CHAR = /[^\u0021-\u007E]/gu;
+/**
+ * Any code point outside printable non-space ASCII (`0x21`–`0x7E`), plus the backslash, which
+ * browsers read as `/` in http(s) URLs (so `https://evil.test\@good.com/` would otherwise look like a
+ * `good.com` link while opening `evil.test`).
+ */
+const URL_DISPLAY_ENCODED_CHAR = /[^\u0021-\u005B\u005D-\u007E]/gu;
 
 const LONE_SURROGATE = /^\p{Cs}$/u;
 
@@ -133,10 +137,15 @@ export function sanitizeTerminalCell(text: string): string {
  * line breaks included) and every blank filler is escaped in `escapeTerminalText`'s format
  * (`\u00a0`, `\u2800`, `\u{xxxxx}`), then unsafe controls/format characters are stripped as in
  * `sanitizeTerminalCell`, the text is normalized to NFC, and leading zero-width code points plus a
- * trailing standalone ZWJ/ZWNJ edge are dropped. U+0020 is never collapsed or trimmed, and the
- * output is printable text that `displayWidth` measures correctly. Backslashes are not escaped, so
- * escapes already applied upstream by `escapeTerminalText` pass through unchanged; a literally
- * typed `\u00a0` therefore looks the same as an escaped one (as in `profile show`/`remove`).
+ * trailing standalone ZWJ/ZWNJ and any zero-width code points after it are escaped the same way
+ * rather than dropped, so `Acme`, `Acme` + ZWJ and a leading combining mark + `Acme` print
+ * differently (combining marks/variation selectors on a final visible character are kept as they
+ * are). Nothing is trimmed, U+0020 is never collapsed, and the output is printable text that
+ * `displayWidth` measures correctly. Backslashes are not escaped, so escapes already applied
+ * upstream by `escapeTerminalText` pass through unchanged; a literally typed `\u00a0` therefore
+ * looks the same as an escaped one (as in `profile show`/`remove`). In `profile list`, U+115F and
+ * U+1160 already arrive escaped by `escapeTerminalText`, so the Hangul extended-jamo exception in
+ * `BLANK_FILLER_CHARS` only matters for normal columns.
  */
 function sanitizeTerminalCellPreservingWhitespace(text: string): string {
   const normalized = text
@@ -147,20 +156,25 @@ function sanitizeTerminalCellPreservingWhitespace(text: string): string {
   let start = 0;
   while (start < chars.length && isZeroWidthCodePoint(chars[start] ?? '')) start += 1;
   const end = Math.max(start, trailingZeroWidthEdgeStart(chars));
-  return chars.slice(start, end).join('');
+  return [
+    ...chars.slice(0, start).map(escapeProfileNameChar),
+    ...chars.slice(start, end),
+    ...chars.slice(end).map(escapeProfileNameChar),
+  ].join('');
 }
 
 /**
  * Sanitizes a URL for terminal display without any WHATWG normalization, so the display is always
  * the stored string: trims surrounding ASCII whitespace only (never Unicode invisibles), then
  * UTF-8 percent-encodes every code point outside printable non-space ASCII `0x21`–`0x7E` (controls
- * such as embedded tab/CR/LF, spaces, and all non-ASCII including IDN hosts; literal `%`, `\\` and
- * `%2e%2e` segments are shown as stored) and replaces lone UTF-16 surrogates with `%EF%BF%BD`. Does
+ * such as embedded tab/CR/LF, spaces, and all non-ASCII including IDN hosts) plus the backslash
+ * (`%5C`, since browsers treat it as `/` and it could fake the host), shows everything else such as
+ * literal `%` and `%2e%2e` segments as stored, and replaces lone UTF-16 surrogates with `%EF%BF%BD`. Does
  * not NFC-normalize so NFD URLs remain distinct from NFC URLs; the resulting pure-ASCII string is
  * also a no-op under `formatTable`'s `sanitizeTerminalCell` pass.
  */
 export function sanitizeTerminalUrl(url: string): string {
-  return trimAsciiWhitespace(url).replace(NON_PRINTABLE_ASCII_URL_CHAR, (char) =>
+  return trimAsciiWhitespace(url).replace(URL_DISPLAY_ENCODED_CHAR, (char) =>
     LONE_SURROGATE.test(char) ? '%EF%BF%BD' : encodeURIComponent(char),
   );
 }
