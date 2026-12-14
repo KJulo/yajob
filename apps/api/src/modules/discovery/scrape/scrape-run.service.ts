@@ -13,7 +13,8 @@ import { PrismaService, type ScrapeRunStatus } from '../../../database/index.js'
 import { JobOfferStore } from '../deduplication/job-offer.store.js';
 import {
   overlappingKeywords,
-  parseManagedSearchProfile,
+  tryValidateManagedSearchProfile,
+  validateManagedSearchProfile,
 } from '../profiles/search-profile.service.js';
 import { consumeSearch } from '../providers/consume-search.js';
 import {
@@ -28,11 +29,14 @@ import { JobProviderError } from '../providers/job-provider.errors.js';
 import { JobProviderRegistry } from '../providers/job-provider.registry.js';
 import { mergeJobDetail } from '../providers/merge-job-detail.js';
 import { KeywordSchema as keyword, uniqueIgnoringCase } from '../shared/keyword.schema.js';
+import { hasUnsafeTextChars } from '../shared/unsafe-chars.js';
 import { createJobFilter, type JobFilter, type JobRejection } from './job-filter.js';
 import { ScrapeRunStore } from './scrape-run.store.js';
 import {
   buildSearchQuery,
+  InvalidSearchProfileError,
   type ParsedSearchProfile,
+  parseSearchProfile,
   SearchProfileNotFoundError,
 } from './search-profile.js';
 
@@ -163,7 +167,7 @@ export class ScrapeRunService {
   ): Promise<{ profile: ParsedSearchProfile; query: SearchQuery; matchesSaved: boolean }> {
     const row = await this.prisma.searchProfile.findUnique({ where: { id: searchProfileId } });
     if (row === null) throw new SearchProfileNotFoundError(searchProfileId);
-    const stored = parseManagedSearchProfile(row);
+    const rawStored = parseSearchProfile(row);
     let includeKeywords = overrides.includeKeywords?.map((word) => word.trim()).filter(Boolean);
     if (includeKeywords?.length === 0) {
       throw new InvalidScrapeOverridesError('Include overrides need at least one keyword.');
@@ -176,11 +180,6 @@ export class ScrapeRunService {
           invalid.error.issues[0]?.message ?? 'Invalid keyword.',
         );
       includeKeywords = uniqueIgnoringCase(includeKeywords);
-      const both = overlappingKeywords(includeKeywords, stored.excludeKeywords);
-      if (both.length > 0)
-        throw new InvalidScrapeOverridesError(
-          `A keyword cannot be both searched for and excluded: ${both.join(', ')}.`,
-        );
     }
     if (
       overrides.postedWithinDays !== undefined &&
@@ -188,8 +187,10 @@ export class ScrapeRunService {
     )
       throw new InvalidScrapeOverridesError('postedWithinDays must be a positive integer.');
     const location = overrides.location?.trim();
-    if (location !== undefined && /\p{Cc}/u.test(location))
-      throw new InvalidScrapeOverridesError('The location cannot contain control characters.');
+    if (location !== undefined && hasUnsafeTextChars(location))
+      throw new InvalidScrapeOverridesError(
+        'The location cannot contain invisible or control characters.',
+      );
     if (location !== undefined && location !== '' && normalizeKeywords(location) === '')
       throw new InvalidScrapeOverridesError(`Location "${location}" has no letters or digits.`);
     let workModes: WorkMode[] | undefined;
@@ -204,19 +205,38 @@ export class ScrapeRunService {
         if (!workModes.includes(parsed.data)) workModes.push(parsed.data);
       }
     }
-    const effective: ParsedSearchProfile = {
-      ...stored,
+    const effective = validateManagedSearchProfile({
+      ...rawStored,
       ...(includeKeywords !== undefined && { includeKeywords }),
       ...(overrides.location !== undefined && {
         location: location === '' ? null : (location ?? null),
       }),
       ...(workModes !== undefined && { workModes }),
-    };
-    const matchesSaved = sameProfileCriteria(stored, effective);
+    });
+    if (includeKeywords !== undefined) {
+      const both = overlappingKeywords(effective.includeKeywords, effective.excludeKeywords);
+      if (both.length > 0)
+        throw new InvalidScrapeOverridesError(
+          `A keyword cannot be both searched for and excluded: ${both.join(', ')}.`,
+        );
+    }
+    const stored = tryValidateManagedSearchProfile(rawStored);
+    const matchesSaved = stored !== null && sameProfileCriteria(stored, effective);
     const profile = matchesSaved ? stored : effective;
+    let query: SearchQuery;
+    try {
+      query = buildSearchQuery(profile, overrides.postedWithinDays ?? null);
+    } catch (error) {
+      if (includeKeywords !== undefined && error instanceof InvalidSearchProfileError) {
+        throw new InvalidScrapeOverridesError(
+          'Include overrides did not produce any searchable keywords.',
+        );
+      }
+      throw error;
+    }
     return {
       profile,
-      query: buildSearchQuery(profile, overrides.postedWithinDays ?? null),
+      query,
       matchesSaved,
     };
   }

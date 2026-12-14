@@ -7,7 +7,6 @@ import {
   type JobProvider,
   JobProviderRegistry,
   JobSourceDisabledError,
-  type ParsedSearchProfile,
   type ScrapeOptions,
   ScrapeRunService,
   SearchProfileNotFoundError,
@@ -20,7 +19,11 @@ import { CliOutput } from '../../cli-output.js';
 import { formatTable } from '../../format-table.js';
 import { parseDuration } from '../../parse-duration.js';
 import { collectList } from '../../parse-list.js';
-import { formatInvalidProfileError, rejectControlChars } from '../../profile-helpers.js';
+import {
+  escapeTerminalText,
+  formatInvalidProfileError,
+  rejectUnsafeTextChars,
+} from '../../profile-helpers.js';
 
 interface Options {
   source?: string[];
@@ -86,29 +89,20 @@ export class ScrapeCommand extends CommandRunner {
       throw new CliError('No search profiles. Run yajob profile add first.');
     if (options.profile === undefined && entries.length > 1)
       throw new CliError(
-        `Choose a profile with --profile: ${entries.map((entry) => (entry.ok ? entry.profile.name : entry.name)).join(', ')}.`,
+        `Choose a profile with --profile: ${entries.map((entry) => escapeTerminalText(entry.ok ? entry.profile.name : entry.name)).join(', ')}.`,
       );
     const first = entries[0];
-    let profile: ParsedSearchProfile;
+    let profile: { readonly id: string; readonly name: string };
     try {
-      if (options.profile === undefined && first?.ok) {
-        profile = first.profile;
+      if (options.profile === undefined && first !== undefined) {
+        profile = first.ok ? first.profile : { id: first.id, name: first.name };
       } else {
-        const row = await this.profiles.findRow(
-          options.profile ?? (first && !first.ok ? first.id : ''),
-        );
-        try {
-          profile = this.profiles.parseRow(row);
-        } catch (error) {
-          if (error instanceof InvalidSearchProfileError)
-            throw formatInvalidProfileError(error, row);
-          throw error;
-        }
+        const row = await this.profiles.findRow(options.profile ?? '');
+        profile = { id: row.id, name: row.name };
       }
     } catch (error) {
       if (
         error instanceof AmbiguousSearchProfileError ||
-        error instanceof InvalidSearchProfileError ||
         error instanceof SearchProfileNotFoundError
       )
         throw new CliError(error.message);
@@ -175,15 +169,15 @@ export class ScrapeCommand extends CommandRunner {
           if (since !== undefined && since % 86_400_000 !== 0)
             this.output.warn(`--since ${options.since ?? ''} rounded up to ${String(days)} days`);
           this.output.warn(
-            `Profile: ${effectiveProfile.name}${options.profile === undefined ? ' (automatically selected)' : ''}`,
+            `Profile: ${escapeTerminalText(effectiveProfile.name)}${options.profile === undefined ? ' (automatically selected)' : ''}`,
           );
           this.output.warn(`Sources: ${sources.join(', ') || 'none'}`);
           this.output.warn(
-            `Filters: keywords ${query.keywords.join(', ')}; exclude ${effectiveProfile.excludeKeywords.join(', ') || 'none'}; location ${query.location ?? 'any'}; work modes ${query.workModes.join(', ') || 'any'}; posted within ${query.postedWithinDays === null ? 'any time' : `${String(query.postedWithinDays)} days`}`,
+            `Filters: keywords ${query.keywords.map(escapeTerminalText).join(', ')}; exclude ${effectiveProfile.excludeKeywords.map(escapeTerminalText).join(', ') || 'none'}; location ${query.location === null ? 'any' : escapeTerminalText(query.location)}; work modes ${query.workModes.join(', ') || 'any'}; posted within ${query.postedWithinDays === null ? 'any time' : `${String(query.postedWithinDays)} days`}`,
           );
           if (!matchesSaved)
             this.output.warn(
-              `Matches are not saved to profile ${effectiveProfile.name} because --keywords/--location/--remote change what it matches.`,
+              `Matches are not saved to profile ${escapeTerminalText(effectiveProfile.name)} because --keywords/--location/--remote change what it matches.`,
             );
           for (const provider of providers) {
             if (provider.metadata.restriction !== null)
@@ -249,7 +243,7 @@ export class ScrapeCommand extends CommandRunner {
   @Option({ flags: '--location <location>', description: 'Replace profile location' }) location(
     value: string,
   ): string {
-    rejectControlChars(value, 'The location');
+    rejectUnsafeTextChars(value, 'The location');
     return value;
   }
   @Option({ flags: '--remote', description: 'Only remote jobs' }) remote(): boolean {

@@ -66,9 +66,9 @@ describe('SearchProfileService', () => {
       expect(profile.excludeKeywords).toEqual(['Práctica']);
     });
 
-    it('accepts joiners and trims whitespace around keywords and locations', async () => {
+    it('accepts joiners and trims whitespace around names, keywords and locations', async () => {
       const profile = await profiles.create({
-        name: '👩‍💻 Jobs',
+        name: '\t👩‍💻 Jobs\n',
         includeKeywords: ['Go\r'],
         location: 'Chile\t',
       });
@@ -92,18 +92,24 @@ describe('SearchProfileService', () => {
 
     it.each([
       [{ name: ' ', includeKeywords: ['Go'] }, /name cannot be empty/],
+      [{ name: '\t\n', includeKeywords: ['Go'] }, /name cannot be empty/],
       [{ name: 'x'.repeat(81), includeKeywords: ['Go'] }, /longer than 80/],
-      [{ name: 'Front\nend', includeKeywords: ['Go'] }, /control characters/],
-      [{ name: 'Front\r\nend', includeKeywords: ['Go'] }, /control characters/],
-      [{ name: 'Front\tend', includeKeywords: ['Go'] }, /control characters/],
-      [{ name: '\tFrontend', includeKeywords: ['Go'] }, /control characters/],
-      [{ name: 'Frontend\n', includeKeywords: ['Go'] }, /control characters/],
-      [{ name: 'Front\u0000end', includeKeywords: ['Go'] }, /control characters/],
-      [{ name: 'Front\u001Bend', includeKeywords: ['Go'] }, /control characters/],
-      [{ name: 'Front\u007Fend', includeKeywords: ['Go'] }, /control characters/],
-      [{ name: 'Front\u0085end', includeKeywords: ['Go'] }, /control characters/],
-      [{ name: 'Front\u009Fend', includeKeywords: ['Go'] }, /control characters/],
+      [{ name: 'Front\nend', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\r\nend', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\tend', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: '\u001bFrontend', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Frontend\u0000', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u0000end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u001Bend', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u007Fend', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u0085end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u009Fend', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u034fend', includeKeywords: ['Go'] }, /invisible or control characters/],
       [{ name: 'Front\u061c end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u115fend', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u1160end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u17b4end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u17b5end', includeKeywords: ['Go'] }, /invisible or control characters/],
       [{ name: 'Front\u180e end', includeKeywords: ['Go'] }, /invisible or control characters/],
       [{ name: 'Front\u200e end', includeKeywords: ['Go'] }, /invisible or control characters/],
       [{ name: 'Front\u200f end', includeKeywords: ['Go'] }, /invisible or control characters/],
@@ -111,18 +117,68 @@ describe('SearchProfileService', () => {
       [{ name: 'Front\u2062 end', includeKeywords: ['Go'] }, /invisible or control characters/],
       [{ name: 'Front\u2063 end', includeKeywords: ['Go'] }, /invisible or control characters/],
       [{ name: 'Front\u2064 end', includeKeywords: ['Go'] }, /invisible or control characters/],
-      [{ name: 'Front\u200b end', includeKeywords: ['Go'] }, /control characters/],
-      [{ name: 'Front\u202e end', includeKeywords: ['Go'] }, /control characters/],
-      [{ name: 'Front\u2028 end', includeKeywords: ['Go'] }, /control characters/],
-      [{ name: 'Front\u2029 end', includeKeywords: ['Go'] }, /control characters/],
-      [{ name: 'Bad include', includeKeywords: ['Go\nDev'] }, /keyword cannot contain control/],
+      [{ name: 'Front\u2066 end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u2069 end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u200b end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u202e end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u2028 end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u2029 end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u3164end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\uffa0end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u{e0001}end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u{e0041}end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u{e007f}end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [
+        { name: 'Bad include', includeKeywords: ['Go\nDev'] },
+        /keyword cannot contain invisible or control/,
+      ],
+      [
+        { name: 'Bidi include', includeKeywords: ['Go\u202eDev'] },
+        /keyword cannot contain invisible or control/,
+      ],
+      [
+        { name: 'Zwsp include', includeKeywords: ['Go\u200bDev'] },
+        /keyword cannot contain invisible or control/,
+      ],
+      [
+        { name: 'Tag include', includeKeywords: ['Go\u{e0041}Dev'] },
+        /keyword cannot contain invisible or control/,
+      ],
       [
         { name: 'Bad exclude', includeKeywords: ['Go'], excludeKeywords: ['In\ttern'] },
-        /keyword cannot contain control/,
+        /keyword cannot contain invisible or control/,
+      ],
+      [
+        { name: 'Bidi exclude', includeKeywords: ['Go'], excludeKeywords: ['In\u2066tern'] },
+        /keyword cannot contain invisible or control/,
       ],
       [
         { name: 'Bad location', includeKeywords: ['Go'], location: 'Chile\u001b' },
-        /location cannot contain control/,
+        /location cannot contain invisible or control/,
+      ],
+      [
+        { name: 'Bidi location', includeKeywords: ['Go'], location: 'Chile\u202e' },
+        /location cannot contain invisible or control/,
+      ],
+      [
+        { name: 'Zwsp location', includeKeywords: ['Go'], location: 'Chile\u200b' },
+        /location cannot contain invisible or control/,
+      ],
+      [
+        { name: 'Isolate location', includeKeywords: ['Go'], location: 'Chile\u2069' },
+        /location cannot contain invisible or control/,
+      ],
+      [
+        { name: 'LineSep location', includeKeywords: ['Go'], location: 'San\u2028tiago' },
+        /location cannot contain invisible or control/,
+      ],
+      [
+        { name: 'Filler location', includeKeywords: ['Go'], location: 'Chile\u3164' },
+        /location cannot contain invisible or control/,
+      ],
+      [
+        { name: 'Tag location', includeKeywords: ['Go'], location: 'Chile\u{e0041}' },
+        /location cannot contain invisible or control/,
       ],
       [{ name: 'No keywords', includeKeywords: [] }, /at least one include keyword/],
       [{ name: 'Blank keyword', includeKeywords: ['  '] }, /^A keyword cannot be empty\.$/],
@@ -220,6 +276,33 @@ describe('SearchProfileService', () => {
       expect(findUnique).toHaveBeenLastCalledWith({ where: { name: 'Exact' } });
     });
 
+    it('selects only id and name on a case-insensitive lookup and fetches the full row only on a hit', async () => {
+      const row = await db.prisma.searchProfile.create({
+        data: { name: 'Frontend', includeKeywords: ['Go'], excludeKeywords: [], workModes: [] },
+      });
+      const findUniqueMiss = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+      const findManyMiss = vi.fn().mockResolvedValueOnce([{ id: row.id, name: row.name }]);
+      const missService = new SearchProfileService({
+        searchProfile: { findUnique: findUniqueMiss, findMany: findManyMiss },
+      } as unknown as PrismaService);
+      await expect(missService.find('Missing')).rejects.toThrow(SearchProfileNotFoundError);
+      expect(findManyMiss).toHaveBeenCalledExactlyOnceWith({ select: { id: true, name: true } });
+      expect(findUniqueMiss).toHaveBeenCalledTimes(2);
+
+      const findUniqueHit = vi
+        .fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(row);
+      const findManyHit = vi.fn().mockResolvedValueOnce([{ id: row.id, name: row.name }]);
+      const hitService = new SearchProfileService({
+        searchProfile: { findUnique: findUniqueHit, findMany: findManyHit },
+      } as unknown as PrismaService);
+      expect((await hitService.find('frontend')).id).toBe(row.id);
+      expect(findManyHit).toHaveBeenCalledExactlyOnceWith({ select: { id: true, name: true } });
+      expect(findUniqueHit).toHaveBeenLastCalledWith({ where: { id: row.id } });
+    });
+
     it('refuses a name equal to another profile id', async () => {
       const first = await profiles.create({ name: 'First', includeKeywords: ['React'] });
       await expect(profiles.create({ name: first.id, includeKeywords: ['Vue'] })).rejects.toThrow(
@@ -274,28 +357,53 @@ describe('SearchProfileService', () => {
 
     it.each([
       [
+        'Bad\u001bName',
+        { includeKeywords: ['Go'], excludeKeywords: [], location: null },
+        'name "Bad\\u001bName" contains invisible or control characters.',
+      ],
+      [
+        'Bad\u202eName',
+        { includeKeywords: ['Go'], excludeKeywords: [], location: null },
+        'name "Bad\\u202eName" contains invisible or control characters.',
+      ],
+      [
         'BadInclude',
         { includeKeywords: ['Go\nDev'], excludeKeywords: [], location: null },
-        'include keyword "Go\\nDev" contains control characters.',
+        'include keyword "Go\\nDev" contains invisible or control characters.',
+      ],
+      [
+        'BidiInclude',
+        { includeKeywords: ['Go\u202eDev'], excludeKeywords: [], location: null },
+        'include keyword "Go\\u202eDev" contains invisible or control characters.',
       ],
       [
         'BadExclude',
         { includeKeywords: ['Go'], excludeKeywords: ['In\ttern'], location: null },
-        'exclude keyword "In\\ttern" contains control characters.',
+        'exclude keyword "In\\ttern" contains invisible or control characters.',
+      ],
+      [
+        'ZwspExclude',
+        { includeKeywords: ['Go'], excludeKeywords: ['In\u200btern'], location: null },
+        'exclude keyword "In\\u200btern" contains invisible or control characters.',
       ],
       [
         'BadLocation',
         { includeKeywords: ['Go'], excludeKeywords: [], location: 'San\ttiago' },
-        'location "San\\ttiago" contains control characters.',
+        'location "San\\ttiago" contains invisible or control characters.',
+      ],
+      [
+        'TagLocation',
+        { includeKeywords: ['Go'], excludeKeywords: [], location: 'Chile\u{e0041}' },
+        'location "Chile\\u{e0041}" contains invisible or control characters.',
       ],
     ])(
-      'names the field and escaped value for stored control characters (%s)',
+      'names the field and escaped value for stored invisible or control characters (%s)',
       async (name, fields, expectedMessage) => {
-        await db.prisma.searchProfile.create({
+        const created = await db.prisma.searchProfile.create({
           data: { name, ...fields, workModes: [] },
         });
 
-        const finding = profiles.find(name);
+        const finding = profiles.find(created.id);
         await expect(finding).rejects.toBeInstanceOf(InvalidSearchProfileError);
         await expect(finding).rejects.toThrow(expectedMessage);
       },

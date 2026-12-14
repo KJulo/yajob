@@ -164,14 +164,67 @@ describe('yajob scrape', () => {
   });
   it.each([
     ['--keywords', 'Go\nDev'],
+    ['--keywords', 'Go\u202eDev'],
+    ['--keywords', 'Go\u200bDev'],
+    ['--keywords', 'Go\u2066Dev'],
+    ['--keywords', 'Go\u2028Dev'],
     ['--location', 'San\ttiago'],
-  ])('rejects controls in %s overrides before calling providers', async (flag, value) => {
-    await profile();
-    const search = vi.spyOn(FakeJobProvider.prototype, 'search');
-    const result = await cli('scrape', '--source', 'fake-alpha', flag, value);
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr).toContain('cannot contain control characters');
-    expect(search).not.toHaveBeenCalled();
+    ['--location', 'Chile\u202e'],
+    ['--location', 'Chile\u200b'],
+    ['--location', 'Chile\u2069'],
+    ['--location', 'San\u2028tiago'],
+  ])(
+    'rejects controls and invisible chars in %s overrides before calling providers',
+    async (flag, value) => {
+      await profile();
+      const search = vi.spyOn(FakeJobProvider.prototype, 'search');
+      const result = await cli('scrape', '--source', 'fake-alpha', flag, value);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain('cannot contain invisible or control characters');
+      expect(search).not.toHaveBeenCalled();
+    },
+  );
+
+  it('allows overriding a stored profile field that contains control characters', async () => {
+    await db.prisma.searchProfile.create({
+      data: {
+        name: 'BrokenLoc',
+        includeKeywords: ['Frontend'],
+        excludeKeywords: [],
+        location: 'San\ttiago',
+        workModes: [],
+      },
+    });
+    const result = await cli('scrape', '--source', 'fake-alpha', '--location', 'Chile');
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toContain('location Chile');
+    expect(result.stderr).toContain('Matches are not saved to profile BrokenLoc');
+  });
+
+  it('escapes unsafe stored profile names in scrape choose-profile and error messages', async () => {
+    const first = await db.prisma.searchProfile.create({
+      data: {
+        name: 'Bad\u001b\u202eName',
+        includeKeywords: ['Frontend'],
+        excludeKeywords: [],
+        location: null,
+        workModes: [],
+      },
+    });
+    await profile('Other');
+    const choose = await cli('scrape', '--source', 'fake-alpha');
+    expect(choose.exitCode).toBe(1);
+    expect(choose.stderr).toContain(
+      'Choose a profile with --profile: Bad\\u001b\\u202eName, Other.',
+    );
+    expect(choose.stderr).not.toContain('\u001b');
+    expect(choose.stderr).not.toContain('\u202e');
+
+    const selected = await cli('scrape', '--profile', first.id, '--source', 'fake-alpha');
+    expect(selected.exitCode).toBe(1);
+    expect(selected.stderr).toContain('Search profile "Bad\\u001b\\u202eName"');
+    expect(selected.stderr).not.toContain('\u001b');
+    expect(selected.stderr).not.toContain('\u202e');
   });
   it('trims whitespace around each comma-separated keyword', async () => {
     await profile();

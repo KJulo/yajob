@@ -16,23 +16,20 @@ import {
   SearchProfileNotFoundError,
 } from '../scrape/search-profile.js';
 import { KeywordSchema, uniqueIgnoringCase } from '../shared/keyword.schema.js';
+import { escapeTerminalText, hasUnsafeTextChars } from '../shared/unsafe-chars.js';
 
 const MAX_NAME_LENGTH = 80;
-/** C0 (U+0000–U+001F), DEL (U+007F) and C1 (U+0080–U+009F) control characters. */
-const CONTROL_CHARS = /\p{Cc}/u;
-const INVISIBLE_NAME_CHARS =
-  /[\p{Cc}\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/u;
 
 /** What a new search profile is made of. Keywords are trimmed and de-duplicated (ignoring case). */
 export const SearchProfileInputSchema = z
   .object({
     name: z
       .string()
-      .refine((name) => !INVISIBLE_NAME_CHARS.test(name), {
+      .trim()
+      .refine((name) => !hasUnsafeTextChars(name), {
         error: 'The name cannot contain invisible or control characters.',
         abort: true,
       })
-      .trim()
       .min(1, 'The name cannot be empty.')
       .max(
         MAX_NAME_LENGTH,
@@ -46,8 +43,8 @@ export const SearchProfileInputSchema = z
     location: z
       .string()
       .trim()
-      .refine((location) => !CONTROL_CHARS.test(location), {
-        error: 'The location cannot contain control characters.',
+      .refine((location) => !hasUnsafeTextChars(location), {
+        error: 'The location cannot contain invisible or control characters.',
         abort: true,
       })
       .nullish()
@@ -143,7 +140,7 @@ export class SearchProfileNameTakenError extends Error {
 export class SearchProfileService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Parses stored criteria and rejects control characters. */
+  /** Parses stored criteria and rejects invisible or control characters. */
   parseRow(row: SearchProfile): ParsedSearchProfile {
     return parseManagedSearchProfile(row);
   }
@@ -260,49 +257,72 @@ async function findByRef(
   return byId ?? byName;
 }
 
-/** Reject unsafe stored criteria as well as new input. */
-export function parseManagedSearchProfile(row: SearchProfile): ParsedSearchProfile {
-  const profile = parseSearchProfile(row);
+/** Validate a parsed (or overridden effective) profile: trim, deduplicate, and reject unsafe text. */
+export function validateManagedSearchProfile(profile: ParsedSearchProfile): ParsedSearchProfile {
+  const name = profile.name.trim();
+  if (name === '') {
+    throw new InvalidSearchProfileError(profile.id, 'name cannot be empty.');
+  }
+  if (hasUnsafeTextChars(name)) {
+    throw new InvalidSearchProfileError(
+      profile.id,
+      `name ${escapeTerminalText(JSON.stringify(name))} contains invisible or control characters.`,
+    );
+  }
   const rawInclude = profile.includeKeywords
     .map((keyword) => keyword.trim())
     .filter((keyword) => keyword !== '');
   const rawExclude = profile.excludeKeywords
     .map((keyword) => keyword.trim())
     .filter((keyword) => keyword !== '');
-  const badInclude = rawInclude.find((value) => CONTROL_CHARS.test(value));
+  const badInclude = rawInclude.find(hasUnsafeTextChars);
   if (badInclude !== undefined) {
     throw new InvalidSearchProfileError(
-      row.id,
-      `include keyword ${escapeControlChars(badInclude)} contains control characters.`,
+      profile.id,
+      `include keyword ${escapeTerminalText(JSON.stringify(badInclude))} contains invisible or control characters.`,
     );
   }
-  const badExclude = rawExclude.find((value) => CONTROL_CHARS.test(value));
+  const badExclude = rawExclude.find(hasUnsafeTextChars);
   if (badExclude !== undefined) {
     throw new InvalidSearchProfileError(
-      row.id,
-      `exclude keyword ${escapeControlChars(badExclude)} contains control characters.`,
+      profile.id,
+      `exclude keyword ${escapeTerminalText(JSON.stringify(badExclude))} contains invisible or control characters.`,
     );
   }
-  if (profile.location !== null && CONTROL_CHARS.test(profile.location)) {
+  const trimmedLocation = profile.location?.trim() ?? '';
+  const location = trimmedLocation === '' ? null : trimmedLocation;
+  if (location !== null && hasUnsafeTextChars(location)) {
     throw new InvalidSearchProfileError(
-      row.id,
-      `location ${escapeControlChars(profile.location)} contains control characters.`,
+      profile.id,
+      `location ${escapeTerminalText(JSON.stringify(location))} contains invisible or control characters.`,
     );
   }
   const includeKeywords = uniqueIgnoringCase(rawInclude);
   const excludeKeywords = uniqueIgnoringCase(rawExclude);
   return {
     ...profile,
+    name,
     includeKeywords,
     excludeKeywords,
+    location,
   };
 }
 
-function escapeControlChars(value: string): string {
-  return JSON.stringify(value).replace(
-    /\p{Cc}/gu,
-    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
-  );
+/** Returns the validated profile, or `null` when its stored fields are invalid. */
+export function tryValidateManagedSearchProfile(
+  profile: ParsedSearchProfile,
+): ParsedSearchProfile | null {
+  try {
+    return validateManagedSearchProfile(profile);
+  } catch (error) {
+    if (error instanceof InvalidSearchProfileError) return null;
+    throw error;
+  }
+}
+
+/** Reject unsafe stored criteria as well as new input. */
+export function parseManagedSearchProfile(row: SearchProfile): ParsedSearchProfile {
+  return validateManagedSearchProfile(parseSearchProfile(row));
 }
 
 /** Accepted work modes for profile input, in their stored spelling. */
@@ -343,10 +363,12 @@ async function findByNameIgnoringCase(
   const exact = await prisma.searchProfile.findUnique({ where: { name } });
   if (exact !== null) return exact;
   const wanted = foldCase(name);
-  const rows = await prisma.searchProfile.findMany();
+  const rows = await prisma.searchProfile.findMany({ select: { id: true, name: true } });
   const matches = rows.filter((row) => foldCase(row.name) === wanted);
   if (matches.length > 1) {
     throw new AmbiguousSearchProfileError(name);
   }
-  return matches[0] ?? null;
+  const match = matches[0];
+  if (match === undefined) return null;
+  return prisma.searchProfile.findUnique({ where: { id: match.id } });
 }
