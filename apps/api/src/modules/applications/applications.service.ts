@@ -6,6 +6,8 @@ import {
   ApplicationEventType,
   ApplicationStatus,
   type Contact,
+  classifyDatabaseFailure,
+  DatabaseBusyError,
   Prisma,
   PrismaService,
 } from '../../database/index.js';
@@ -165,7 +167,8 @@ export function replayStatus(events: readonly ApplicationEvent[]): ApplicationSt
  * queries `JobOffer`: callers look offers up through discovery's public API and pass the snapshot.
  *
  * Every write that records an event also bumps `Application.updatedAt` in the same transaction, so
- * `updatedAt` is the application's last activity.
+ * `updatedAt` is the application's last activity. Busy failures surface as DatabaseBusyError
+ * and are not retried.
  */
 @Injectable()
 export class ApplicationsService {
@@ -173,67 +176,69 @@ export class ApplicationsService {
 
   /** Creates an application with its `created` event, plus a `note` event when `note` is given. */
   async create(input: CreateApplicationInput): Promise<Application> {
-    const url = requireText('url', input.url);
-    const status = input.status ?? ApplicationStatus.saved;
-    if (!INITIAL_STATUSES.includes(status)) {
-      throw new InvalidApplicationInputError(
-        'status',
-        `A new application starts as "saved" or "applied", not "${status}".`,
-      );
-    }
-    const jobOfferId =
-      input.jobOfferId === undefined || input.jobOfferId === null
-        ? null
-        : requireText('job offer id', input.jobOfferId);
-    const note =
-      input.note === undefined || input.note === null ? null : requireText('note', input.note);
-    // An insert is a write from the first statement, so `create` follows the write-first rule.
-    return this.prisma.$transaction(async (tx) => {
-      // A new application has no events yet, so the clock alone orders them.
-      const now = new Date();
-      // The note event, when there is one, comes one millisecond after the `created` event.
-      const noteAt = new Date(now.getTime() + 1);
-      let application: Application;
-      try {
-        application = await tx.application.create({
-          data: {
-            url,
-            jobOfferId,
-            title: optionalText(input.title),
-            company: optionalText(input.company),
-            source: optionalText(input.source),
-            salaryExpectation: optionalText(input.salaryExpectation),
-            status,
-            appliedAt: status === ApplicationStatus.applied ? now : null,
-            createdAt: now,
-            updatedAt: note === null ? now : noteAt,
-          },
-        });
-      } catch (error) {
-        throw jobOfferId === null ? error : jobOfferError(error, jobOfferId);
+    return this.busyAware(async () => {
+      const url = requireText('url', input.url);
+      const status = input.status ?? ApplicationStatus.saved;
+      if (!INITIAL_STATUSES.includes(status)) {
+        throw new InvalidApplicationInputError(
+          'status',
+          `A new application starts as "saved" or "applied", not "${status}".`,
+        );
       }
-      await tx.applicationEvent.create({
-        data: {
-          applicationId: application.id,
-          type: ApplicationEventType.created,
-          toStatus: status,
-          // Kept in the history even after the offer row is deleted (SetNull clears the column).
-          jobOfferId,
-          createdAt: now,
-        },
-      });
-      if (note !== null) {
+      const jobOfferId =
+        input.jobOfferId === undefined || input.jobOfferId === null
+          ? null
+          : requireText('job offer id', input.jobOfferId);
+      const note =
+        input.note === undefined || input.note === null ? null : requireText('note', input.note);
+      // An insert is a write from the first statement, so `create` follows the write-first rule.
+      return this.prisma.$transaction(async (tx) => {
+        // A new application has no events yet, so the clock alone orders them.
+        const now = new Date();
+        // The note event, when there is one, comes one millisecond after the `created` event.
+        const noteAt = new Date(now.getTime() + 1);
+        let application: Application;
+        try {
+          application = await tx.application.create({
+            data: {
+              url,
+              jobOfferId,
+              title: optionalText(input.title),
+              company: optionalText(input.company),
+              source: optionalText(input.source),
+              salaryExpectation: optionalText(input.salaryExpectation),
+              status,
+              appliedAt: status === ApplicationStatus.applied ? now : null,
+              createdAt: now,
+              updatedAt: note === null ? now : noteAt,
+            },
+          });
+        } catch (error) {
+          throw jobOfferId === null ? error : jobOfferError(error, jobOfferId);
+        }
         await tx.applicationEvent.create({
           data: {
             applicationId: application.id,
-            type: ApplicationEventType.note,
-            note,
-            createdAt: noteAt,
+            type: ApplicationEventType.created,
+            toStatus: status,
+            // Kept in the history even after the offer row is deleted (SetNull clears the column).
+            jobOfferId,
+            createdAt: now,
           },
         });
-      }
-      return application;
-    }, TRANSACTION_OPTIONS);
+        if (note !== null) {
+          await tx.applicationEvent.create({
+            data: {
+              applicationId: application.id,
+              type: ApplicationEventType.note,
+              note,
+              createdAt: noteAt,
+            },
+          });
+        }
+        return application;
+      }, TRANSACTION_OPTIONS);
+    });
   }
 
   /**
@@ -246,51 +251,55 @@ export class ApplicationsService {
     to: ApplicationStatus,
     options: { readonly note?: string | null } = {},
   ): Promise<{ application: Application; previousStatus: ApplicationStatus }> {
-    const note =
-      options.note === undefined || options.note === null
-        ? null
-        : requireText('note', options.note);
-    return this.prisma.$transaction(async (tx) => {
-      const current = await this.lock(tx, id);
-      const from = current.status;
-      if (!canTransition(from, to)) throw new InvalidStatusTransitionError(from, to);
-      const now = await this.nextEventTime(tx, id);
-      const updated = await tx.application.update({
-        where: { id },
-        data: {
-          status: to,
-          updatedAt: now,
-          // The first time it is applied for; a later move keeps the original date.
-          ...(to === ApplicationStatus.applied && current.appliedAt === null
-            ? { appliedAt: now }
-            : {}),
-        },
-      });
-      await tx.applicationEvent.create({
-        data: {
-          applicationId: id,
-          type: ApplicationEventType.status_changed,
-          fromStatus: from,
-          toStatus: to,
-          note,
-          createdAt: now,
-        },
-      });
-      return { application: updated, previousStatus: from };
-    }, TRANSACTION_OPTIONS);
+    return this.busyAware(async () => {
+      const note =
+        options.note === undefined || options.note === null
+          ? null
+          : requireText('note', options.note);
+      return this.prisma.$transaction(async (tx) => {
+        const current = await this.lock(tx, id);
+        const from = current.status;
+        if (!canTransition(from, to)) throw new InvalidStatusTransitionError(from, to);
+        const now = await this.nextEventTime(tx, id);
+        const updated = await tx.application.update({
+          where: { id },
+          data: {
+            status: to,
+            updatedAt: now,
+            // The first time it is applied for; a later move keeps the original date.
+            ...(to === ApplicationStatus.applied && current.appliedAt === null
+              ? { appliedAt: now }
+              : {}),
+          },
+        });
+        await tx.applicationEvent.create({
+          data: {
+            applicationId: id,
+            type: ApplicationEventType.status_changed,
+            fromStatus: from,
+            toStatus: to,
+            note,
+            createdAt: now,
+          },
+        });
+        return { application: updated, previousStatus: from };
+      }, TRANSACTION_OPTIONS);
+    });
   }
 
   /** Records a `note` event. */
   async addNote(id: string, text: string): Promise<ApplicationEvent> {
-    const note = requireText('note', text);
-    return this.prisma.$transaction(async (tx) => {
-      await this.lock(tx, id);
-      const now = await this.nextEventTime(tx, id);
-      await tx.application.update({ where: { id }, data: { updatedAt: now } });
-      return tx.applicationEvent.create({
-        data: { applicationId: id, type: ApplicationEventType.note, note, createdAt: now },
-      });
-    }, TRANSACTION_OPTIONS);
+    return this.busyAware(async () => {
+      const note = requireText('note', text);
+      return this.prisma.$transaction(async (tx) => {
+        await this.lock(tx, id);
+        const now = await this.nextEventTime(tx, id);
+        await tx.application.update({ where: { id }, data: { updatedAt: now } });
+        return tx.applicationEvent.create({
+          data: { applicationId: id, type: ApplicationEventType.note, note, createdAt: now },
+        });
+      }, TRANSACTION_OPTIONS);
+    });
   }
 
   /**
@@ -299,101 +308,129 @@ export class ApplicationsService {
    * `url` is never replaced.
    */
   async linkJobOffer(id: string, input: LinkJobOfferInput): Promise<Application> {
-    const jobOfferId = requireText('job offer id', input.jobOfferId);
-    return this.prisma.$transaction(async (tx) => {
-      const current = await this.lock(tx, id);
-      if (current.jobOfferId !== null) {
-        throw new ApplicationJobOfferConflictError(
-          'already-linked',
-          current.jobOfferId,
-          id,
-          jobOfferId,
-        );
-      }
-      const now = await this.nextEventTime(tx, id);
-      let updated: Application;
-      try {
-        updated = await tx.application.update({
-          where: { id },
-          data: {
+    return this.busyAware(async () => {
+      const jobOfferId = requireText('job offer id', input.jobOfferId);
+      return this.prisma.$transaction(async (tx) => {
+        const current = await this.lock(tx, id);
+        if (current.jobOfferId !== null) {
+          throw new ApplicationJobOfferConflictError(
+            'already-linked',
+            current.jobOfferId,
+            id,
             jobOfferId,
-            title: current.title ?? optionalText(input.title),
-            company: current.company ?? optionalText(input.company),
-            source: current.source ?? optionalText(input.source),
-            updatedAt: now,
+          );
+        }
+        const now = await this.nextEventTime(tx, id);
+        let updated: Application;
+        try {
+          updated = await tx.application.update({
+            where: { id },
+            data: {
+              jobOfferId,
+              title: current.title ?? optionalText(input.title),
+              company: current.company ?? optionalText(input.company),
+              source: current.source ?? optionalText(input.source),
+              updatedAt: now,
+            },
+          });
+        } catch (error) {
+          throw jobOfferError(error, jobOfferId);
+        }
+        await tx.applicationEvent.create({
+          data: {
+            applicationId: id,
+            type: ApplicationEventType.job_offer_linked,
+            jobOfferId,
+            createdAt: now,
           },
         });
-      } catch (error) {
-        throw jobOfferError(error, jobOfferId);
-      }
-      await tx.applicationEvent.create({
-        data: {
-          applicationId: id,
-          type: ApplicationEventType.job_offer_linked,
-          jobOfferId,
-          createdAt: now,
-        },
-      });
-      return updated;
-    }, TRANSACTION_OPTIONS);
+        return updated;
+      }, TRANSACTION_OPTIONS);
+    });
   }
 
   /** Adds a contact to an application. Counts as activity: it bumps `updatedAt`. */
   async addContact(id: string, input: AddContactInput): Promise<Contact> {
-    const name = requireText('contact name', input.name);
-    return this.prisma.$transaction(async (tx) => {
-      await this.lock(tx, id);
-      const now = await this.nextEventTime(tx, id);
-      await tx.application.update({ where: { id }, data: { updatedAt: now } });
-      return tx.contact.create({
-        data: {
-          applicationId: id,
-          name,
-          role: optionalText(input.role),
-          email: optionalText(input.email),
-          linkedinUrl: optionalText(input.linkedinUrl),
-          createdAt: now,
-        },
-      });
-    }, TRANSACTION_OPTIONS);
+    return this.busyAware(async () => {
+      const name = requireText('contact name', input.name);
+      return this.prisma.$transaction(async (tx) => {
+        await this.lock(tx, id);
+        const now = await this.nextEventTime(tx, id);
+        await tx.application.update({ where: { id }, data: { updatedAt: now } });
+        return tx.contact.create({
+          data: {
+            applicationId: id,
+            name,
+            role: optionalText(input.role),
+            email: optionalText(input.email),
+            linkedinUrl: optionalText(input.linkedinUrl),
+            createdAt: now,
+          },
+        });
+      }, TRANSACTION_OPTIONS);
+    });
   }
 
   /** The application with its events (chronological, ties by id) and contacts (oldest first). */
   async get(id: string): Promise<ApplicationWithHistory> {
-    // One transaction, so the application, its events and its contacts come from one snapshot.
-    const application = await this.prisma.$transaction(
-      (tx) =>
-        tx.application.findUnique({
-          where: { id },
-          include: {
-            events: { orderBy: EVENT_ORDER },
-            contacts: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
-          },
-        }),
-      TRANSACTION_OPTIONS,
-    );
-    if (application === null) throw new ApplicationNotFoundError(id);
-    return application;
+    return this.busyAware(async () => {
+      // One transaction, so the application, its events and its contacts come from one snapshot.
+      const application = await this.prisma.$transaction(
+        (tx) =>
+          tx.application.findUnique({
+            where: { id },
+            include: {
+              events: { orderBy: EVENT_ORDER },
+              contacts: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+            },
+          }),
+        TRANSACTION_OPTIONS,
+      );
+      if (application === null) throw new ApplicationNotFoundError(id);
+      return application;
+    });
   }
 
   /** The application's events, chronological (ties by id). */
   async history(id: string): Promise<ApplicationEvent[]> {
-    return (await this.get(id)).events;
+    return this.busyAware(async () => {
+      return (await this.get(id)).events;
+    });
   }
 
   /** Applications, most recent activity first (ties by id). */
   async list(filter: ApplicationListFilter = {}): Promise<Application[]> {
-    const where: Prisma.ApplicationWhereInput = {};
-    if (filter.statuses !== undefined && filter.statuses.length > 0) {
-      where.status = { in: [...filter.statuses] };
-    }
-    if (filter.updatedSince !== undefined) {
-      where.updatedAt = { gte: filter.updatedSince };
-    }
-    return this.prisma.application.findMany({
-      where,
-      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+    return this.busyAware(async () => {
+      const where: Prisma.ApplicationWhereInput = {};
+      if (filter.statuses !== undefined && filter.statuses.length > 0) {
+        where.status = { in: [...filter.statuses] };
+      }
+      if (filter.updatedSince !== undefined) {
+        where.updatedAt = { gte: filter.updatedSince };
+      }
+      return this.prisma.application.findMany({
+        where,
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      });
     });
+  }
+
+  private async busyAware<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (
+        error instanceof DatabaseBusyError ||
+        error instanceof ApplicationNotFoundError ||
+        error instanceof InvalidStatusTransitionError ||
+        error instanceof ApplicationJobOfferConflictError ||
+        error instanceof JobOfferNotFoundError ||
+        error instanceof InvalidApplicationInputError
+      )
+        throw error;
+      if (classifyDatabaseFailure(error) === 'retryable') throw new DatabaseBusyError(error);
+      throw error;
+    }
   }
 
   /**
