@@ -1,3 +1,4 @@
+import { trimAsciiWhitespace } from '../modules/discovery/index.js';
 import { displayWidth, isZeroWidthCodePoint } from './display-width.js';
 
 /**
@@ -113,7 +114,7 @@ function sanitizeTerminalCellPreservingWhitespace(text: string): string {
 }
 
 /**
- * Sanitizes a URL for terminal display: trims surrounding whitespace, shows parseable
+ * Sanitizes a URL for terminal display: trims surrounding ASCII whitespace, shows parseable
  * `http:`/`https:` URLs in normalized WHATWG form via `new URL().href` (punycode hosts, and ASCII
  * tabs/newlines dropped by the WHATWG parser) while keeping the trimmed input as fallback for
  * anything else, then UTF-8 percent-encodes every non-ASCII code point plus ASCII controls and
@@ -123,7 +124,7 @@ function sanitizeTerminalCellPreservingWhitespace(text: string): string {
  * `sanitizeTerminalCell` pass.
  */
 export function sanitizeTerminalUrl(url: string): string {
-  const trimmed = url.trim();
+  const trimmed = trimAsciiWhitespace(url);
   let normalized = trimmed;
   try {
     const parsed = new URL(trimmed);

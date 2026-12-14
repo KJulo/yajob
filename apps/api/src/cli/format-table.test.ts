@@ -129,8 +129,15 @@ describe('sanitizeTerminalUrl', () => {
     ).toBe(
       'https://example.com/jobs/%1B]8;;https://evil.test%07%E2%80%AE%C2%AD%E2%81%A0%EF%BF%BD%E2%80%8C%20%0Ba%E2%80%A8%E2%80%8B%E2%A0%80%20b',
     );
+    expect(sanitizeTerminalUrl('  https://example.com/a  ')).toBe('https://example.com/a');
     expect(sanitizeTerminalUrl('  https://example.com/a\uDFFFb  ')).toBe(
       'https://example.com/a%EF%BF%BDb',
+    );
+    expect(sanitizeTerminalUrl('\ufeffhttps://example.com/a')).toBe(
+      '%EF%BB%BFhttps://example.com/a',
+    );
+    expect(sanitizeTerminalUrl('https://example.com/a\u2028')).toBe(
+      'https://example.com/a%E2%80%A8',
     );
     expect(sanitizeTerminalUrl('  https://bücher.example/jobs/práctica  ')).toBe(
       'https://xn--bcher-kva.example/jobs/pr%C3%A1ctica',
