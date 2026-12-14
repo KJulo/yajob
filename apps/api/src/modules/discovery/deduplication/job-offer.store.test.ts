@@ -727,7 +727,7 @@ describe('JobOfferStore', () => {
       reconcile.mockRestore();
     });
 
-    it('resets the database breaker after each successful candidate query', async () => {
+    it('trips the database breaker across failing live-group chunk queries', async () => {
       const page = Array.from({ length: 500 }, (_, i) => ({
         fingerprint: String(i).padStart(4, '0'),
       }));
@@ -749,14 +749,16 @@ describe('JobOfferStore', () => {
         repaired: 0,
         failed: 0,
         queryFailures: 3,
-        stoppedEarly: false,
+        stoppedEarly: true,
       });
-      expect(groupBy).toHaveBeenCalledTimes(4);
-      expect(find).toHaveBeenCalledTimes(4);
-      expect(warn).toHaveBeenCalledTimes(3);
+      expect(groupBy).toHaveBeenCalledTimes(3);
+      expect(find).toHaveBeenCalledTimes(3);
+      expect(warn).toHaveBeenLastCalledWith(
+        expect.stringContaining('3 retryable database failures since the last successful repair'),
+      );
     });
 
-    it('resets the database-failure streak after a successful live-group read', async () => {
+    it('does not reset the streak after a successful live-group read', async () => {
       const page = (prefix: string) => [
         { fingerprint: `${prefix}-0` },
         { fingerprint: `${prefix}-1` },
@@ -779,13 +781,15 @@ describe('JobOfferStore', () => {
       const warn = vi.spyOn(Logger.prototype, 'warn');
 
       expect(await store.repairUnpublishedRoots(undefined, 2)).toMatchObject({
-        repaired: 2,
+        repaired: 0,
         failed: 3,
         queryFailures: 0,
-        stoppedEarly: false,
+        stoppedEarly: true,
       });
-      expect(reconcile).toHaveBeenCalledTimes(5);
-      expect(warn).toHaveBeenCalledTimes(3);
+      expect(reconcile).toHaveBeenCalledTimes(3);
+      expect(warn).toHaveBeenLastCalledWith(
+        expect.stringContaining('3 retryable database failures since the last successful repair'),
+      );
       reconcile.mockRestore();
     });
 
@@ -814,7 +818,7 @@ describe('JobOfferStore', () => {
       expect(reconcile).toHaveBeenCalledTimes(5);
       expect(warn).toHaveBeenCalledTimes(5);
       expect(warn).toHaveBeenLastCalledWith(
-        expect.stringContaining('3 consecutive retryable database failures'),
+        expect.stringContaining('3 retryable database failures since the last successful repair'),
       );
       reconcile.mockRestore();
     });
@@ -842,7 +846,7 @@ describe('JobOfferStore', () => {
       });
       expect(reconcile).toHaveBeenCalledTimes(5);
       expect(warn).toHaveBeenLastCalledWith(
-        expect.stringContaining('3 consecutive retryable database failures'),
+        expect.stringContaining('3 retryable database failures since the last successful repair'),
       );
       reconcile.mockRestore();
     });
@@ -880,6 +884,52 @@ describe('JobOfferStore', () => {
       });
       expect(query).toHaveBeenCalledTimes(3);
       expect(query.mock.calls[0]?.[0]).toEqual(query.mock.calls[1]?.[0]);
+    });
+
+    it.each([
+      {
+        kind: 'sqlite',
+        originalCode: 'SQLITE_READONLY_RECOVERY',
+        originalMessage: 'attempt to write a readonly database',
+        message: 'attempt to write a readonly database',
+        extendedCode: 264,
+      },
+      {
+        kind: 'sqlite',
+        originalCode: 'SQLITE_IOERR_LOCK',
+        originalMessage: 'disk I/O error',
+        message: 'disk I/O error',
+        extendedCode: 3850,
+      },
+      {
+        kind: 'sqlite',
+        code: 'SQLITE_READONLY_CANTLOCK',
+        message: 'attempt to write a readonly database',
+      },
+      { kind: 'sqlite', extendedCode: 264, message: 'attempt to write a readonly database' },
+    ])('retries transient adapter record %o', async (error) => {
+      const prisma = moduleRef.get(PrismaService);
+      vi.spyOn(prisma.jobOffer, 'groupBy').mockRejectedValue({ cause: error });
+      expect(await store.repairUnpublishedRoots()).toMatchObject({
+        queryFailures: 3,
+        retryableOnly: true,
+        stoppedEarly: true,
+      });
+    });
+
+    it('treats an IOERR_READ adapter record as fatal', async () => {
+      const prisma = moduleRef.get(PrismaService);
+      vi.spyOn(prisma.jobOffer, 'groupBy').mockRejectedValue({
+        kind: 'sqlite',
+        originalCode: 'SQLITE_IOERR_READ',
+        message: 'disk I/O error',
+        extendedCode: 266,
+      });
+      expect(await store.repairUnpublishedRoots()).toMatchObject({
+        queryFailures: 1,
+        retryableOnly: false,
+        stoppedEarly: true,
+      });
     });
 
     it.each([266, 13, 14, 8])('treats extended code %i as fatal', async (extendedCode) => {

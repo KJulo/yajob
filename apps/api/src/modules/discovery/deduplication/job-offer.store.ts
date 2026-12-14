@@ -50,6 +50,16 @@ function classifyDatabaseFailure(error: unknown): 'retryable' | 'fatal' | 'other
     if (current === null || typeof current !== 'object' || seen.has(current)) continue;
     seen.add(current);
     const record = current as Record<string, unknown>;
+    const extendedCode = record.extendedCode;
+    const transientRecord =
+      (typeof extendedCode === 'number' &&
+        ([264, 520, 3850, 5130].includes(extendedCode) || [5, 6].includes(extendedCode & 255))) ||
+      [record.code, record.originalCode].some(
+        (code) =>
+          typeof code === 'string' &&
+          /^SQLITE_(?:READONLY_RECOVERY|READONLY_CANTLOCK|IOERR_LOCK|IOERR_SHMLOCK)$/i.test(code),
+      );
+    if (transientRecord) retryable = true;
     for (const value of [
       record.code,
       record.originalCode,
@@ -66,6 +76,7 @@ function classifyDatabaseFailure(error: unknown): 'retryable' | 'fatal' | 'other
       );
       // SQLITE_CANTOPEN is intentionally treated as fatal.
       if (
+        !transientRecord &&
         /SQLITE_(FULL|IOERR|READONLY|CORRUPT|CANTOPEN|NOTADB)|database (?:is readonly|or disk is full)|disk I\/O error|attempt to write a readonly database/i.test(
           remaining,
         )
@@ -83,7 +94,7 @@ function classifyDatabaseFailure(error: unknown): 'retryable' | 'fatal' | 'other
       const code = record.extendedCode & 255;
       if ([264, 520, 3850, 5130].includes(record.extendedCode) || [5, 6].includes(code)) {
         retryable = true;
-      } else if ([8, 10, 11, 13, 14, 26].includes(code)) return 'fatal';
+      } else if (!transientRecord && [8, 10, 11, 13, 14, 26].includes(code)) return 'fatal';
     }
     pending.push(record.cause, record.meta, record.driverAdapterError);
   }
@@ -322,7 +333,7 @@ export class JobOfferStore {
       stoppedEarly,
     });
     if (signal?.aborted) return finish(true);
-    // Counts retryable database failures since the last successful database operation.
+    // Counts retryable database failures since the last successful repair.
     let consecutiveDatabaseFailures = 0;
     let lastFingerprint: string | undefined;
 
@@ -339,7 +350,6 @@ export class JobOfferStore {
           take: chunkSize,
         });
         candidates = rows;
-        consecutiveDatabaseFailures = 0;
       } catch (error) {
         counts.queryFailures++;
         const kind = classifyDatabaseFailure(error);
@@ -375,7 +385,6 @@ export class JobOfferStore {
           select: { fingerprint: true },
           distinct: ['fingerprint'],
         });
-        consecutiveDatabaseFailures = 0;
       } catch (error) {
         counts.queryFailures++;
         counts.groupsSkipped += fingerprints.length;
@@ -392,7 +401,7 @@ export class JobOfferStore {
         if (kind === 'fatal') return finish(true);
         if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
           this.logger.warn(
-            `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} consecutive retryable database failures`,
+            `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} retryable database failures since the last successful repair`,
           );
           return finish(true);
         }
@@ -422,7 +431,7 @@ export class JobOfferStore {
           if (kind === 'fatal') return finish(true);
           if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
             this.logger.warn(
-              `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} consecutive retryable database failures`,
+              `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} retryable database failures since the last successful repair`,
             );
             return finish(true);
           }

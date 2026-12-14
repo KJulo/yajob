@@ -701,6 +701,23 @@ describe('ScrapeRunService', () => {
     );
   });
 
+  it('caps fatal candidate query failures after three passes', async () => {
+    const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
+    const store = moduleRef?.get(JobOfferStore);
+    if (store === undefined) throw new Error('Missing store');
+    const query = vi
+      .spyOn(prisma.jobOffer, 'groupBy')
+      .mockRejectedValue(new Error('SQLITE_CORRUPT'));
+    const repair = vi.spyOn(store, 'repairUnpublishedRoots');
+    const warn = vi.spyOn(Logger.prototype, 'warn');
+    for (let i = 0; i < 4; i++) await service.scrape(profileId);
+    expect(repair).toHaveBeenCalledTimes(3);
+    expect(query).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('3 non-retryable and 0 retryable failed passes'),
+    );
+  });
+
   it('resets the retryable cap when a failed pass repairs a group', async () => {
     const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
     const store = moduleRef?.get(JobOfferStore);
