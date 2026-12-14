@@ -6,6 +6,7 @@ import {
   ApplicationNotFoundError,
   ApplicationsService,
   ApplicationStatus,
+  canTransition,
   InvalidStatusTransitionError,
   JobOfferNotFoundError,
 } from '../../../modules/applications/index.js';
@@ -126,16 +127,69 @@ export class ApplyCommand extends CommandRunner {
           );
         const unlinked = sameUrl.find((app) => app.jobOfferId === null);
         if (unlinked) {
-          const application = await this.applications.linkJobOffer(unlinked.id, {
-            jobOfferId: input.jobOfferId,
-            title: input.title ?? null,
-            company: input.company ?? null,
-            source: input.source ?? null,
-          });
-          if (note !== undefined) await this.applications.addNote(application.id, note);
+          const offerId = input.jobOfferId;
+          let application;
+          try {
+            application = await this.applications.linkJobOffer(unlinked.id, {
+              jobOfferId: offerId,
+              title: input.title ?? null,
+              company: input.company ?? null,
+              source: input.source ?? null,
+            });
+          } catch (error) {
+            if (error instanceof ApplicationJobOfferConflictError) {
+              if (error.reason === 'already-linked')
+                throw new CliError(
+                  `Application ${escapeTerminalText(unlinked.id)} was linked to another job offer meanwhile; try again.`,
+                );
+              throw new CliError(
+                `Job offer "${escapeTerminalText(offerId)}" already has an application.`,
+              );
+            }
+            throw error;
+          }
+          const id = escapeTerminalText(application.id);
+          const escapedOfferId = escapeTerminalText(offerId);
           this.output.line(
-            `Linked existing application ${escapeTerminalText(application.id)} (${application.status}) to job offer ${escapeTerminalText(input.jobOfferId)}: ${applicationTarget(application)}`,
+            `Linked existing application ${id} to job offer ${escapedOfferId}: ${applicationTarget(application)}`,
           );
+          if (status !== application.status) {
+            if (canTransition(application.status, status)) {
+              try {
+                const updated = await this.applications.changeStatus(application.id, status);
+                this.output.line(
+                  `Application ${id}: ${updated.previousStatus} → ${updated.application.status}`,
+                );
+              } catch (error) {
+                if (error instanceof ApplicationNotFoundError)
+                  throw missingApplication(application.id);
+                const message = escapeTerminalText(
+                  error instanceof Error ? error.message : String(error),
+                );
+                throw new CliError(
+                  `Linked application ${id} to job offer ${escapedOfferId}, but changing the status failed: ${message}. Finish with: yajob status ${id} ${status}`,
+                );
+              }
+            } else {
+              this.output.line(
+                `Application ${id} stays ${application.status}; it cannot move to ${status}.`,
+              );
+            }
+          }
+          if (note !== undefined) {
+            try {
+              await this.applications.addNote(application.id, note);
+            } catch (error) {
+              if (error instanceof ApplicationNotFoundError)
+                throw missingApplication(application.id);
+              const message = escapeTerminalText(
+                error instanceof Error ? error.message : String(error),
+              );
+              throw new CliError(
+                `Linked application ${id} to job offer ${escapedOfferId}, but adding the note failed: ${message}. Finish with: yajob note ${id} -- "${escapeTerminalText(note)}"`,
+              );
+            }
+          }
           return;
         }
       }

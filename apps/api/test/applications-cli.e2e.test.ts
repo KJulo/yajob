@@ -113,22 +113,53 @@ describe('application CLI', () => {
         company: 'Acme',
       },
     });
-    const result = await yajob('apply', offer.id, '--status', 'applied', '--note', 'follow up');
+    const result = await yajob('apply', offer.id, '--note', 'follow up');
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain(
-      `Linked existing application ${original.id} (saved) to job offer later: Engineer at Acme`,
+      `Linked existing application ${original.id} to job offer later: Engineer at Acme`,
     );
     const linked = await db.prisma.application.findUniqueOrThrow({
       where: { id: original.id },
       include: { events: true },
     });
+    expect(result.stdout).toContain(`Application ${original.id}: saved → applied`);
     expect(linked.jobOfferId).toBe(offer.id);
+    expect(linked.status).toBe('applied');
+    expect(linked.appliedAt).not.toBeNull();
+    expect(linked.events.filter((event) => event.type === 'status_changed')).toHaveLength(1);
     expect(linked.events.filter((event) => event.type === 'job_offer_linked')).toHaveLength(1);
     expect(linked.events.some((event) => event.note === 'follow up')).toBe(true);
     expect(await db.prisma.application.count()).toBe(1);
     const duplicate = await yajob('apply', offer.id);
     expect(duplicate.exitCode).toBe(1);
     expect(duplicate.stderr).toContain(`Job offer "later" already has application ${original.id}.`);
+  });
+
+  it('keeps an interviewing application when the requested transition is invalid', async () => {
+    await yajob('apply', 'https://a.example/interview');
+    const original = await db.prisma.application.findFirstOrThrow();
+    await yajob('status', original.id, 'interviewing');
+    const offer = await db.prisma.jobOffer.create({
+      data: {
+        id: 'interview',
+        source: 'board',
+        externalId: 'interview',
+        url: original.url,
+        title: 'Engineer',
+        company: 'Acme',
+      },
+    });
+    const result = await yajob('apply', offer.id, '--note', 'follow up');
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(
+      `Application ${original.id} stays interviewing; it cannot move to applied.`,
+    );
+    const linked = await db.prisma.application.findUniqueOrThrow({
+      where: { id: original.id },
+      include: { events: true },
+    });
+    expect(linked).toMatchObject({ jobOfferId: offer.id, status: 'interviewing' });
+    expect(linked.events.some((event) => event.note === 'follow up')).toBe(true);
   });
 
   it('uses the URL for blank offer titles and omits blank companies', async () => {
