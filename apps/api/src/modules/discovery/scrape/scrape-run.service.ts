@@ -31,7 +31,7 @@ import { mergeJobDetail } from '../providers/merge-job-detail.js';
 import { KeywordSchema as keyword, uniqueIgnoringCase } from '../shared/keyword.schema.js';
 import { hasUnsafeTextChars, trimAsciiWhitespace } from '../shared/unsafe-chars.js';
 import { createJobFilter, type JobFilter, type JobRejection } from './job-filter.js';
-import { ScrapeRunStore } from './scrape-run.store.js';
+import { ScrapeRunLateStartError, ScrapeRunStore } from './scrape-run.store.js';
 import {
   buildSearchQuery,
   InvalidSearchProfileError,
@@ -423,7 +423,11 @@ export class ScrapeRunService {
       );
     } catch (error) {
       tally.error(`Run failed: ${messageOf(error)}`);
-      this.logger.error(`Scrape run of "${source}" failed: ${messageOf(error)}`);
+      if (error instanceof ScrapeRunLateStartError) {
+        this.logger.warn(`Scrape run of "${source}" did not start: ${messageOf(error)}`);
+      } else {
+        this.logger.error(`Scrape run of "${source}" failed: ${messageOf(error)}`);
+      }
       const outcome = searchStopped('error', toError(error));
       const result = tally.result(source, runId, outcome, 'failed');
       if (runId !== null) {

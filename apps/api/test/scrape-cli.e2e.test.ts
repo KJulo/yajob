@@ -472,7 +472,7 @@ describe('yajob scrape', () => {
       () => new Promise<void>(() => undefined),
     );
     vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(async function* () {
-      vi.useFakeTimers();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       try {
         interrupt?.('SIGINT');
         interrupt?.('SIGINT');

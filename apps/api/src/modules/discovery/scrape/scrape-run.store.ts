@@ -57,18 +57,28 @@ export interface ScrapeRunMetrics {
   readonly errorMessage: string | null;
 }
 
+/** Raised when a source attempts to open a run after forced cleanup has started. */
+export class ScrapeRunLateStartError extends Error {
+  override readonly name = 'ScrapeRunLateStartError';
+
+  constructor() {
+    super('Cannot start a run during forced cleanup');
+  }
+}
+
 /** Persistence of `ScrapeRun` bookkeeping and `JobOfferMatch` rows for the orchestrator. */
 @Injectable()
 export class ScrapeRunStore {
   private readonly logger = new Logger(ScrapeRunStore.name);
   private readonly pendingStarts = new Set<Promise<{ id: string }>>();
-  // Forced cleanup is terminal for this singleton: the CLI exits immediately afterward.
+  private readonly rejectedLateRunIds = new Set<string>();
+  // Forced cleanup is terminal for this singleton: the CLI waits up to 3 s for cleanup and exits.
   private interrupted = false;
   constructor(private readonly prisma: PrismaService) {}
 
   /** Opens a `running` run of one source (`searchProfileId` is `null` when overrides change what the profile matches). Resolves its id. */
   async start(source: string, searchProfileId: string | null, startedAt: Date): Promise<string> {
-    if (this.interrupted) throw new Error('Cannot start a run during forced cleanup');
+    if (this.interrupted) throw new ScrapeRunLateStartError();
     const pending = this.prisma.scrapeRun
       .create({
         data: {
@@ -82,29 +92,42 @@ export class ScrapeRunStore {
         select: { id: true },
       })
       // Prisma's promise is lazy; start it now so forced cleanup can await it.
-      .then((run) => run);
+      .then(async (run) => {
+        // The flag may change while the create is pending.
+        if (this.isInterrupted()) {
+          await this.failLateStart(run.id);
+          return { id: run.id, interrupted: true };
+        }
+        return { id: run.id, interrupted: false };
+      });
     this.pendingStarts.add(pending);
     try {
       const run = await pending;
-      // The flag may change while the create is pending.
-      if (this.isInterrupted()) {
-        try {
-          await this.prisma.scrapeRun.updateMany({
-            where: { id: run.id, ownerPid: process.pid, ownerHostname: owner, status: 'running' },
-            data: {
-              status: 'failed',
-              finishedAt: new Date(),
-              errorMessage: 'Interrupted (forced exit)',
-            },
-          });
-        } catch (error) {
-          this.logger.warn(`Could not fail interrupted scrape run ${run.id}: ${String(error)}`);
+      if (run.interrupted || this.isInterrupted()) {
+        if (!run.interrupted) {
+          await this.failLateStart(run.id);
         }
-        throw new Error('Cannot start a run during forced cleanup');
+        throw new ScrapeRunLateStartError();
       }
       return run.id;
     } finally {
       this.pendingStarts.delete(pending);
+    }
+  }
+
+  private async failLateStart(id: string): Promise<void> {
+    try {
+      await this.prisma.scrapeRun.updateMany({
+        where: { id, ownerPid: process.pid, ownerHostname: owner, status: 'running' },
+        data: {
+          status: 'failed',
+          finishedAt: new Date(),
+          errorMessage: 'Interrupted (forced exit)',
+        },
+      });
+      this.rejectedLateRunIds.add(id);
+    } catch (error) {
+      this.logger.warn(`Could not fail interrupted scrape run ${id}: ${String(error)}`);
     }
   }
 
@@ -129,11 +152,17 @@ export class ScrapeRunStore {
   }
 
   async failInterrupted(): Promise<void> {
-    // Keep starts blocked: a late create can still be failed by detached cleanup.
+    // Keep starts blocked: a late create is failed once by start() (or detached cleanup if needed).
     this.interrupted = true;
-    const failRunning = async () => {
+    const failRunning = async (skipRejectedLateRuns: boolean) => {
+      const skipped = skipRejectedLateRuns ? [...this.rejectedLateRunIds] : [];
       await this.prisma.scrapeRun.updateMany({
-        where: { ownerPid: process.pid, ownerHostname: owner, status: 'running' },
+        where: {
+          ownerPid: process.pid,
+          ownerHostname: owner,
+          status: 'running',
+          ...(skipped.length > 0 && { id: { notIn: skipped } }),
+        },
         data: {
           status: 'failed',
           finishedAt: new Date(),
@@ -145,7 +174,7 @@ export class ScrapeRunStore {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       try {
-        await failRunning();
+        await failRunning(false);
       } catch {
         firstFailed = true;
       }
@@ -163,6 +192,7 @@ export class ScrapeRunStore {
         for (const start of pending) {
           void start
             .then(async ({ id }) => {
+              if (this.rejectedLateRunIds.has(id)) return;
               await this.prisma.scrapeRun.updateMany({
                 where: { id, ownerPid: process.pid, ownerHostname: owner, status: 'running' },
                 data: {
@@ -176,7 +206,7 @@ export class ScrapeRunStore {
         }
       }
       try {
-        await failRunning();
+        await failRunning(true);
       } catch (error) {
         if (firstFailed) throw error;
         this.logger.warn(`Could not finish forced scrape cleanup: ${String(error)}`);

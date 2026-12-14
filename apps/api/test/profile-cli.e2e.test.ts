@@ -118,6 +118,10 @@ describe('yajob profile', () => {
       'yajob: The name cannot contain invisible or control characters.\n',
     ],
     [
+      ['profile', 'add', 'Bad', '-i', 'Go\v'],
+      'yajob: A keyword cannot contain invisible or control characters.\n',
+    ],
+    [
       ['profile', 'add', 'Bad', '-i', 'Go\nDev'],
       'yajob: A keyword cannot contain invisible or control characters.\n',
     ],
@@ -148,6 +152,10 @@ describe('yajob profile', () => {
     [
       ['profile', 'add', 'Bad', '-i', 'Go', '-l', 'San\u2028tiago'],
       'yajob: The location cannot contain invisible or control characters.\n',
+    ],
+    [
+      ['profile', 'add', 'Front\u00adend', '-i', 'Go'],
+      'yajob: The name cannot contain invisible or control characters.\n',
     ],
     [
       ['profile', 'add', 'Front\u200bend', '-i', 'Go'],
@@ -217,10 +225,10 @@ describe('yajob profile', () => {
     );
   });
 
-  it('loads stored rows with U+200B or unsafe names and escapes them in list, show, and remove', async () => {
+  it('loads stored rows with U+200B, U+00AD, or unsafe names and escapes them in list, show, and remove', async () => {
     const row = await db.prisma.searchProfile.create({
       data: {
-        name: 'Legacy\u001b\u200bName',
+        name: 'Legacy\u001b\u200b\u00adName',
         includeKeywords: ['React\u200b'],
         excludeKeywords: ['Intern\u200b'],
         location: 'Chile\u200b',
@@ -229,28 +237,52 @@ describe('yajob profile', () => {
     });
     const listed = await yajob('profile', 'list');
     expect(listed.exitCode).toBe(0);
-    expect(listed.stdout).toContain('Legacy\\u001b\\u200bName');
+    expect(listed.stdout).toContain('Legacy\\u001b\\u200b\\u00adName');
     expect(listed.stdout).toContain('React\\u200b');
     expect(listed.stdout).toContain('Intern\\u200b');
     expect(listed.stdout).toContain('Chile\\u200b');
     expect(listed.stdout).not.toContain('(invalid profile');
     expect(listed.stdout).not.toContain('\u001b');
     expect(listed.stdout).not.toContain('\u200b');
+    expect(listed.stdout).not.toContain('\u00ad');
 
     const shown = await yajob('profile', 'show', row.id);
     expect(shown.exitCode).toBe(0);
-    expect(shown.stdout).toContain('Name:       Legacy\\u001b\\u200bName\n');
+    expect(shown.stdout).toContain('Name:       Legacy\\u001b\\u200b\\u00adName\n');
     expect(shown.stdout).toContain('Include:    React\\u200b\n');
     expect(shown.stdout).toContain('Exclude:    Intern\\u200b\n');
     expect(shown.stdout).toContain('Location:   Chile\\u200b\n');
     expect(shown.stdout + shown.stderr).not.toContain('\u001b');
     expect(shown.stdout + shown.stderr).not.toContain('\u200b');
+    expect(shown.stdout + shown.stderr).not.toContain('\u00ad');
 
     const removed = await yajob('profile', 'remove', row.id);
     expect(removed.exitCode).toBe(0);
-    expect(removed.stdout).toContain('Removed search profile "Legacy\\u001b\\u200bName"');
+    expect(removed.stdout).toContain('Removed search profile "Legacy\\u001b\\u200b\\u00adName"');
     expect(removed.stdout).not.toContain('\u001b');
     expect(removed.stdout).not.toContain('\u200b');
+    expect(removed.stdout).not.toContain('\u00ad');
+  });
+
+  it('preserves whitespace in profile names in profile list while escaping controls and collapsing other columns', async () => {
+    await yajob('profile', 'add', 'Front  end', '-i', 'React  Dev', '-l', 'San  tiago');
+    await db.prisma.searchProfile.create({
+      data: {
+        name: 'Bad\u001b  Name',
+        includeKeywords: ['Go  Lang'],
+        excludeKeywords: [],
+        workModes: [],
+      },
+    });
+
+    const listed = await yajob('profile', 'list');
+    expect(listed.exitCode).toBe(0);
+    expect(listed.stdout.split('\n')).toEqual([
+      'NAME             INCLUDE    EXCLUDE  LOCATION   WORK MODES',
+      'Bad\\u001b  Name  Go Lang             anywhere   any',
+      'Front  end       React Dev           San tiago  any',
+      '',
+    ]);
   });
 
   it('escapes stored names and locations when showing invalid profiles', async () => {
@@ -304,13 +336,13 @@ describe('yajob profile', () => {
     expect(shown.stdout + shown.stderr).not.toContain('\u009b');
   });
 
-  it('trims surrounding control whitespace from profile fields', async () => {
+  it('trims surrounding control whitespace and Unicode space separators from list options', async () => {
     const result = await yajob(
       'profile',
       'add',
       'Whitespace',
       '-i',
-      'Go\t,Rust\r',
+      'Go\t,\u00a0Rust\r,\u3000',
       '-l',
       'Chile\t',
     );

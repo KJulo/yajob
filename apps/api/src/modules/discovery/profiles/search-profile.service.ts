@@ -129,7 +129,7 @@ export class SearchProfileNameTakenError extends Error {
   override readonly name = 'SearchProfileNameTakenError';
 
   constructor(readonly profileName: string) {
-    super(`A search profile named "${profileName}" already exists.`);
+    super(`A search profile named "${escapeTerminalText(profileName)}" already exists.`);
   }
 }
 
@@ -369,5 +369,7 @@ async function findByNameIgnoringCase(
   }
   const match = matches[0];
   if (match === undefined) return null;
-  return prisma.searchProfile.findUnique({ where: { id: match.id } });
+  const row = await prisma.searchProfile.findUnique({ where: { id: match.id } });
+  if (row === null || foldCase(row.name) !== wanted) return null;
+  return row;
 }

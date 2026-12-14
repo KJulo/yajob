@@ -1,3 +1,4 @@
+import { trimAsciiWhitespace } from '../modules/discovery/index.js';
 import { displayWidth, isZeroWidthCodePoint } from './display-width.js';
 
 /**
@@ -9,9 +10,12 @@ const LINE_BREAK_OR_TAB = /[\t\n\v\f\r\u0085\u2028\u2029]+/g;
 
 /**
  * Blank non-whitespace characters that render as empty cells and would bypass `\p{White_Space}`:
- * Hangul fillers (`U+115F`, `U+1160`, `U+3164`, `U+FFA0`) and Braille Pattern Blank (`U+2800`).
+ * Hangul fillers (`U+3164`, `U+FFA0`), Braille Pattern Blank (`U+2800`), and standalone conjoining
+ * Hangul jamo fillers (`U+115F` unless followed by `U+1161`–`U+11A7`, and `U+1160` unless preceded
+ * by `U+1100`–`U+115E`).
  */
-const BLANK_FILLER_CHARS = /[\u115F\u1160\u2800\u3164\uFFA0]/g;
+const BLANK_FILLER_CHARS =
+  /[\u2800\u3164\uFFA0]|\u115F(?![\u1161-\u11A7])|(?<![\u1100-\u115E])\u1160/g;
 
 /**
  * C0/C1 control characters (`\p{Cc}`), lone UTF-16 surrogates (`\p{Cs}`), and all Unicode format
@@ -97,28 +101,66 @@ export function sanitizeTerminalCell(text: string): string {
 }
 
 /**
- * Sanitizes a URL for terminal display by UTF-8 percent-encoding every non-ASCII code point plus
- * ASCII controls and spaces (leaving printable non-space ASCII `0x21`–`0x7E`, including literal `%`,
- * untouched) and replacing lone UTF-16 surrogates with `%EF%BF%BD`. Does not NFC-normalize so NFD
- * URLs remain distinct from NFC URLs; the resulting pure-ASCII string is also a no-op under
- * `formatTable`'s `sanitizeTerminalCell` pass.
+ * Applies the same terminal safety normalization as `sanitizeTerminalCell` (line breaks/tabs,
+ * blank fillers, unsafe controls/format chars, and NFC) while keeping spaces and whitespace runs
+ * uncollapsed (used for columns such as profile names where exact spacing matters).
+ */
+function sanitizeTerminalCellPreservingWhitespace(text: string): string {
+  return text
+    .replace(LINE_BREAK_OR_TAB, ' ')
+    .replace(BLANK_FILLER_CHARS, ' ')
+    .replace(UNSAFE_TERMINAL_CHARS, '')
+    .normalize('NFC');
+}
+
+/**
+ * Sanitizes a URL for terminal display: trims surrounding ASCII whitespace, shows parseable
+ * `http:`/`https:` URLs in normalized WHATWG form via `new URL().href` (punycode hosts, and ASCII
+ * tabs/newlines dropped by the WHATWG parser) while keeping the trimmed input as fallback for
+ * anything else, then UTF-8 percent-encodes every non-ASCII code point plus ASCII controls and
+ * spaces (leaving printable non-space ASCII `0x21`–`0x7E`, including literal `%`, untouched) and
+ * replaces lone UTF-16 surrogates with `%EF%BF%BD`. Does not NFC-normalize paths so NFD URLs remain
+ * distinct from NFC URLs; the resulting pure-ASCII string is also a no-op under `formatTable`'s
+ * `sanitizeTerminalCell` pass.
  */
 export function sanitizeTerminalUrl(url: string): string {
-  return url.replace(NON_PRINTABLE_ASCII_URL_CHAR, (char) =>
+  const trimmed = trimAsciiWhitespace(url);
+  let normalized = trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      normalized = parsed.href;
+    }
+  } catch {
+    // Keep the trimmed raw string when the input is not a parseable URL.
+  }
+  return normalized.replace(NON_PRINTABLE_ASCII_URL_CHAR, (char) =>
     LONE_SURROGATE.test(char) ? '%EF%BF%BD' : encodeURIComponent(char),
   );
 }
 
+export interface FormatTableOptions {
+  /** Column indices whose cells keep their whitespace intact instead of collapsing runs. */
+  readonly preserveWhitespaceColumns?: readonly number[];
+}
+
 /**
- * Formats rows as a plain-text table: every cell is sanitized via `sanitizeTerminalCell`, columns
- * are padded by terminal display width to their widest cell and separated by two spaces, with no
+ * Formats rows as a plain-text table: every cell is sanitized via `sanitizeTerminalCell` (or
+ * without collapsing whitespace for columns in `options.preserveWhitespaceColumns`), columns are
+ * padded by terminal display width to their widest cell and separated by two spaces, with no
  * trailing whitespace. The first row is usually the header.
  */
-export function formatTable(rows: readonly (readonly string[])[]): string[] {
+export function formatTable(
+  rows: readonly (readonly string[])[],
+  options?: FormatTableOptions,
+): string[] {
+  const preserveWhitespace = new Set(options?.preserveWhitespaceColumns);
   const widths: number[] = [];
   const cells = rows.map((row) =>
     row.map((raw, column) => {
-      const text = sanitizeTerminalCell(raw);
+      const text = preserveWhitespace.has(column)
+        ? sanitizeTerminalCellPreservingWhitespace(raw)
+        : sanitizeTerminalCell(raw);
       const width = displayWidth(text);
       widths[column] = Math.max(widths[column] ?? 0, width);
       return { text, width };

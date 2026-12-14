@@ -128,10 +128,10 @@ export class ProfileListCommand extends CommandRunner {
             '',
           ],
     );
-    for (const line of formatTable([
-      ['NAME', 'INCLUDE', 'EXCLUDE', 'LOCATION', 'WORK MODES'],
-      ...rows,
-    ])) {
+    for (const line of formatTable(
+      [['NAME', 'INCLUDE', 'EXCLUDE', 'LOCATION', 'WORK MODES'], ...rows],
+      { preserveWhitespaceColumns: [0] },
+    )) {
       this.output.line(line);
     }
   }

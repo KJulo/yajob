@@ -18,11 +18,20 @@ describe('collectList', () => {
     ]);
   });
 
-  it('preserves leading and trailing Unicode invisible separators for downstream validation', () => {
-    expect(collectList('\ufeffReact,Vue\u2028,\u2029')).toEqual([
+  it('strips leading and trailing ASCII whitespace and Unicode space separators in one pass', () => {
+    expect(collectList('a,\u00a0b')).toEqual(['a', 'b']);
+    expect(collectList('React,\u3000')).toEqual(['React']);
+    expect(collectList('hybrid,\u00a0\tremote')).toEqual(['hybrid', 'remote']);
+    expect(collectList(' \u00a0Go\u3000 , \u2003Rust\u00a0 ')).toEqual(['Go', 'Rust']);
+  });
+
+  it('preserves leading and trailing Unicode invisible separators and VT/FF for downstream validation', () => {
+    expect(collectList('\ufeffReact,Vue\u2028,\u2029,Go\v,\fRust')).toEqual([
       '\ufeffReact',
       'Vue\u2028',
       '\u2029',
+      'Go\v',
+      '\fRust',
     ]);
   });
 });

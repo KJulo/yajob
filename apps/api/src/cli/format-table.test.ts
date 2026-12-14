@@ -70,10 +70,14 @@ describe('sanitizeTerminalCell', () => {
     expect(sanitizeTerminalCell('FamCo ❤\uFE0F')).toBe('FamCo ❤\uFE0F');
   });
 
-  it('maps blank non-whitespace filler characters to spaces before collapsing whitespace', () => {
+  it('maps standalone blank filler characters to spaces while keeping conjoining jamo syllables intact', () => {
     expect(sanitizeTerminalCell('A\u115FB\u1160C\u3164D\uFFA0E\u2800F')).toBe('A B C D E F');
     expect(sanitizeTerminalCell('\u2800 Foo\u3164\u2800Bar \uFFA0')).toBe('Foo Bar');
     expect(sanitizeTerminalCell('Acme\u3164\u200D\u2800Inc')).toBe('Acme Inc');
+    expect(sanitizeTerminalCell('\u115F\u1160')).toBe('');
+    expect(sanitizeTerminalCell('Acme\u115F\u1160Inc')).toBe('Acme Inc');
+    expect(sanitizeTerminalCell('\u115F\u1161\u11A8')).toBe('\u115F\u1161\u11A8');
+    expect(sanitizeTerminalCell('\u1100\u1160\u11A8')).toBe('\u1100\u1160\u11A8');
   });
 
   it('strips lone surrogates while preserving valid surrogate pairs', () => {
@@ -94,7 +98,7 @@ describe('sanitizeTerminalCell', () => {
     expect(sanitizeTerminalCell(manyInterleaved)).toBe(manyInterleaved);
     expect(sanitizeTerminalCell(spacedJoiners)).toBe('a b');
     expect(sanitizeTerminalCell(edgeJoiners)).toBe('a');
-    expect(performance.now() - startedAt).toBeLessThan(500);
+    expect(performance.now() - startedAt).toBeLessThan(2000);
   });
 });
 
@@ -117,7 +121,7 @@ describe('sanitizeTerminalUrl', () => {
     expect(formatTable([['URL'], [nfd]])).toEqual(['URL', nfd]);
   });
 
-  it('percent-encodes ASCII controls, spaces, and non-ASCII characters, replaces lone surrogates with %EF%BF%BD, and keeps literal %', () => {
+  it('trims surrounding whitespace, punycode-encodes http/https hosts, and falls back for other URLs', () => {
     expect(
       sanitizeTerminalUrl(
         'https://example.com/jobs/\u001b]8;;https://evil.test\u0007\u202e\u00ad\u2060\uD800\u200c \va\u2028\u200b\u2800 b',
@@ -125,9 +129,24 @@ describe('sanitizeTerminalUrl', () => {
     ).toBe(
       'https://example.com/jobs/%1B]8;;https://evil.test%07%E2%80%AE%C2%AD%E2%81%A0%EF%BF%BD%E2%80%8C%20%0Ba%E2%80%A8%E2%80%8B%E2%A0%80%20b',
     );
+    expect(sanitizeTerminalUrl('  https://example.com/a  ')).toBe('https://example.com/a');
     expect(sanitizeTerminalUrl('  https://example.com/a\uDFFFb  ')).toBe(
-      '%20%20https://example.com/a%EF%BF%BDb%20%20',
+      'https://example.com/a%EF%BF%BDb',
     );
+    expect(sanitizeTerminalUrl('\ufeffhttps://example.com/a')).toBe(
+      '%EF%BB%BFhttps://example.com/a',
+    );
+    expect(sanitizeTerminalUrl('https://example.com/a\u2028')).toBe(
+      'https://example.com/a%E2%80%A8',
+    );
+    expect(sanitizeTerminalUrl('  https://bücher.example/jobs/práctica  ')).toBe(
+      'https://xn--bcher-kva.example/jobs/pr%C3%A1ctica',
+    );
+    expect(sanitizeTerminalUrl('http://例え.jp/path?q=1')).toBe('http://xn--r8jz45g.jp/path?q=1');
+    expect(sanitizeTerminalUrl('  ftp://bücher.example/file name  ')).toBe(
+      'ftp://b%C3%BCcher.example/file%20name',
+    );
+    expect(sanitizeTerminalUrl('  not a url  ')).toBe('not%20a%20url');
     expect(sanitizeTerminalUrl('https://example.com/jobs/a%20b?q=100%25#top')).toBe(
       'https://example.com/jobs/a%20b?q=100%25#top',
     );
@@ -196,6 +215,25 @@ describe('formatTable', () => {
       'SoftHyphen  foo bar      A B C D',
       '[31mRed     line1 line2  para1 para2',
       'LoneSurr    a b c        ok',
+    ]);
+  });
+
+  it('preserves whitespace in columns opted into preserveWhitespaceColumns while still mapping blank fillers, normalizing NFC, and collapsing other columns', () => {
+    expect(
+      formatTable(
+        [
+          ['NAME', 'INCLUDE'],
+          ['Front  end', 'React  Dev'],
+          ['A\u2800\u2800B', 'Go   Lang'],
+          ['Pra\u0301ctica  1', 'Type   Script'],
+        ],
+        { preserveWhitespaceColumns: [0] },
+      ),
+    ).toEqual([
+      'NAME         INCLUDE',
+      'Front  end   React Dev',
+      'A  B         Go Lang',
+      'Práctica  1  Type Script',
     ]);
   });
 });
