@@ -123,6 +123,10 @@ describe('SearchProfileService', () => {
       [{ name: 'Front\u202e end', includeKeywords: ['Go'] }, /invisible or control characters/],
       [{ name: 'Front\u2028 end', includeKeywords: ['Go'] }, /invisible or control characters/],
       [{ name: 'Front\u2029 end', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: '\ufeffFrontend', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Frontend\ufeff', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: '\u2028Frontend', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Frontend\u2029', includeKeywords: ['Go'] }, /invisible or control characters/],
       [{ name: 'Front\u3164end', includeKeywords: ['Go'] }, /invisible or control characters/],
       [{ name: 'Front\uffa0end', includeKeywords: ['Go'] }, /invisible or control characters/],
       [{ name: 'Front\u{e0001}end', includeKeywords: ['Go'] }, /invisible or control characters/],
@@ -178,6 +182,18 @@ describe('SearchProfileService', () => {
       ],
       [
         { name: 'Tag location', includeKeywords: ['Go'], location: 'Chile\u{e0041}' },
+        /location cannot contain invisible or control/,
+      ],
+      [
+        { name: 'Bom location', includeKeywords: ['Go'], location: '\ufeffChile' },
+        /location cannot contain invisible or control/,
+      ],
+      [
+        { name: 'Trailing ls location', includeKeywords: ['Go'], location: 'Chile\u2028' },
+        /location cannot contain invisible or control/,
+      ],
+      [
+        { name: 'Trailing ps location', includeKeywords: ['Go'], location: 'Chile\u2029' },
         /location cannot contain invisible or control/,
       ],
       [{ name: 'No keywords', includeKeywords: [] }, /at least one include keyword/],
@@ -355,49 +371,47 @@ describe('SearchProfileService', () => {
       expect(found.excludeKeywords).toEqual(['Intern']);
     });
 
+    it('keeps pre-existing stored rows with U+200B in names and keywords loadable', async () => {
+      const created = await db.prisma.searchProfile.create({
+        data: {
+          name: 'Legacy\u200bName',
+          includeKeywords: ['React\u200b'],
+          excludeKeywords: ['Intern\u200b'],
+          location: 'Chile\u200b',
+          workModes: [],
+        },
+      });
+
+      const found = await profiles.find(created.id);
+      expect(found).toMatchObject({
+        name: 'Legacy\u200bName',
+        includeKeywords: ['React\u200b'],
+        excludeKeywords: ['Intern\u200b'],
+        location: 'Chile\u200b',
+      });
+      const listed = await profiles.list();
+      expect(listed).toHaveLength(1);
+      expect(listed[0]?.ok).toBe(true);
+    });
+
     it.each([
-      [
-        'Bad\u001bName',
-        { includeKeywords: ['Go'], excludeKeywords: [], location: null },
-        'name "Bad\\u001bName" contains invisible or control characters.',
-      ],
-      [
-        'Bad\u202eName',
-        { includeKeywords: ['Go'], excludeKeywords: [], location: null },
-        'name "Bad\\u202eName" contains invisible or control characters.',
-      ],
       [
         'BadInclude',
         { includeKeywords: ['Go\nDev'], excludeKeywords: [], location: null },
-        'include keyword "Go\\nDev" contains invisible or control characters.',
-      ],
-      [
-        'BidiInclude',
-        { includeKeywords: ['Go\u202eDev'], excludeKeywords: [], location: null },
-        'include keyword "Go\\u202eDev" contains invisible or control characters.',
+        'include keyword "Go\\nDev" contains control characters.',
       ],
       [
         'BadExclude',
         { includeKeywords: ['Go'], excludeKeywords: ['In\ttern'], location: null },
-        'exclude keyword "In\\ttern" contains invisible or control characters.',
-      ],
-      [
-        'ZwspExclude',
-        { includeKeywords: ['Go'], excludeKeywords: ['In\u200btern'], location: null },
-        'exclude keyword "In\\u200btern" contains invisible or control characters.',
+        'exclude keyword "In\\ttern" contains control characters.',
       ],
       [
         'BadLocation',
         { includeKeywords: ['Go'], excludeKeywords: [], location: 'San\ttiago' },
-        'location "San\\ttiago" contains invisible or control characters.',
-      ],
-      [
-        'TagLocation',
-        { includeKeywords: ['Go'], excludeKeywords: [], location: 'Chile\u{e0041}' },
-        'location "Chile\\u{e0041}" contains invisible or control characters.',
+        'location "San\\ttiago" contains control characters.',
       ],
     ])(
-      'names the field and escaped value for stored invisible or control characters (%s)',
+      'names the field and escaped value for stored control characters (%s)',
       async (name, fields, expectedMessage) => {
         const created = await db.prisma.searchProfile.create({
           data: { name, ...fields, workModes: [] },

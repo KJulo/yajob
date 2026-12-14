@@ -29,7 +29,7 @@ import { JobProviderError } from '../providers/job-provider.errors.js';
 import { JobProviderRegistry } from '../providers/job-provider.registry.js';
 import { mergeJobDetail } from '../providers/merge-job-detail.js';
 import { KeywordSchema as keyword, uniqueIgnoringCase } from '../shared/keyword.schema.js';
-import { hasUnsafeTextChars } from '../shared/unsafe-chars.js';
+import { hasUnsafeTextChars, trimAsciiWhitespace } from '../shared/unsafe-chars.js';
 import { createJobFilter, type JobFilter, type JobRejection } from './job-filter.js';
 import { ScrapeRunStore } from './scrape-run.store.js';
 import {
@@ -168,7 +168,9 @@ export class ScrapeRunService {
     const row = await this.prisma.searchProfile.findUnique({ where: { id: searchProfileId } });
     if (row === null) throw new SearchProfileNotFoundError(searchProfileId);
     const rawStored = parseSearchProfile(row);
-    let includeKeywords = overrides.includeKeywords?.map((word) => word.trim()).filter(Boolean);
+    let includeKeywords = overrides.includeKeywords
+      ?.map((word) => trimAsciiWhitespace(word))
+      .filter(Boolean);
     if (includeKeywords?.length === 0) {
       throw new InvalidScrapeOverridesError('Include overrides need at least one keyword.');
     }
@@ -179,18 +181,22 @@ export class ScrapeRunService {
         throw new InvalidScrapeOverridesError(
           invalid.error.issues[0]?.message ?? 'Invalid keyword.',
         );
-      includeKeywords = uniqueIgnoringCase(includeKeywords);
+      includeKeywords = uniqueIgnoringCase(includeKeywords.map((word) => word.trim()));
     }
     if (
       overrides.postedWithinDays !== undefined &&
       (!Number.isSafeInteger(overrides.postedWithinDays) || overrides.postedWithinDays <= 0)
     )
       throw new InvalidScrapeOverridesError('postedWithinDays must be a positive integer.');
-    const location = overrides.location?.trim();
-    if (location !== undefined && hasUnsafeTextChars(location))
+    if (
+      overrides.location !== undefined &&
+      overrides.location !== null &&
+      hasUnsafeTextChars(trimAsciiWhitespace(overrides.location))
+    )
       throw new InvalidScrapeOverridesError(
         'The location cannot contain invisible or control characters.',
       );
+    const location = overrides.location?.trim();
     if (location !== undefined && location !== '' && normalizeKeywords(location) === '')
       throw new InvalidScrapeOverridesError(`Location "${location}" has no letters or digits.`);
     let workModes: WorkMode[] | undefined;
@@ -227,7 +233,11 @@ export class ScrapeRunService {
     try {
       query = buildSearchQuery(profile, overrides.postedWithinDays ?? null);
     } catch (error) {
-      if (includeKeywords !== undefined && error instanceof InvalidSearchProfileError) {
+      if (
+        includeKeywords !== undefined &&
+        !matchesSaved &&
+        error instanceof InvalidSearchProfileError
+      ) {
         throw new InvalidScrapeOverridesError(
           'Include overrides did not produce any searchable keywords.',
         );

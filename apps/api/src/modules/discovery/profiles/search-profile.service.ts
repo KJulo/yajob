@@ -16,7 +16,12 @@ import {
   SearchProfileNotFoundError,
 } from '../scrape/search-profile.js';
 import { KeywordSchema, uniqueIgnoringCase } from '../shared/keyword.schema.js';
-import { escapeTerminalText, hasUnsafeTextChars } from '../shared/unsafe-chars.js';
+import {
+  escapeTerminalText,
+  hasControlChars,
+  hasUnsafeTextChars,
+  trimAsciiWhitespace,
+} from '../shared/unsafe-chars.js';
 
 const MAX_NAME_LENGTH = 80;
 
@@ -25,11 +30,11 @@ export const SearchProfileInputSchema = z
   .object({
     name: z
       .string()
-      .trim()
-      .refine((name) => !hasUnsafeTextChars(name), {
+      .refine((name) => !hasUnsafeTextChars(trimAsciiWhitespace(name)), {
         error: 'The name cannot contain invisible or control characters.',
         abort: true,
       })
+      .trim()
       .min(1, 'The name cannot be empty.')
       .max(
         MAX_NAME_LENGTH,
@@ -42,11 +47,11 @@ export const SearchProfileInputSchema = z
     excludeKeywords: z.array(KeywordSchema).default([]).transform(uniqueIgnoringCase),
     location: z
       .string()
-      .trim()
-      .refine((location) => !hasUnsafeTextChars(location), {
+      .refine((location) => !hasUnsafeTextChars(trimAsciiWhitespace(location)), {
         error: 'The location cannot contain invisible or control characters.',
         abort: true,
       })
+      .trim()
       .nullish()
       .transform((location) => (location === '' || location === undefined ? null : location)),
     workModes: z
@@ -140,7 +145,7 @@ export class SearchProfileNameTakenError extends Error {
 export class SearchProfileService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Parses stored criteria and rejects invisible or control characters. */
+  /** Parses stored criteria and rejects control characters. */
   parseRow(row: SearchProfile): ParsedSearchProfile {
     return parseManagedSearchProfile(row);
   }
@@ -257,51 +262,45 @@ async function findByRef(
   return byId ?? byName;
 }
 
-/** Validate a parsed (or overridden effective) profile: trim, deduplicate, and reject unsafe text. */
+/**
+ * Validates a parsed (or overridden effective) stored profile: trims and deduplicates keywords and
+ * location, and rejects control characters (`\p{Cc}`). Pre-existing rows with non-control invisible
+ * characters or unsafe names remain loadable (and are escaped when printed) so upgrades do not
+ * strand existing profiles and their saved matches.
+ */
 export function validateManagedSearchProfile(profile: ParsedSearchProfile): ParsedSearchProfile {
-  const name = profile.name.trim();
-  if (name === '') {
-    throw new InvalidSearchProfileError(profile.id, 'name cannot be empty.');
-  }
-  if (hasUnsafeTextChars(name)) {
-    throw new InvalidSearchProfileError(
-      profile.id,
-      `name ${escapeTerminalText(JSON.stringify(name))} contains invisible or control characters.`,
-    );
-  }
   const rawInclude = profile.includeKeywords
     .map((keyword) => keyword.trim())
     .filter((keyword) => keyword !== '');
   const rawExclude = profile.excludeKeywords
     .map((keyword) => keyword.trim())
     .filter((keyword) => keyword !== '');
-  const badInclude = rawInclude.find(hasUnsafeTextChars);
+  const badInclude = rawInclude.find(hasControlChars);
   if (badInclude !== undefined) {
     throw new InvalidSearchProfileError(
       profile.id,
-      `include keyword ${escapeTerminalText(JSON.stringify(badInclude))} contains invisible or control characters.`,
+      `include keyword ${escapeTerminalText(JSON.stringify(badInclude))} contains control characters.`,
     );
   }
-  const badExclude = rawExclude.find(hasUnsafeTextChars);
+  const badExclude = rawExclude.find(hasControlChars);
   if (badExclude !== undefined) {
     throw new InvalidSearchProfileError(
       profile.id,
-      `exclude keyword ${escapeTerminalText(JSON.stringify(badExclude))} contains invisible or control characters.`,
+      `exclude keyword ${escapeTerminalText(JSON.stringify(badExclude))} contains control characters.`,
     );
   }
   const trimmedLocation = profile.location?.trim() ?? '';
   const location = trimmedLocation === '' ? null : trimmedLocation;
-  if (location !== null && hasUnsafeTextChars(location)) {
+  if (location !== null && hasControlChars(location)) {
     throw new InvalidSearchProfileError(
       profile.id,
-      `location ${escapeTerminalText(JSON.stringify(location))} contains invisible or control characters.`,
+      `location ${escapeTerminalText(JSON.stringify(location))} contains control characters.`,
     );
   }
   const includeKeywords = uniqueIgnoringCase(rawInclude);
   const excludeKeywords = uniqueIgnoringCase(rawExclude);
   return {
     ...profile,
-    name,
     includeKeywords,
     excludeKeywords,
     location,

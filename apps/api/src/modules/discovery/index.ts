@@ -81,4 +81,9 @@ export {
   parseSearchProfile,
   SearchProfileNotFoundError,
 } from './scrape/search-profile.js';
-export { escapeTerminalText, hasUnsafeTextChars, UNSAFE_TEXT_CHAR } from './shared/unsafe-chars.js';
+export {
+  escapeTerminalText,
+  hasUnsafeTextChars,
+  trimAsciiWhitespace,
+  UNSAFE_TEXT_CHAR,
+} from './shared/unsafe-chars.js';

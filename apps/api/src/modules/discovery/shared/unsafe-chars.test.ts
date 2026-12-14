@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { escapeTerminalText, hasUnsafeTextChars } from './unsafe-chars.js';
+import {
+  escapeTerminalText,
+  hasControlChars,
+  hasUnsafeTextChars,
+  trimAsciiWhitespace,
+} from './unsafe-chars.js';
 
 describe('hasUnsafeTextChars', () => {
   it.each([
@@ -76,5 +81,25 @@ describe('escapeTerminalText', () => {
     expect(escapeTerminalText('My "Dev" \\Profile 👩‍💻 A\u200cB\u00adC')).toBe(
       'My "Dev" \\Profile 👩‍💻 A\u200cB\u00adC',
     );
+  });
+});
+
+describe('hasControlChars', () => {
+  it('detects C0/DEL/C1 controls while ignoring non-control invisible characters', () => {
+    expect(hasControlChars('a\tb')).toBe(true);
+    expect(hasControlChars('a\u001bb')).toBe(true);
+    expect(hasControlChars('a\u009bb')).toBe(true);
+    expect(hasControlChars('a\u200bb')).toBe(false);
+    expect(hasControlChars('a\u202eb')).toBe(false);
+    expect(hasControlChars('a\u{e0041}b')).toBe(false);
+  });
+});
+
+describe('trimAsciiWhitespace', () => {
+  it('trims surrounding ASCII space/tab/CR/LF while preserving leading/trailing U+FEFF, U+2028, and U+2029', () => {
+    expect(trimAsciiWhitespace(' \t\r\nReact\r\n\t ')).toBe('React');
+    expect(trimAsciiWhitespace(' \ufeffReact ')).toBe('\ufeffReact');
+    expect(trimAsciiWhitespace('React\u2028')).toBe('React\u2028');
+    expect(trimAsciiWhitespace('\u2029React')).toBe('\u2029React');
   });
 });

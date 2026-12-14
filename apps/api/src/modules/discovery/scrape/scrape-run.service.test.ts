@@ -886,6 +886,9 @@ describe('ScrapeRunService', () => {
       'Chile\u200b',
       'Chile\u2066',
       'San\u2028tiago',
+      '\ufeffChile',
+      'Chile\u2028',
+      'Chile\u2029',
       'Chile\u{e0041}',
     ]) {
       await expect(service.resolveQuery(profileId, { location: badLocation })).rejects.toThrow(
@@ -897,6 +900,9 @@ describe('ScrapeRunService', () => {
       'Go\u200bDev',
       'Go\u2069Dev',
       'Go\u2028Dev',
+      '\ufeffGo',
+      'Go\u2028',
+      'Go\u2029',
       'Go\u3164Dev',
     ]) {
       await expect(
@@ -951,26 +957,32 @@ describe('ScrapeRunService', () => {
     await expect(
       service.resolveQuery(profileId, { includeKeywords: ['React'] }),
     ).rejects.toBeInstanceOf(InvalidSearchProfileError);
-    // A broken stored name cannot be overridden.
+    // Pre-existing stored rows with U+200B in name and keywords remain loadable and scrapeable.
     await prisma.searchProfile.update({
       where: { id: profileId },
-      data: { name: 'Bad\u001bName', location: 'Chile' },
+      data: { name: 'Legacy\u200bName', includeKeywords: ['React\u200b'], location: null },
     });
-    await expect(service.resolveQuery(profileId, { location: 'Chile' })).rejects.toBeInstanceOf(
-      InvalidSearchProfileError,
-    );
+    const legacy = await service.resolveQuery(profileId);
+    expect(legacy.profile.name).toBe('Legacy\u200bName');
+    expect(legacy.profile.includeKeywords).toEqual(['React\u200b']);
+    expect(legacy.query.keywords).toEqual(['react']);
   });
 
-  it('reports an override that expands to no keywords as InvalidScrapeOverridesError', async () => {
+  it('wraps empty-expansion InvalidSearchProfileError only when include override replaces stored keywords', async () => {
     const service = await boot([fakeProvider({ source: 'one' })]);
     const spy = vi.spyOn(searchProfileModule, 'buildSearchQuery').mockImplementation(() => {
       throw new InvalidSearchProfileError(profileId, 'it has no include keywords.');
     });
     try {
+      // Replacing stored keywords -> InvalidScrapeOverridesError.
       await expect(
         service.resolveQuery(profileId, { includeKeywords: ['React'] }),
       ).rejects.toBeInstanceOf(InvalidScrapeOverridesError);
-      // Without an includeKeywords override, it remains an InvalidSearchProfileError.
+      // Matching stored keywords (matchesSaved is true) -> keeps InvalidSearchProfileError.
+      await expect(
+        service.resolveQuery(profileId, { includeKeywords: ['frontend developer'] }),
+      ).rejects.toBeInstanceOf(InvalidSearchProfileError);
+      // Without an includeKeywords override -> keeps InvalidSearchProfileError.
       await expect(service.resolveQuery(profileId)).rejects.toBeInstanceOf(
         InvalidSearchProfileError,
       );

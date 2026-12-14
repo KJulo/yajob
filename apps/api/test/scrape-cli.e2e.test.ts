@@ -168,11 +168,15 @@ describe('yajob scrape', () => {
     ['--keywords', 'Go\u200bDev'],
     ['--keywords', 'Go\u2066Dev'],
     ['--keywords', 'Go\u2028Dev'],
+    ['--keywords', '\ufeffGo'],
+    ['--keywords', 'Go\u2028'],
     ['--location', 'San\ttiago'],
     ['--location', 'Chile\u202e'],
     ['--location', 'Chile\u200b'],
     ['--location', 'Chile\u2069'],
     ['--location', 'San\u2028tiago'],
+    ['--location', '\ufeffChile'],
+    ['--location', 'Chile\u2029'],
   ])(
     'rejects controls and invisible chars in %s overrides before calling providers',
     async (flag, value) => {
@@ -201,12 +205,12 @@ describe('yajob scrape', () => {
     expect(result.stderr).toContain('Matches are not saved to profile BrokenLoc');
   });
 
-  it('escapes unsafe stored profile names in scrape choose-profile and error messages', async () => {
+  it('scrapes stored profiles with U+200B or control chars in the name and prints them escaped', async () => {
     const first = await db.prisma.searchProfile.create({
       data: {
-        name: 'Bad\u001b\u202eName',
-        includeKeywords: ['Frontend'],
-        excludeKeywords: [],
+        name: 'Legacy\u001b\u200bName',
+        includeKeywords: ['Frontend\u200b'],
+        excludeKeywords: ['Intern\u200b'],
         location: null,
         workModes: [],
       },
@@ -215,16 +219,18 @@ describe('yajob scrape', () => {
     const choose = await cli('scrape', '--source', 'fake-alpha');
     expect(choose.exitCode).toBe(1);
     expect(choose.stderr).toContain(
-      'Choose a profile with --profile: Bad\\u001b\\u202eName, Other.',
+      'Choose a profile with --profile: Legacy\\u001b\\u200bName, Other.',
     );
     expect(choose.stderr).not.toContain('\u001b');
-    expect(choose.stderr).not.toContain('\u202e');
+    expect(choose.stderr).not.toContain('\u200b');
 
-    const selected = await cli('scrape', '--profile', first.id, '--source', 'fake-alpha');
-    expect(selected.exitCode).toBe(1);
-    expect(selected.stderr).toContain('Search profile "Bad\\u001b\\u202eName"');
-    expect(selected.stderr).not.toContain('\u001b');
-    expect(selected.stderr).not.toContain('\u202e');
+    const scraped = await cli('scrape', '--profile', first.id, '--source', 'fake-alpha');
+    expect(scraped.exitCode).toBe(0);
+    expect(scraped.stderr).toContain('Profile: Legacy\\u001b\\u200bName');
+    expect(scraped.stderr).toContain('exclude Intern\\u200b');
+    expect(scraped.stdout + scraped.stderr).not.toContain('\u001b');
+    expect(scraped.stdout + scraped.stderr).not.toContain('\u200b');
+    expect(await db.prisma.jobOfferMatch.count({ where: { searchProfileId: first.id } })).toBe(1);
   });
   it('trims whitespace around each comma-separated keyword', async () => {
     await profile();

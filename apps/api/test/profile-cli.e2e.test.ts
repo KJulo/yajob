@@ -158,6 +158,22 @@ describe('yajob profile', () => {
       'yajob: The name cannot contain invisible or control characters.\n',
     ],
     [
+      ['profile', 'add', 'Bad', '-i', '\ufeffReact'],
+      'yajob: A keyword cannot contain invisible or control characters.\n',
+    ],
+    [
+      ['profile', 'add', 'Bad', '-i', 'React\u2028'],
+      'yajob: A keyword cannot contain invisible or control characters.\n',
+    ],
+    [
+      ['profile', 'add', 'Bad', '-i', 'Go', '-l', 'Chile\u2028'],
+      'yajob: The location cannot contain invisible or control characters.\n',
+    ],
+    [
+      ['profile', 'add', '\ufeffFrontend', '-i', 'Go'],
+      'yajob: The name cannot contain invisible or control characters.\n',
+    ],
+    [
       ['profile', 'add', 'Front\u{e0041}end', '-i', 'Go'],
       'yajob: The name cannot contain invisible or control characters.\n',
     ],
@@ -194,41 +210,47 @@ describe('yajob profile', () => {
     });
     expect((await yajob('profile', 'list')).stdout).toContain('Unsafe  (invalid profile');
     expect((await yajob('profile', 'show', 'Unsafe')).stderr).toContain(
-      'include keyword "Go\\nDev" contains invisible or control characters',
+      'include keyword "Go\\nDev" contains control characters',
     );
     expect((await yajob('scrape', '--profile', 'Unsafe')).stderr).toContain(
-      'include keyword "Go\\nDev" contains invisible or control characters',
+      'include keyword "Go\\nDev" contains control characters',
     );
   });
 
-  it('escapes stored names with control or invisible chars in list, show, remove, and scrape', async () => {
+  it('loads stored rows with U+200B or unsafe names and escapes them in list, show, and remove', async () => {
     const row = await db.prisma.searchProfile.create({
       data: {
-        name: 'Bad\u001b\u202eName',
-        includeKeywords: ['Go'],
-        excludeKeywords: [],
+        name: 'Legacy\u001b\u200bName',
+        includeKeywords: ['React\u200b'],
+        excludeKeywords: ['Intern\u200b'],
+        location: 'Chile\u200b',
         workModes: [],
       },
     });
     const listed = await yajob('profile', 'list');
     expect(listed.exitCode).toBe(0);
-    expect(listed.stdout).toContain('Bad\\u001b\\u202eName');
-    expect(listed.stdout).toContain('(invalid profile');
+    expect(listed.stdout).toContain('Legacy\\u001b\\u200bName');
+    expect(listed.stdout).toContain('React\\u200b');
+    expect(listed.stdout).toContain('Intern\\u200b');
+    expect(listed.stdout).toContain('Chile\\u200b');
+    expect(listed.stdout).not.toContain('(invalid profile');
     expect(listed.stdout).not.toContain('\u001b');
-    expect(listed.stdout).not.toContain('\u202e');
+    expect(listed.stdout).not.toContain('\u200b');
 
     const shown = await yajob('profile', 'show', row.id);
-    expect(shown.exitCode).toBe(1);
-    expect(shown.stdout).toContain('Name:       Bad\\u001b\\u202eName\n');
-    expect(shown.stderr).toContain('Search profile "Bad\\u001b\\u202eName"');
+    expect(shown.exitCode).toBe(0);
+    expect(shown.stdout).toContain('Name:       Legacy\\u001b\\u200bName\n');
+    expect(shown.stdout).toContain('Include:    React\\u200b\n');
+    expect(shown.stdout).toContain('Exclude:    Intern\\u200b\n');
+    expect(shown.stdout).toContain('Location:   Chile\\u200b\n');
     expect(shown.stdout + shown.stderr).not.toContain('\u001b');
-    expect(shown.stdout + shown.stderr).not.toContain('\u202e');
+    expect(shown.stdout + shown.stderr).not.toContain('\u200b');
 
     const removed = await yajob('profile', 'remove', row.id);
     expect(removed.exitCode).toBe(0);
-    expect(removed.stdout).toContain('Removed search profile "Bad\\u001b\\u202eName"');
+    expect(removed.stdout).toContain('Removed search profile "Legacy\\u001b\\u200bName"');
     expect(removed.stdout).not.toContain('\u001b');
-    expect(removed.stdout).not.toContain('\u202e');
+    expect(removed.stdout).not.toContain('\u200b');
   });
 
   it('escapes stored names and locations when showing invalid profiles', async () => {

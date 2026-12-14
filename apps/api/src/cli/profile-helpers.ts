@@ -2,6 +2,7 @@ import {
   escapeTerminalText,
   hasUnsafeTextChars,
   type InvalidSearchProfileError,
+  trimAsciiWhitespace,
 } from '../modules/discovery/index.js';
 import { CliError } from './cli-error.js';
 
@@ -24,8 +25,8 @@ export function formatInvalidProfileError(
   );
 }
 
-/** Reject invisible and control characters in CLI option values (ignoring surrounding whitespace). */
+/** Reject invisible and control characters in CLI option values (ignoring surrounding ASCII whitespace). */
 export function rejectUnsafeTextChars(value: string, field: string): void {
-  if (hasUnsafeTextChars(value.trim()))
+  if (hasUnsafeTextChars(trimAsciiWhitespace(value)))
     throw new CliError(`${field} cannot contain invisible or control characters.`);
 }
