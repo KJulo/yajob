@@ -11,11 +11,21 @@ const LINE_BREAK_OR_TAB = /[\t\n\v\f\r\u0085\u2028\u2029]+/g;
 /**
  * Blank non-whitespace characters that render as empty cells and would bypass `\p{White_Space}`:
  * Hangul fillers (`U+3164`, `U+FFA0`), Braille Pattern Blank (`U+2800`), and standalone conjoining
- * Hangul jamo fillers (`U+115F` unless followed by `U+1161`–`U+11A7`, and `U+1160` unless preceded
- * by `U+1100`–`U+115E`).
+ * Hangul jamo fillers (`U+115F` unless followed by a jungseong in `U+1161`–`U+11A7` or Hangul Jamo
+ * Extended-B `U+D7B0`–`U+D7C6`, and `U+1160` unless preceded by a choseong in `U+1100`–`U+115E` or
+ * Hangul Jamo Extended-A `U+A960`–`U+A97C`).
  */
 const BLANK_FILLER_CHARS =
-  /[\u2800\u3164\uFFA0]|\u115F(?![\u1161-\u11A7])|(?<![\u1100-\u115E])\u1160/g;
+  /[\u2800\u3164\uFFA0]|\u115F(?![\u1161-\u11A7\uD7B0-\uD7C6])|(?<![\u1100-\u115E\uA960-\uA97C])\u1160/g;
+
+/**
+ * What the profile name column escapes: every `\p{White_Space}` code point other than U+0020 and
+ * every `BLANK_FILLER_CHARS` match.
+ */
+const PROFILE_NAME_ESCAPED_CHARS = new RegExp(
+  String.raw`[\p{White_Space}--[\u0020]]|${BLANK_FILLER_CHARS.source}`,
+  'gv',
+);
 
 /**
  * C0/C1 control characters (`\p{Cc}`), lone UTF-16 surrogates (`\p{Cs}`), and all Unicode format
@@ -73,15 +83,32 @@ function collapseWhitespaceAndTrimEdges(text: string): string {
     out.push(char);
   }
 
-  let end = out.length;
-  for (let i = out.length - 1; i >= 0; i -= 1) {
-    const ch = out[i];
+  out.length = trailingZeroWidthEdgeStart(out);
+  return out.join('');
+}
+
+/**
+ * Returns the length `chars` keeps once a trailing standalone ZWJ/ZWNJ and any zero-width code
+ * points after it are dropped; combining marks/variation selectors on a final visible character
+ * (with no ZWJ/ZWNJ after it) are kept.
+ */
+function trailingZeroWidthEdgeStart(chars: readonly string[]): number {
+  let end = chars.length;
+  for (let i = chars.length - 1; i >= 0; i -= 1) {
+    const ch = chars[i];
     if (ch === undefined || !isZeroWidthCodePoint(ch)) break;
     if (ch === '\u200C' || ch === '\u200D') end = i;
   }
-  if (end < out.length) out.length = end;
+  return end;
+}
 
-  return out.join('');
+/**
+ * Escapes one code point in `escapeTerminalText`'s format (`\uxxxx` in lowercase hex for BMP code
+ * points, `\u{xxxxx}` above the BMP) so the list column matches `profile show`/`remove`.
+ */
+function escapeProfileNameChar(char: string): string {
+  const code = char.codePointAt(0) ?? 0;
+  return code > 0xffff ? `\\u{${code.toString(16)}}` : `\\u${code.toString(16).padStart(4, '0')}`;
 }
 
 /**
@@ -101,40 +128,39 @@ export function sanitizeTerminalCell(text: string): string {
 }
 
 /**
- * Applies the same terminal safety normalization as `sanitizeTerminalCell` (line breaks/tabs,
- * blank fillers, unsafe controls/format chars, and NFC) while keeping spaces and whitespace runs
- * uncollapsed (used for columns such as profile names where exact spacing matters).
+ * Sanitizes columns such as profile names where exact spacing matters, so names that differ only
+ * in their blanks print differently: every `\p{White_Space}` code point other than U+0020 (tabs and
+ * line breaks included) and every blank filler is escaped in `escapeTerminalText`'s format
+ * (`\u00a0`, `\u2800`, `\u{xxxxx}`), then unsafe controls/format characters are stripped as in
+ * `sanitizeTerminalCell`, the text is normalized to NFC, and leading zero-width code points plus a
+ * trailing standalone ZWJ/ZWNJ edge are dropped. U+0020 is never collapsed or trimmed, and the
+ * output is printable text that `displayWidth` measures correctly. Backslashes are not escaped, so
+ * escapes already applied upstream by `escapeTerminalText` pass through unchanged; a literally
+ * typed `\u00a0` therefore looks the same as an escaped one (as in `profile show`/`remove`).
  */
 function sanitizeTerminalCellPreservingWhitespace(text: string): string {
-  return text
-    .replace(LINE_BREAK_OR_TAB, ' ')
-    .replace(BLANK_FILLER_CHARS, ' ')
+  const normalized = text
+    .replace(PROFILE_NAME_ESCAPED_CHARS, escapeProfileNameChar)
     .replace(UNSAFE_TERMINAL_CHARS, '')
     .normalize('NFC');
+  const chars = Array.from(normalized);
+  let start = 0;
+  while (start < chars.length && isZeroWidthCodePoint(chars[start] ?? '')) start += 1;
+  const end = Math.max(start, trailingZeroWidthEdgeStart(chars));
+  return chars.slice(start, end).join('');
 }
 
 /**
- * Sanitizes a URL for terminal display: trims surrounding ASCII whitespace, shows parseable
- * `http:`/`https:` URLs in normalized WHATWG form via `new URL().href` (punycode hosts, and ASCII
- * tabs/newlines dropped by the WHATWG parser) while keeping the trimmed input as fallback for
- * anything else, then UTF-8 percent-encodes every non-ASCII code point plus ASCII controls and
- * spaces (leaving printable non-space ASCII `0x21`–`0x7E`, including literal `%`, untouched) and
- * replaces lone UTF-16 surrogates with `%EF%BF%BD`. Does not NFC-normalize paths so NFD URLs remain
- * distinct from NFC URLs; the resulting pure-ASCII string is also a no-op under `formatTable`'s
- * `sanitizeTerminalCell` pass.
+ * Sanitizes a URL for terminal display without any WHATWG normalization, so the display is always
+ * the stored string: trims surrounding ASCII whitespace only (never Unicode invisibles), then
+ * UTF-8 percent-encodes every code point outside printable non-space ASCII `0x21`–`0x7E` (controls
+ * such as embedded tab/CR/LF, spaces, and all non-ASCII including IDN hosts; literal `%`, `\\` and
+ * `%2e%2e` segments are shown as stored) and replaces lone UTF-16 surrogates with `%EF%BF%BD`. Does
+ * not NFC-normalize so NFD URLs remain distinct from NFC URLs; the resulting pure-ASCII string is
+ * also a no-op under `formatTable`'s `sanitizeTerminalCell` pass.
  */
 export function sanitizeTerminalUrl(url: string): string {
-  const trimmed = trimAsciiWhitespace(url);
-  let normalized = trimmed;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      normalized = parsed.href;
-    }
-  } catch {
-    // Keep the trimmed raw string when the input is not a parseable URL.
-  }
-  return normalized.replace(NON_PRINTABLE_ASCII_URL_CHAR, (char) =>
+  return trimAsciiWhitespace(url).replace(NON_PRINTABLE_ASCII_URL_CHAR, (char) =>
     LONE_SURROGATE.test(char) ? '%EF%BF%BD' : encodeURIComponent(char),
   );
 }

@@ -80,6 +80,14 @@ describe('sanitizeTerminalCell', () => {
     expect(sanitizeTerminalCell('\u1100\u1160\u11A8')).toBe('\u1100\u1160\u11A8');
   });
 
+  it('keeps Hangul Jamo Extended-A choseong and Extended-B jungseong syllables intact', () => {
+    expect(sanitizeTerminalCell('\uA960\u1160 x')).toBe('\uA960\u1160 x');
+    expect(sanitizeTerminalCell('x \uA960\u1160')).toBe('x \uA960\u1160');
+    expect(sanitizeTerminalCell('\u115F\uD7B0 x')).toBe('\u115F\uD7B0 x');
+    expect(sanitizeTerminalCell('A\u115FB')).toBe('A B');
+    expect(sanitizeTerminalCell('A\u1160B')).toBe('A B');
+  });
+
   it('strips lone surrogates while preserving valid surrogate pairs', () => {
     const family = '👨\u200D👩\u200D👧';
     expect(sanitizeTerminalCell('A\uD83DB\uDC68C')).toBe('ABC');
@@ -121,7 +129,7 @@ describe('sanitizeTerminalUrl', () => {
     expect(formatTable([['URL'], [nfd]])).toEqual(['URL', nfd]);
   });
 
-  it('trims surrounding whitespace, punycode-encodes http/https hosts, and falls back for other URLs', () => {
+  it('trims surrounding ASCII whitespace and percent-encodes the stored string without WHATWG normalization', () => {
     expect(
       sanitizeTerminalUrl(
         'https://example.com/jobs/\u001b]8;;https://evil.test\u0007\u202e\u00ad\u2060\uD800\u200c \va\u2028\u200b\u2800 b',
@@ -140,9 +148,12 @@ describe('sanitizeTerminalUrl', () => {
       'https://example.com/a%E2%80%A8',
     );
     expect(sanitizeTerminalUrl('  https://bücher.example/jobs/práctica  ')).toBe(
-      'https://xn--bcher-kva.example/jobs/pr%C3%A1ctica',
+      'https://b%C3%BCcher.example/jobs/pr%C3%A1ctica',
     );
-    expect(sanitizeTerminalUrl('http://例え.jp/path?q=1')).toBe('http://xn--r8jz45g.jp/path?q=1');
+    expect(sanitizeTerminalUrl('http://例え.jp/')).toBe('http://%E4%BE%8B%E3%81%88.jp/');
+    expect(sanitizeTerminalUrl('http://例え.jp/path?q=1')).toBe(
+      'http://%E4%BE%8B%E3%81%88.jp/path?q=1',
+    );
     expect(sanitizeTerminalUrl('  ftp://bücher.example/file name  ')).toBe(
       'ftp://b%C3%BCcher.example/file%20name',
     );
@@ -150,6 +161,19 @@ describe('sanitizeTerminalUrl', () => {
     expect(sanitizeTerminalUrl('https://example.com/jobs/a%20b?q=100%25#top')).toBe(
       'https://example.com/jobs/a%20b?q=100%25#top',
     );
+  });
+
+  it('shows embedded tab/CR/LF, backslashes and %2e%2e segments as stored', () => {
+    expect(sanitizeTerminalUrl('https://example.com/a\tb\r\nc')).toBe(
+      'https://example.com/a%09b%0D%0Ac',
+    );
+    expect(sanitizeTerminalUrl('https://example.com\\jobs\\1')).toBe(
+      'https://example.com\\jobs\\1',
+    );
+    expect(sanitizeTerminalUrl('https://example.com/a/%2e%2e/b/../c')).toBe(
+      'https://example.com/a/%2e%2e/b/../c',
+    );
+    expect(sanitizeTerminalUrl('HTTPS://Example.COM:443/x')).toBe('HTTPS://Example.COM:443/x');
   });
 
   it('keeps clean ASCII URLs intact', () => {
@@ -218,7 +242,7 @@ describe('formatTable', () => {
     ]);
   });
 
-  it('preserves whitespace in columns opted into preserveWhitespaceColumns while still mapping blank fillers, normalizing NFC, and collapsing other columns', () => {
+  it('preserves whitespace in columns opted into preserveWhitespaceColumns while escaping blank fillers, normalizing NFC, and collapsing other columns', () => {
     expect(
       formatTable(
         [
@@ -226,14 +250,45 @@ describe('formatTable', () => {
           ['Front  end', 'React  Dev'],
           ['A\u2800\u2800B', 'Go   Lang'],
           ['Pra\u0301ctica  1', 'Type   Script'],
+          ['Tab\there\nnext', 'x'],
         ],
         { preserveWhitespaceColumns: [0] },
       ),
     ).toEqual([
-      'NAME         INCLUDE',
-      'Front  end   React Dev',
-      'A  B         Go Lang',
-      'Práctica  1  Type Script',
+      'NAME                     INCLUDE',
+      'Front  end               React Dev',
+      'A\\u2800\\u2800B           Go Lang',
+      'Práctica  1              Type Script',
+      'Tab\\u0009here\\u000anext  x',
     ]);
+  });
+
+  it('prints profile names that differ only in their blanks differently', () => {
+    const names = ['a b', 'a\u00A0b', 'a\u2003b', 'a\u3000b', 'a\u2800b'];
+    const rows = formatTable(
+      names.map((name) => [name]),
+      { preserveWhitespaceColumns: [0] },
+    );
+    expect(rows).toEqual(['a b', 'a\\u00a0b', 'a\\u2003b', 'a\\u3000b', 'a\\u2800b']);
+    expect(new Set(rows).size).toBe(names.length);
+  });
+
+  it('passes backslashes and upstream escapeTerminalText escapes through unchanged', () => {
+    expect(formatTable([['Bad\\u001b  Name']], { preserveWhitespaceColumns: [0] })).toEqual([
+      'Bad\\u001b  Name',
+    ]);
+  });
+
+  it('strips a leading combining mark and a trailing lone ZWJ from profile names but keeps ASCII edge spaces', () => {
+    expect(
+      formatTable(
+        [
+          ['\u0301Acme\u200D', 'x'],
+          ['  Acme  ', 'y'],
+          ['Fam ❤\uFE0F', 'z'],
+        ],
+        { preserveWhitespaceColumns: [0] },
+      ),
+    ).toEqual(['Acme      x', '  Acme    y', 'Fam ❤\uFE0F    z']);
   });
 });
