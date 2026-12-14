@@ -161,14 +161,18 @@ describe('ApplicationsService', () => {
       await tick();
 
       const applied = await applications.changeStatus(id, 'applied', { note: 'Via referral' });
-      expect(applied.status).toBe('applied');
-      expect(applied.appliedAt).not.toBeNull();
-      expect(applied.updatedAt).toEqual(applied.appliedAt);
+      expect(applied.previousStatus).toBe('saved');
+      expect(applied.application.status).toBe('applied');
+      expect(applied.application.appliedAt).not.toBeNull();
+      expect(applied.application.updatedAt).toEqual(applied.application.appliedAt);
       await tick();
 
       const interviewing = await applications.changeStatus(id, 'interviewing');
-      expect(interviewing.appliedAt).toEqual(applied.appliedAt);
-      expect(interviewing.updatedAt.getTime()).toBeGreaterThan(applied.updatedAt.getTime());
+      expect(interviewing.previousStatus).toBe('applied');
+      expect(interviewing.application.appliedAt).toEqual(applied.application.appliedAt);
+      expect(interviewing.application.updatedAt.getTime()).toBeGreaterThan(
+        applied.application.updatedAt.getTime(),
+      );
 
       const events = await applications.history(id);
       expect(
@@ -187,7 +191,8 @@ describe('ApplicationsService', () => {
       });
       await tick();
       const offer = await applications.changeStatus(created.id, 'interviewing');
-      expect(offer.appliedAt).toEqual(created.appliedAt);
+      expect(offer.previousStatus).toBe('applied');
+      expect(offer.application.appliedAt).toEqual(created.appliedAt);
     });
 
     it('rejects a transition outside the table and writes nothing', async () => {

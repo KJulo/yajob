@@ -1,3 +1,4 @@
+import { escapeTerminalText } from '../modules/discovery/index.js';
 import { CliError } from './cli-error.js';
 
 const UNIT_MS = {
@@ -22,7 +23,7 @@ export function parseDuration(text: string): number {
   const match = DURATION_PATTERN.exec(trimmed);
   if (match === null) {
     throw new CliError(
-      `Invalid duration "${text}". Expected a positive integer followed by m, h, d or w (for example: 30m, 24h, 7d, 2w).`,
+      `Invalid duration "${escapeTerminalText(text)}". Expected a positive integer followed by m, h, d or w (for example: 30m, 24h, 7d, 2w).`,
     );
   }
 
@@ -31,7 +32,7 @@ export function parseDuration(text: string): number {
   const milliseconds = amount * UNIT_MS[unit];
 
   if (!Number.isSafeInteger(milliseconds) || milliseconds > MAX_DURATION_MS) {
-    throw new CliError(`Duration "${text}" is too large.`);
+    throw new CliError(`Duration "${escapeTerminalText(text)}" is too large.`);
   }
 
   return milliseconds;

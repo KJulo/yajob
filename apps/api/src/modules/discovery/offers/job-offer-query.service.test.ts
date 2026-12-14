@@ -71,6 +71,34 @@ describe('JobOfferQueryService', () => {
     });
   }
 
+  it('finds an unpublished offer by id and returns only snapshot fields', async () => {
+    const offer = await seedOffer({ id: 'hidden', unpublishedAt: T3 });
+    expect(await service.findById(offer.id)).toEqual({
+      id: offer.id,
+      url: offer.url,
+      title: offer.title,
+      company: offer.company,
+      source: offer.source,
+    });
+    expect(await service.findById('missing')).toBeNull();
+  });
+
+  it('finds the oldest exact URL match, breaking ties by id, including unpublished offers', async () => {
+    const url = 'https://example.com/shared';
+    await seedOffer({ id: 'later', url, firstSeenAt: T2 });
+    await seedOffer({ id: 'b', url, firstSeenAt: T1 });
+    const oldest = await seedOffer({ id: 'a', url, firstSeenAt: T1, unpublishedAt: T3 });
+    expect(await service.findByUrl(['https://example.com/other', url])).toEqual({
+      id: oldest.id,
+      url: oldest.url,
+      title: oldest.title,
+      company: oldest.company,
+      source: oldest.source,
+    });
+    expect(await service.findByUrl([])).toBeNull();
+    expect(await service.findByUrl(['https://example.com/shared/'])).toBeNull();
+  });
+
   it('hides cross-source duplicates and unpublished offers by default and includes them with includeAll', async () => {
     const canonical = await seedOffer({ id: 'offer-canonical', firstSeenAt: T1 });
     await seedOffer({

@@ -239,13 +239,13 @@ export class ApplicationsService {
   /**
    * Moves an application to `to` and records a `status_changed` event (with `note`, when given).
    * The status is read and validated under the write lock, so a concurrent change cannot skip
-   * validation.
+   * validation. Returns the updated application and the previous status validated under the lock.
    */
   async changeStatus(
     id: string,
     to: ApplicationStatus,
     options: { readonly note?: string | null } = {},
-  ): Promise<Application> {
+  ): Promise<{ application: Application; previousStatus: ApplicationStatus }> {
     const note =
       options.note === undefined || options.note === null
         ? null
@@ -276,7 +276,7 @@ export class ApplicationsService {
           createdAt: now,
         },
       });
-      return updated;
+      return { application: updated, previousStatus: from };
     }, TRANSACTION_OPTIONS);
   }
 

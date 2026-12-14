@@ -1,0 +1,192 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { runCli } from '../src/cli/run-cli.js';
+import { createTestDatabase, type TestDatabase } from './database.js';
+
+async function yajob(...args: string[]) {
+  let stdout = '';
+  let stderr = '';
+  const exitCode = await runCli(args, {
+    streams: {
+      out: (text) => {
+        stdout += text;
+      },
+      err: (text) => {
+        stderr += text;
+      },
+    },
+  });
+  return { exitCode, stdout, stderr };
+}
+
+describe('application CLI', () => {
+  let db: TestDatabase;
+  let previous: string | undefined;
+  beforeEach(async () => {
+    db = await createTestDatabase();
+    previous = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = db.url;
+  });
+  afterEach(async () => {
+    if (previous === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previous;
+    await db.cleanup();
+  });
+
+  it('creates offer snapshots safely and rejects duplicate and unknown offers', async () => {
+    const offer = await db.prisma.jobOffer.create({
+      data: {
+        id: 'offer',
+        source: 'board',
+        externalId: '123',
+        url: 'https://example.com/job',
+        title: 'Dev\u001b',
+        company: 'Acme',
+        unpublishedAt: new Date(),
+      },
+    });
+    const result = await yajob('apply', offer.id);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Dev\\u001b at Acme');
+    expect(await db.prisma.application.findFirst()).toMatchObject({
+      jobOfferId: offer.id,
+      url: offer.url,
+      title: offer.title,
+      company: offer.company,
+      source: offer.source,
+      status: 'applied',
+    });
+    expect((await yajob('apply', offer.id)).stderr).toContain('already has an application');
+    expect((await yajob('apply', offer.url)).stderr).toContain(
+      'Job offer "offer" already has an application.',
+    );
+    expect((await yajob('apply', 'missing')).stderr).toContain(
+      'No job offer with id "missing". To apply to a URL, include http:// or https://.',
+    );
+  });
+
+  it('links an application made from a stored URL, including normalized URLs', async () => {
+    const offer = await db.prisma.jobOffer.create({
+      data: {
+        id: 'url-offer',
+        source: 'board',
+        externalId: 'url',
+        url: 'https://example.org/',
+        title: 'Engineer',
+        company: 'Acme',
+      },
+    });
+    const result = await yajob('apply', 'HTTPS://EXAMPLE.ORG');
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Engineer at Acme');
+    expect(await db.prisma.application.findFirst()).toMatchObject({
+      jobOfferId: offer.id,
+      url: offer.url,
+      title: offer.title,
+      company: offer.company,
+      source: offer.source,
+    });
+  });
+
+  it('creates URLs with options and validates inputs', async () => {
+    expect((await yajob('apply', 'https://example.com')).exitCode).toBe(0);
+    expect(
+      (await yajob('apply', 'https://example.org/job', '--status', 'saved', '--note', '  hello  '))
+        .exitCode,
+    ).toBe(0);
+    const saved = await db.prisma.application.findFirstOrThrow({
+      where: { status: 'saved' },
+      include: { events: true },
+    });
+    expect(saved).toMatchObject({
+      title: null,
+      company: null,
+      source: null,
+      url: 'https://example.org/job',
+    });
+    expect(saved.events.some((event) => event.note === 'hello')).toBe(true);
+    expect((await yajob('apply', 'http://')).stderr).toContain('Invalid URL');
+    expect((await yajob('apply', 'ftp://example.com')).stderr).toContain(
+      'Invalid URL. Expected an HTTP or HTTPS URL.',
+    );
+    expect((await yajob('apply', 'https://example.com/\u001b')).stderr).toContain(
+      'The URL cannot contain',
+    );
+    expect((await yajob('apply', 'https://example.com', '--note', '  ')).stderr).toContain(
+      'note cannot be empty',
+    );
+    expect((await yajob('apply', 'https://example.com', '--status', 'offer')).stderr).toContain(
+      'saved or applied',
+    );
+  });
+
+  it('changes status, adds notes and reports invalid transitions and missing applications', async () => {
+    await yajob('apply', 'https://example.com', '--status', 'saved');
+    const application = await db.prisma.application.findFirstOrThrow();
+    expect((await yajob('status', application.id, 'applied', '--note', 'sent')).stdout).toContain(
+      'saved → applied',
+    );
+    expect((await yajob('status', application.id, 'offer')).stderr).toContain(
+      'Allowed next: interviewing, rejected, withdrawn.',
+    );
+    expect((await yajob('status', application.id, 'rejected')).exitCode).toBe(0);
+    expect((await yajob('status', application.id, 'applied')).stderr).toContain(
+      'Allowed next: none (final status).',
+    );
+    expect((await yajob('note', application.id, 'called', 'recruiter', 'today')).stdout).toContain(
+      'Added note',
+    );
+    expect(
+      await db.prisma.applicationEvent.findFirst({
+        where: { applicationId: application.id, note: 'called recruiter today' },
+      }),
+    ).not.toBeNull();
+    expect((await yajob('note', 'missing', 'hello')).stderr).toContain(
+      'No application with id "missing".',
+    );
+    expect((await yajob('status', 'missing', 'saved')).stderr).toContain(
+      'No application with id "missing".',
+    );
+    expect((await yajob('status', application.id, 'bogus')).stderr).toContain('Invalid status');
+    expect((await yajob('note', application.id, 'bad\ntext')).stderr).toContain(
+      'The note cannot contain',
+    );
+  });
+
+  it('lists by status and activity and reports empty results', async () => {
+    expect((await yajob('applications')).stdout).toBe('No applications found.\n');
+    await yajob('apply', 'https://example.com/a', '--status', 'saved');
+    await yajob('apply', 'https://example.com/b');
+    await yajob('apply', 'https://example.com/c');
+    const old = await db.prisma.application.findFirstOrThrow({
+      where: { url: 'https://example.com/c' },
+    });
+    await db.prisma.application.update({
+      where: { id: old.id },
+      data: { updatedAt: new Date('2000-01-01') },
+    });
+    const list = await yajob(
+      'applications',
+      '--status',
+      'saved,interviewing',
+      '--status',
+      'applied',
+      '--since',
+      '7d',
+    );
+    expect(list.stdout).toContain('ID');
+    expect(list.stdout).toContain('https://example.com/a');
+    expect(list.stdout).toContain('https://example.com/b');
+    expect(list.stdout).not.toContain('https://example.com/c');
+    expect((await yajob('applications', '--status', 'offer')).stdout).toBe(
+      'No applications found.\n',
+    );
+    expect((await yajob('applications', '--status', ',')).stderr).toContain(
+      'At least one status is required.',
+    );
+    expect((await yajob('applications', '--status', ' ')).stderr).toContain(
+      'At least one status is required.',
+    );
+    expect((await yajob('applications', '--status', 'bad\u001b')).stderr).toContain('bad\\u001b');
+  });
+});

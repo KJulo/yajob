@@ -126,6 +126,21 @@ pnpm yajob export --format csv|json [--out file] [--source a,b] [--since 7d] [--
 - Without `--out`, output goes to stdout; with `--out`, the parent directory must exist and a
   summary line is written to stderr.
 
+### Tracking applications
+
+```sh
+pnpm yajob apply <jobId|url> [--note "text"] [--status saved|applied]
+pnpm yajob status <applicationId> <status> [--note "text"]
+pnpm yajob note <applicationId> "text"
+pnpm yajob applications [--status saved,applied] [--since 7d]
+```
+
+`apply` defaults to `applied` and snapshots the stored offer's details when given an id or matching URL.
+Status values are `saved`, `applied`, `interviewing`, `offer`, `rejected`, and `withdrawn`;
+transitions follow the application pipeline. The applications table is ordered by latest activity.
+Its `--status` filter accepts comma-separated or repeated values, and `--since` filters by last
+activity using durations such as `30m`, `24h`, `7d`, or `2w`.
+
 ### Adding a command
 
 Commands use [nest-commander](https://nest-commander.jaymcdoniel.dev/). Each command is one Nest

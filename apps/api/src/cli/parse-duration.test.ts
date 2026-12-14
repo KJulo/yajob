@@ -37,6 +37,10 @@ describe('parseDuration', () => {
     expect(() => parseDuration(input)).toThrow(/Invalid duration/);
   });
 
+  it('escapes unsafe input in errors', () => {
+    expect(() => parseDuration('7d\u001b')).toThrow('Invalid duration "7d\\u001b"');
+  });
+
   it('rejects oversized durations that would overflow Date math', () => {
     expect(() => parseDuration('999999999w')).toThrow(CliError);
     expect(() => parseDuration('999999999w')).toThrow(/too large/);

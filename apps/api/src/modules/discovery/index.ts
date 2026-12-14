@@ -33,6 +33,7 @@ export {
 export {
   type JobOfferQueryFilter,
   type JobOfferQueryResult,
+  type JobOfferSnapshot,
   JobOfferQueryService,
   type QueriedJobOffer,
 } from './offers/job-offer-query.service.js';

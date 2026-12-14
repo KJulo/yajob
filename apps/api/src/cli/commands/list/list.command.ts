@@ -2,6 +2,7 @@ import { Command, CommandRunner, Help, Option } from 'nest-commander';
 
 import { JobOfferQueryService, JobProviderRegistry } from '../../../modules/discovery/index.js';
 import { CliOutput } from '../../cli-output.js';
+import { formatLocalDate } from '../../format-local-date.js';
 import { formatTable, sanitizeTerminalUrl } from '../../format-table.js';
 import {
   collectOption,
@@ -11,13 +12,6 @@ import {
 } from '../offer-filter-options.js';
 
 const DEFAULT_LIST_LIMIT = 50;
-
-function formatLocalDate(date: Date): string {
-  const year = date.getFullYear().toString().padStart(4, '0');
-  const month = (date.getMonth() + 1).toString().padStart(2, '0');
-  const day = date.getDate().toString().padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
 
 /** `yajob list`: prints stored job offers as a plain-text table. */
 @Command({
