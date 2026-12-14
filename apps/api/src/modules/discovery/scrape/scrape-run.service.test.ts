@@ -26,7 +26,7 @@ import {
 import { JobProviderError, UnknownJobSourceError } from '../providers/job-provider.errors.js';
 import { JobProviderRegistry } from '../providers/job-provider.registry.js';
 import { InvalidScrapeOverridesError, ScrapeRunService } from './scrape-run.service.js';
-import { ScrapeRunStore } from './scrape-run.store.js';
+import { ScrapeRunLateStartError, ScrapeRunStore } from './scrape-run.store.js';
 import * as searchProfileModule from './search-profile.js';
 import { InvalidSearchProfileError, SearchProfileNotFoundError } from './search-profile.js';
 
@@ -418,18 +418,25 @@ describe('ScrapeRunService', () => {
     const cleanup = store.failInterrupted();
     await Promise.resolve();
     expect(updateMany).toHaveBeenCalledOnce();
-    await expect(store.start('late', null, new Date())).rejects.toThrow('forced cleanup');
+    await expect(store.start('late', null, new Date())).rejects.toBeInstanceOf(
+      ScrapeRunLateStartError,
+    );
     resolveStart({ id: 'run' });
-    await expect(starting).rejects.toThrow('forced cleanup');
+    await expect(starting).rejects.toBeInstanceOf(ScrapeRunLateStartError);
     await cleanup;
     expect(updateMany).toHaveBeenCalledTimes(3);
     expect(updateMany.mock.calls[1]?.[0]).toMatchObject({
       where: { id: 'run', status: 'running' },
     });
-    await expect(store.start('after', null, new Date())).rejects.toThrow('forced cleanup');
+    expect(updateMany.mock.calls[2]?.[0]).toMatchObject({
+      where: { id: { notIn: ['run'] }, status: 'running' },
+    });
+    await expect(store.start('after', null, new Date())).rejects.toBeInstanceOf(
+      ScrapeRunLateStartError,
+    );
   });
 
-  it('bounds the wait for a stuck start and still retries cleanup', async () => {
+  it('bounds the wait for a stuck start and marks the late run failed only once', async () => {
     vi.useFakeTimers();
     try {
       const updateMany = vi.fn().mockResolvedValue({ count: 1 });
@@ -446,10 +453,10 @@ describe('ScrapeRunService', () => {
       await cleanup;
       expect(updateMany).toHaveBeenCalledTimes(2);
       resolveStart({ id: 'late-run' });
-      await expect(starting).rejects.toThrow('forced cleanup');
-      await vi.waitFor(() => {
-        expect(updateMany).toHaveBeenCalledTimes(4);
-      });
+      await expect(starting).rejects.toBeInstanceOf(ScrapeRunLateStartError);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(updateMany).toHaveBeenCalledTimes(3);
       expect(updateMany.mock.calls[2]?.[0]).toMatchObject({
         where: { id: 'late-run', status: 'running' },
       });
@@ -463,18 +470,41 @@ describe('ScrapeRunService', () => {
     const start = new Promise<{ id: string }>((resolve) => {
       resolveStart = resolve;
     });
-    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const updateMany = vi
+      .fn()
+      .mockImplementation((args: { where?: { id?: unknown } }) =>
+        args.where?.id === 'late'
+          ? Promise.reject(new Error('busy'))
+          : Promise.resolve({ count: 1 }),
+      );
     const store = new ScrapeRunStore({
       scrapeRun: { create: () => start, updateMany },
     } as unknown as PrismaService);
     const starting = store.start('test', null, new Date());
     const cleanup = store.failInterrupted();
     await Promise.resolve();
-    updateMany.mockRejectedValueOnce(new Error('busy'));
     resolveStart({ id: 'late' });
-    await expect(starting).rejects.toThrow('forced cleanup');
+    await expect(starting).rejects.toBeInstanceOf(ScrapeRunLateStartError);
     await cleanup;
     expect(updateMany).toHaveBeenCalledTimes(3);
+    expect(updateMany.mock.calls[2]?.[0]).toMatchObject({
+      where: { id: { notIn: ['late'] }, status: 'running' },
+    });
+  });
+
+  it('logs late-start rejections during forced cleanup at warn level without calling the source failed', async () => {
+    const service = await boot([fakeProvider({ source: 'one' })]);
+    await service.failInterrupted();
+    const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    const [run] = (await service.scrape(profileId)).runs;
+
+    expect(run?.runId).toBeNull();
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledWith(
+      'Scrape run of "one" did not start: Cannot start a run during forced cleanup',
+    );
   });
 
   it('retries forced cleanup after an initial failure and rethrows only if both fail', async () => {

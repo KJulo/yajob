@@ -74,6 +74,7 @@ export {
   ScrapeRunService,
   type SourceRunResult,
 } from './scrape/scrape-run.service.js';
+export { ScrapeRunLateStartError } from './scrape/scrape-run.store.js';
 export {
   buildSearchQuery,
   InvalidSearchProfileError,
