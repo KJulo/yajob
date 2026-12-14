@@ -84,7 +84,11 @@ export interface SourceRunResult {
   readonly detailsFetched: number;
   /** Stored postings the source confirmed as gone (`JobOffer.unpublishedAt` set). */
   readonly unpublished: number;
-  /** Postings confirmed gone on this run or already unpublished within their 24-hour cooldown. */
+  /**
+   * Yielded listings confirmed gone on this run or already unpublished within their 24-hour
+   * cooldown (counts each yielded occurrence, like `found`, whereas `unrecheckedUnpublished`
+   * counts distinct postings).
+   */
   readonly gone: number;
   /** Distinct previously-unpublished postings past cooldown skipped when detail requests were disabled or stopped. */
   readonly unrecheckedUnpublished: number;
@@ -436,7 +440,7 @@ export class ScrapeRunService {
 
     if (!outcome.complete) {
       if (outcome.reason === 'budget') {
-        tally.note('Stopped early: the source request budget ran out.');
+        tally.recordErrorMessage('Stopped early: the source request budget ran out.');
       } else {
         tally.error(
           `Search stopped (${outcome.reason})${outcome.error === null ? '' : `: ${outcome.error.message}`}`,
@@ -643,7 +647,7 @@ class JobPipeline {
         (error.kind === 'rate_limited' || error.kind === 'blocked')
       ) {
         this.detailRequestsStopped = true;
-        tally.note(`Detail fetches stopped for the rest of the run (${error.kind}).`);
+        tally.recordErrorMessage(`Detail fetches stopped for the rest of the run (${error.kind}).`);
       }
       return unpublished ? 'unknown' : fallback;
     }
@@ -714,11 +718,11 @@ class RunTally {
   /** Counts a failure and keeps its message. */
   error(message: string): void {
     this.errors += 1;
-    this.note(message);
+    this.recordErrorMessage(message);
   }
 
   /** Keeps a message for `errorMessage` without counting a failure (for example a budget stop). */
-  note(message: string): void {
+  recordErrorMessage(message: string): void {
     if (this.messages.length < MAX_ERROR_MESSAGES) {
       this.messages.push(message);
     } else {

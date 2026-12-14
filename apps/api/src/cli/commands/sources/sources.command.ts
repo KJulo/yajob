@@ -2,7 +2,7 @@ import { Command, CommandRunner } from 'nest-commander';
 
 import { JobProviderRegistry } from '../../../modules/discovery/index.js';
 import { CliOutput } from '../../cli-output.js';
-import { formatTable } from '../../format-table.js';
+import { formatTable, sanitizeTerminalUrl } from '../../format-table.js';
 
 /** `yajob sources`: the job sources this instance knows and whether runs use them. */
 @Command({
@@ -28,7 +28,7 @@ export class SourcesCommand extends CommandRunner {
       metadata.source,
       metadata.displayName,
       enabled ? 'enabled' : 'disabled',
-      metadata.url,
+      sanitizeTerminalUrl(metadata.url),
       metadata.restriction === null ? '' : 'opt-in restricted',
     ]);
     for (const line of formatTable([['SOURCE', 'NAME', 'STATUS', 'URL', 'NOTES'], ...rows])) {

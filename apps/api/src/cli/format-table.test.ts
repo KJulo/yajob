@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatTable, sanitizeTerminalCell } from './format-table.js';
+import { formatTable, sanitizeTerminalCell, sanitizeTerminalUrl } from './format-table.js';
 
 describe('sanitizeTerminalCell', () => {
   it('keeps family emoji ZWJ sequences and variation selectors intact', () => {
@@ -45,6 +45,44 @@ describe('sanitizeTerminalCell', () => {
 
   it('normalizes NFD accents to NFC and trims surrounding whitespace', () => {
     expect(sanitizeTerminalCell('  Pra\u0301ctica  ')).toBe('Práctica');
+  });
+
+  it('collapses whitespace runs after stripping controls so cells cannot mimic a column break', () => {
+    expect(sanitizeTerminalCell('Foo  Bar   Baz')).toBe('Foo Bar Baz');
+    expect(sanitizeTerminalCell('Foo \u001b Bar \u200b Baz \n Qux')).toBe('Foo Bar Baz Qux');
+    expect(sanitizeTerminalCell('Wide\u3000Space\u00A0\u00A0NBSP')).toBe('Wide Space NBSP');
+  });
+
+  it('strips lone surrogates while preserving valid surrogate pairs', () => {
+    const family = '👨\u200D👩\u200D👧';
+    expect(sanitizeTerminalCell('A\uD83DB\uDC68C')).toBe('ABC');
+    expect(sanitizeTerminalCell('A\uDC68\uD83DB')).toBe('AB');
+    expect(sanitizeTerminalCell(`🚀\uD800 \uDFFF ${family}`)).toBe(`🚀 ${family}`);
+  });
+});
+
+describe('sanitizeTerminalUrl', () => {
+  it('percent-encodes ZWJ and ZWNJ so hidden joiners stay visible without altering the URL target', () => {
+    expect(sanitizeTerminalUrl('https://example.com/jobs/eng\u200Dineer\u200C-role')).toBe(
+      'https://example.com/jobs/eng%E2%80%8Dineer%E2%80%8C-role',
+    );
+    expect(sanitizeTerminalUrl('https://example.com/👨\u200D👩\u200D👧')).toBe(
+      'https://example.com/👨%E2%80%8D👩%E2%80%8D👧',
+    );
+  });
+
+  it('strips controls, format characters, and lone surrogates, collapses whitespace, and percent-encodes joiners', () => {
+    expect(
+      sanitizeTerminalUrl(
+        '  https://example.com/jobs/\u001b]8;;https://evil.test\u0007\u202e\u00ad\uD800\u200c \va\u2028\u200b b  ',
+      ),
+    ).toBe('https://example.com/jobs/]8;;https://evil.test%E2%80%8C a b');
+  });
+
+  it('keeps clean URLs intact', () => {
+    expect(sanitizeTerminalUrl('https://www.getonbrd.com/jobs/practica-frontend?page=1#top')).toBe(
+      'https://www.getonbrd.com/jobs/practica-frontend?page=1#top',
+    );
   });
 });
 
@@ -91,19 +129,19 @@ describe('formatTable', () => {
     ]);
   });
 
-  it('sanitizes controls, soft hyphens, TABs and Unicode line breaks in every cell before measuring', () => {
+  it('sanitizes controls, soft hyphens, lone surrogates, whitespace runs, TABs and Unicode line breaks in every cell before measuring', () => {
     expect(
       formatTable([
         ['NAME', 'INCLUDE', 'LOCATION'],
         ['Soft\u00ADHyphen', 'foo\tbar', 'A\vB\fC\u0085D'],
         ['\u001b[31mRed\u202E', 'line1\u2028line2', 'para1\u2029para2'],
-        ['Plain', 'short', 'ok'],
+        ['Lone\uD800Surr\uDFFF', 'a  b \u001b c', 'ok'],
       ]),
     ).toEqual([
       'NAME        INCLUDE      LOCATION',
       'SoftHyphen  foo bar      A B C D',
       '[31mRed     line1 line2  para1 para2',
-      'Plain       short        ok',
+      'LoneSurr    a b c        ok',
     ]);
   });
 });

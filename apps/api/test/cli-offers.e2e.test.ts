@@ -231,7 +231,7 @@ describe('yajob list and yajob export (end to end)', () => {
       expect(stdout).not.toContain('dup-1');
     });
 
-    it('strips C0/C1 controls, format chars, and URL joiners while aligning CJK and emoji columns', async () => {
+    it('strips C0/C1 controls and format chars, collapses whitespace, and percent-encodes URL joiners while aligning CJK and emoji columns', async () => {
       const family = '👨\u200D👩\u200D👧';
       const persian = 'برنامه\u200Cنویس';
       const hindi = 'क\u094D\u200Dष';
@@ -246,7 +246,7 @@ describe('yajob list and yajob export (end to end)', () => {
             externalId: 'esc-test',
             url: 'https://www.getonbrd.com/jobs/esc\u200d\u200c\u001b]8;;https://evil.test\u0007\u202e\u2066',
             title: '\u001b[31mInjected\tTitle\r\n\u202eLine\vNext\fPara\u0085End\u001b[0m',
-            company: '\u009b2J\u200b\u00ad\u{e0041}Bad\u2028Co\u2029Inc',
+            company: '\u009b2J\u200b\u00ad\u{e0041}Bad  \u001b \u2028Co\u2029Inc',
             workMode: 'remote',
             firstSeenAt: seenEsc,
             lastSeenAt: seenEsc,
@@ -280,17 +280,17 @@ describe('yajob list and yajob export (end to end)', () => {
       const { exitCode, stdout } = await yajob(['list', '--limit', '3']);
 
       expect(exitCode).toBe(0);
-      // No C0/C1 controls, U+2028/U+2029, or Unicode format characters (other than ZWJ/ZWNJ in
-      // text columns) anywhere in output.
+      // No C0/C1 controls, lone surrogates, U+2028/U+2029, or Unicode format characters (other
+      // than ZWJ/ZWNJ in text columns) anywhere in output.
       expect(stdout.replaceAll('\n', '')).not.toMatch(
-        /[[\p{Cc}\p{Cf}\u2028\u2029]--[\u200C\u200D]]/v,
+        /[[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]--[\u200C\u200D]]/v,
       );
 
       const lines = stdout.trimEnd().split('\n');
       expect(lines).toEqual([
         `TITLE                                     COMPANY       SOURCE    WORK MODE  FOUND       URL`,
-        `[31mInjected Title Line Next Para End[0m  2JBad Co Inc  getonbrd  remote     ${formatLocalDate(seenEsc)}  https://www.getonbrd.com/jobs/esc]8;;https://evil.test`,
-        `Práctica                                  NormCo        getonbrd  remote     ${formatLocalDate(seenNfd)}  https://www.getonbrd.com/jobs/nfd`,
+        `[31mInjected Title Line Next Para End[0m  2JBad Co Inc  getonbrd  remote     ${formatLocalDate(seenEsc)}  https://www.getonbrd.com/jobs/esc%E2%80%8D%E2%80%8C]8;;https://evil.test`,
+        `Práctica                                  NormCo        getonbrd  remote     ${formatLocalDate(seenNfd)}  https://www.getonbrd.com/jobs/nf%E2%80%8Dd%E2%80%8C`,
         `中文 ${persian} ${hindi}                        ${family} FamCo ❤\uFE0F   getonbrd  remote     ${formatLocalDate(seenUnicode)}  https://www.getonbrd.com/jobs/unicode`,
       ]);
     });

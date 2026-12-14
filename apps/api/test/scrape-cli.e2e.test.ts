@@ -67,9 +67,10 @@ describe('yajob scrape', () => {
   it('scrapes two sources with details and reports cross-source duplicates', async () => {
     await profile();
     const detail = vi.spyOn(FakeJobProvider.prototype, 'fetchDetail');
-    const result = await cli('scrape', '--source', 'fake-alpha,fake-beta', '--with-details');
+    const result = await cli('scrape', '--source', 'fake-alpha,fake-beta');
     expect(result.exitCode).toBe(0);
     expect(result.stderr).toContain('automatically selected');
+    expect(result.stderr).not.toContain('--with-details is deprecated');
     expect(result.stdout).toMatch(/fake-beta\s+succeeded\s+1\s+1\s+1\s+0\s+1\s+0/);
     expect(result.stdout).toMatch(/TOTAL\s+2\s+2\s+2\s+0\s+1\s+0/);
     expect(detail).toHaveBeenCalledOnce();
@@ -88,6 +89,20 @@ describe('yajob scrape', () => {
       expect(result.stderr).toContain('--with-details is deprecated');
     else expect(result.stderr).not.toContain('--with-details is deprecated');
   });
+  it('does not print the --with-details deprecation warning when validation fails', async () => {
+    const noProfile = await cli('scrape', '--with-details');
+    expect(noProfile.exitCode).toBe(1);
+    expect(noProfile.stderr).not.toContain('--with-details is deprecated');
+
+    await profile();
+    const badSince = await cli('scrape', '--with-details', '--since', '1h');
+    expect(badSince.exitCode).toBe(1);
+    expect(badSince.stderr).not.toContain('--with-details is deprecated');
+
+    const badSource = await cli('scrape', '--with-details', '--source', 'nope');
+    expect(badSource.exitCode).toBe(1);
+    expect(badSource.stderr).not.toContain('--with-details is deprecated');
+  });
   it.each([
     ['--with-details', '--no-details'],
     ['--no-details', '--with-details'],
@@ -102,6 +117,7 @@ describe('yajob scrape', () => {
     await profile();
     vi.spyOn(FakeJobProvider.prototype, 'fetchDetail').mockResolvedValue({ status: 'gone' });
     expect((await cli('scrape', '--source', 'fake-beta')).exitCode).toBe(0);
+    const firstRun = await db.prisma.scrapeRun.findFirstOrThrow();
     await db.prisma.jobOffer.updateMany({ data: { unpublishedCheckedAt: new Date(0) } });
     const result = await cli('scrape', '--source', 'fake-beta', '--no-details');
     expect(result.exitCode).toBe(0);
@@ -110,8 +126,12 @@ describe('yajob scrape', () => {
     );
     expect((await db.prisma.jobOffer.findFirstOrThrow()).unpublishedAt).not.toBeNull();
     expect(await db.prisma.jobOfferMatch.count()).toBe(0);
-    const runs = await db.prisma.scrapeRun.findMany({ orderBy: { startedAt: 'asc' } });
-    expect(runs[1]).toMatchObject({ status: 'succeeded', errorMessage: null });
+    const runs = await db.prisma.scrapeRun.findMany({
+      orderBy: [{ startedAt: 'asc' }, { id: 'asc' }],
+    });
+    expect(runs).toHaveLength(2);
+    expect(runs[0]?.id).toBe(firstRun.id);
+    expect(runs[1]).toMatchObject({ status: 'succeeded', errorMessage: null, gone: 0 });
   });
   it('applies stored detail when --no-details skips requests', async () => {
     const savedProfile = await profile();
