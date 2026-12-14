@@ -78,7 +78,7 @@ describe('SearchProfileService', () => {
         location: 'Chile',
       });
       await expect(
-        profiles.create({ name: 'A\u200cB\u00adC', includeKeywords: ['Go'] }),
+        profiles.create({ name: 'A\u200cBC', includeKeywords: ['Go'] }),
       ).resolves.toBeDefined();
     });
 
@@ -104,6 +104,7 @@ describe('SearchProfileService', () => {
       [{ name: 'Front\u007Fend', includeKeywords: ['Go'] }, /invisible or control characters/],
       [{ name: 'Front\u0085end', includeKeywords: ['Go'] }, /invisible or control characters/],
       [{ name: 'Front\u009Fend', includeKeywords: ['Go'] }, /invisible or control characters/],
+      [{ name: 'Front\u00adend', includeKeywords: ['Go'] }, /invisible or control characters/],
       [{ name: 'Front\u034fend', includeKeywords: ['Go'] }, /invisible or control characters/],
       [{ name: 'Front\u061c end', includeKeywords: ['Go'] }, /invisible or control characters/],
       [{ name: 'Front\u115fend', includeKeywords: ['Go'] }, /invisible or control characters/],
@@ -254,6 +255,14 @@ describe('SearchProfileService', () => {
       expect(await db.prisma.searchProfile.count()).toBe(1);
     });
 
+    it('escapes unsafe characters in SearchProfileNameTakenError messages', () => {
+      const error = new SearchProfileNameTakenError('Legacy\u001b\u200bName');
+      expect(error.profileName).toBe('Legacy\u001b\u200bName');
+      expect(error.message).toBe(
+        'A search profile named "Legacy\\u001b\\u200bName" already exists.',
+      );
+    });
+
     it('reports name taken even when two stored names differ only in case', async () => {
       for (const name of ['FRONTEND', 'Frontend']) {
         await db.prisma.searchProfile.create({
@@ -317,6 +326,19 @@ describe('SearchProfileService', () => {
       expect((await hitService.find('frontend')).id).toBe(row.id);
       expect(findManyHit).toHaveBeenCalledExactlyOnceWith({ select: { id: true, name: true } });
       expect(findUniqueHit).toHaveBeenLastCalledWith({ where: { id: row.id } });
+
+      // If the row was renamed between the two reads, the second read must not return it.
+      const renamedRow = { ...row, name: 'Backend' };
+      const findUniqueRenamed = vi
+        .fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(renamedRow);
+      const findManyRenamed = vi.fn().mockResolvedValueOnce([{ id: row.id, name: row.name }]);
+      const renamedService = new SearchProfileService({
+        searchProfile: { findUnique: findUniqueRenamed, findMany: findManyRenamed },
+      } as unknown as PrismaService);
+      await expect(renamedService.find('frontend')).rejects.toThrow(SearchProfileNotFoundError);
     });
 
     it('refuses a name equal to another profile id', async () => {
@@ -371,10 +393,10 @@ describe('SearchProfileService', () => {
       expect(found.excludeKeywords).toEqual(['Intern']);
     });
 
-    it('keeps pre-existing stored rows with U+200B in names and keywords loadable', async () => {
+    it('keeps pre-existing stored rows with U+200B or U+00AD in names and keywords loadable', async () => {
       const created = await db.prisma.searchProfile.create({
         data: {
-          name: 'Legacy\u200bName',
+          name: 'Legacy\u200b\u00adName',
           includeKeywords: ['React\u200b'],
           excludeKeywords: ['Intern\u200b'],
           location: 'Chile\u200b',
@@ -384,7 +406,7 @@ describe('SearchProfileService', () => {
 
       const found = await profiles.find(created.id);
       expect(found).toMatchObject({
-        name: 'Legacy\u200bName',
+        name: 'Legacy\u200b\u00adName',
         includeKeywords: ['React\u200b'],
         excludeKeywords: ['Intern\u200b'],
         location: 'Chile\u200b',

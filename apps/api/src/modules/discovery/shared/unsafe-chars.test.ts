@@ -18,6 +18,7 @@ describe('hasUnsafeTextChars', () => {
     ['NEL (C1)', 'a\u0085b'],
     ['CSI (C1)', 'a\u009bb'],
     ['APC (C1)', 'a\u009fb'],
+    ['Soft Hyphen U+00AD', 'a\u00adb'],
     ['Combining Grapheme Joiner U+034F', 'a\u034fb'],
     ['Arabic Letter Mark U+061C', 'a\u061cb'],
     ['Hangul Choseong Filler U+115F', 'a\u115fb'],
@@ -57,7 +58,6 @@ describe('hasUnsafeTextChars', () => {
     ['CJK and Hindi', '中文開発 हिन्दी'],
     ['emoji ZWJ sequence', '👩‍💻 Jobs'],
     ['ZWNJ U+200C', 'برنامه\u200cنویس'],
-    ['soft hyphen U+00AD', 'A\u00adB'],
     ['variation selector U+FE0F', '❤\ufe0f TS'],
   ])('allows %s', (_label, value) => {
     expect(hasUnsafeTextChars(value)).toBe(false);
@@ -66,8 +66,8 @@ describe('hasUnsafeTextChars', () => {
 
 describe('escapeTerminalText', () => {
   it('escapes BMP controls and invisible characters as \\uXXXX', () => {
-    expect(escapeTerminalText('Bad\u001b\u009b\u202e\u200b\u034f\u3164\u17b4Name')).toBe(
-      'Bad\\u001b\\u009b\\u202e\\u200b\\u034f\\u3164\\u17b4Name',
+    expect(escapeTerminalText('Bad\u001b\u009b\u00ad\u202e\u200b\u034f\u3164\u17b4Name')).toBe(
+      'Bad\\u001b\\u009b\\u00ad\\u202e\\u200b\\u034f\\u3164\\u17b4Name',
     );
   });
 
@@ -78,8 +78,8 @@ describe('escapeTerminalText', () => {
   });
 
   it('leaves printable text, quotes, backslashes, and joiners unchanged', () => {
-    expect(escapeTerminalText('My "Dev" \\Profile 👩‍💻 A\u200cB\u00adC')).toBe(
-      'My "Dev" \\Profile 👩‍💻 A\u200cB\u00adC',
+    expect(escapeTerminalText('My "Dev" \\Profile 👩‍💻 A\u200cB')).toBe(
+      'My "Dev" \\Profile 👩‍💻 A\u200cB',
     );
   });
 });

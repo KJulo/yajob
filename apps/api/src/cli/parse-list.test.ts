@@ -18,6 +18,12 @@ describe('collectList', () => {
     ]);
   });
 
+  it('strips leading and trailing Unicode space separators around commas', () => {
+    expect(collectList('a,\u00a0b')).toEqual(['a', 'b']);
+    expect(collectList('React,\u3000')).toEqual(['React']);
+    expect(collectList(' \u00a0Go\u3000 , \u2003Rust\u00a0 ')).toEqual(['Go', 'Rust']);
+  });
+
   it('preserves leading and trailing Unicode invisible separators for downstream validation', () => {
     expect(collectList('\ufeffReact,Vue\u2028,\u2029')).toEqual([
       '\ufeffReact',
