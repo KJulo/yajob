@@ -535,6 +535,7 @@ describe('ScrapeRunService', () => {
         queryFailures: 0,
         groupsSkipped: 0,
         retryableOnly: true,
+        stoppedEarly: false,
       });
     });
     await service.scrape(profileId, { signal: controller.signal });
@@ -555,6 +556,7 @@ describe('ScrapeRunService', () => {
       queryFailures: 0,
       groupsSkipped: 0,
       retryableOnly: true,
+      stoppedEarly: false,
     });
     await service.scrape(profileId);
     await service.scrape(profileId);
@@ -586,7 +588,9 @@ describe('ScrapeRunService', () => {
     await service.scrape(profileId);
 
     expect(repair).toHaveBeenCalledTimes(3);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('next process start'));
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('3 non-retryable and 0 retryable failed passes'),
+    );
     expect(warn).toHaveBeenCalledTimes(warningsAfterThird);
     warn.mockRestore();
   });
@@ -606,12 +610,16 @@ describe('ScrapeRunService', () => {
     });
     vi.spyOn(store, 'reconcileGroup').mockRejectedValue(new Error('SQLITE_BUSY'));
     const repair = vi.spyOn(store, 'repairUnpublishedRoots');
+    const warn = vi.spyOn(Logger.prototype, 'warn');
 
     for (let i = 0; i < 12; i++) {
       await service.scrape(profileId);
     }
 
     expect(repair).toHaveBeenCalledTimes(10);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('0 non-retryable and 10 retryable failed passes'),
+    );
     expect(
       (await prisma.jobOffer.findUniqueOrThrow({ where: { id: root.jobOffer.id } })).duplicateOfId,
     ).toBeNull();
@@ -625,11 +633,15 @@ describe('ScrapeRunService', () => {
       .spyOn(prisma.jobOffer, 'groupBy')
       .mockRejectedValue(new Error('SQLITE_CORRUPT'));
     const repair = vi.spyOn(store, 'repairUnpublishedRoots');
+    const warn = vi.spyOn(Logger.prototype, 'warn');
 
     for (let i = 0; i < 4; i++) await service.scrape(profileId);
 
     expect(repair).toHaveBeenCalledTimes(3);
     expect(query).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('pass stopped early; remaining groups not attempted'),
+    );
   });
 
   it('shares a single in-flight repair across concurrent scrapes', async () => {
@@ -649,6 +661,7 @@ describe('ScrapeRunService', () => {
       queryFailures: number;
       groupsSkipped: number;
       retryableOnly: boolean;
+      stoppedEarly: boolean;
     }) => void;
     const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockImplementationOnce(
       () =>
@@ -670,6 +683,7 @@ describe('ScrapeRunService', () => {
       queryFailures: 0,
       groupsSkipped: 0,
       retryableOnly: true,
+      stoppedEarly: false,
     });
 
     const [resultA, resultB] = await Promise.all([first, second]);
@@ -746,6 +760,7 @@ describe('ScrapeRunService', () => {
       queryFailures: number;
       groupsSkipped: number;
       retryableOnly: boolean;
+      stoppedEarly: boolean;
     }) => void;
     const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockImplementationOnce((signal) => {
       if (signal !== undefined) seenSignals.push(signal);
@@ -774,6 +789,7 @@ describe('ScrapeRunService', () => {
       queryFailures: 0,
       groupsSkipped: 0,
       retryableOnly: true,
+      stoppedEarly: false,
     });
     const resultB = await second;
     expect(resultB.runs[0]?.status).toBe('succeeded');
@@ -799,6 +815,7 @@ describe('ScrapeRunService', () => {
       queryFailures: number;
       groupsSkipped: number;
       retryableOnly: boolean;
+      stoppedEarly: boolean;
     }) => void;
     const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockImplementationOnce((signal) => {
       if (signal !== undefined) seenSignals.push(signal);
@@ -844,6 +861,7 @@ describe('ScrapeRunService', () => {
       queryFailures: 0,
       groupsSkipped: 0,
       retryableOnly: true,
+      stoppedEarly: false,
     });
     const [resultB, resultC] = await Promise.all([second, third]);
     expect(resultB.runs).toEqual([]);
@@ -868,6 +886,7 @@ describe('ScrapeRunService', () => {
       queryFailures: number;
       groupsSkipped: number;
       retryableOnly: boolean;
+      stoppedEarly: boolean;
     }) => void;
     const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockImplementationOnce(
       () =>
@@ -906,6 +925,7 @@ describe('ScrapeRunService', () => {
       queryFailures: 0,
       groupsSkipped: 0,
       retryableOnly: true,
+      stoppedEarly: false,
     });
     expect((await first).runs).toEqual([]);
     expect(repair).toHaveBeenCalledTimes(1);

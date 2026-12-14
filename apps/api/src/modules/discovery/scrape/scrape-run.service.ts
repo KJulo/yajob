@@ -117,8 +117,9 @@ const UNPUBLISHED_RECHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 /** Error messages kept in `ScrapeRun.errorMessage` before summarizing the rest as a count. */
 const MAX_ERROR_MESSAGES = 5;
 const MAX_ERROR_MESSAGE_LENGTH = 2000;
-/** Maximum failed duplicate-root repair passes per process before waiting for the next process start. */
+/** Maximum repair passes with non-retryable failures per process. */
 const MAX_REPAIR_ATTEMPTS = 3;
+/** Maximum repair passes with only retryable failures per process. */
 const MAX_RETRYABLE_REPAIR_ATTEMPTS = 10;
 
 /**
@@ -329,9 +330,9 @@ export class ScrapeRunService {
 
   private async runRepair(signal: AbortSignal): Promise<void> {
     try {
-      const { repaired, failed, queryFailures, groupsSkipped, retryableOnly } =
+      const { repaired, failed, queryFailures, groupsSkipped, retryableOnly, stoppedEarly } =
         await this.jobOffers.repairUnpublishedRoots(signal);
-      const message = `Repaired ${String(repaired)} duplicate groups with unpublished roots, ${String(failed)} group repairs and ${String(queryFailures)} queries failed (${String(groupsSkipped)} groups skipped)`;
+      const message = `Repaired ${String(repaired)} duplicate groups with unpublished roots, ${String(failed)} group repairs and ${String(queryFailures)} queries failed (${String(groupsSkipped)} groups skipped due to failed live-group queries)${stoppedEarly ? '; pass stopped early; remaining groups not attempted' : ''}`;
       if (failed > 0 || queryFailures > 0) this.logger.warn(message);
       else if (repaired > 0) this.logger.log(message);
       if (signal.aborted) return;
@@ -354,7 +355,7 @@ export class ScrapeRunService {
     if (attempts >= limit) {
       this.repairDone = true;
       this.logger.warn(
-        `Stopping duplicate group repair after ${String(attempts)} failed attempts; remaining groups wait for the next process start`,
+        `Stopping duplicate group repair after ${String(this.repairAttempts)} non-retryable and ${String(this.retryableRepairAttempts)} retryable failed passes; remaining groups wait for the next process start`,
       );
     }
   }

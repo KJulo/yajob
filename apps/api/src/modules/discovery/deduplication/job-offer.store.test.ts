@@ -692,6 +692,7 @@ describe('JobOfferStore', () => {
         repaired: 2,
         failed: 0,
         queryFailures: 1,
+        stoppedEarly: true,
       });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('SQLITE_BUSY'));
       reconcile.mockRestore();
@@ -716,6 +717,8 @@ describe('JobOfferStore', () => {
         repaired: 1,
         failed: 0,
         queryFailures: 1,
+        groupsSkipped: 500,
+        stoppedEarly: false,
       });
       expect(reconcile).toHaveBeenCalledTimes(1);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('SQLITE_BUSY'));
@@ -744,6 +747,7 @@ describe('JobOfferStore', () => {
         repaired: 0,
         failed: 0,
         queryFailures: 3,
+        stoppedEarly: true,
       });
       expect(groupBy).toHaveBeenCalledTimes(3);
       expect(find).toHaveBeenCalledTimes(3);
@@ -862,6 +866,7 @@ describe('JobOfferStore', () => {
       expect(await store.repairUnpublishedRoots()).toMatchObject({
         failed: 1,
         retryableOnly: false,
+        stoppedEarly: true,
       });
       expect(reconcile).toHaveBeenCalledTimes(1);
     });
@@ -875,6 +880,7 @@ describe('JobOfferStore', () => {
         queryFailures: 1,
         groupsSkipped: 2,
         retryableOnly: false,
+        stoppedEarly: true,
       });
       expect(groupBy).toHaveBeenCalledTimes(1);
     });

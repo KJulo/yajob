@@ -290,8 +290,10 @@ export class JobOfferStore {
     repaired: number;
     failed: number;
     queryFailures: number;
+    /** Groups in chunks whose live-group query failed. */
     groupsSkipped: number;
     retryableOnly: boolean;
+    stoppedEarly: boolean;
   }> {
     if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) {
       throw new RangeError('chunkSize must be a positive integer');
@@ -302,9 +304,10 @@ export class JobOfferStore {
       queryFailures: 0,
       groupsSkipped: 0,
       retryableOnly: true,
+      stoppedEarly: false,
     };
-    if (signal?.aborted) return counts;
-    // Counts database failures without a successful repair in between.
+    if (signal?.aborted) return { ...counts, stoppedEarly: true };
+    // Counts retryable database failures since the last successful repair.
     let consecutiveDatabaseFailures = 0;
     let lastFingerprint: string | undefined;
 
@@ -323,6 +326,7 @@ export class JobOfferStore {
         candidates = rows;
       } catch (error) {
         counts.queryFailures++;
+        counts.stoppedEarly = true;
         if (classifyDatabaseFailure(error) !== 'retryable') counts.retryableOnly = false;
         this.logger.warn(
           `Could not query duplicate groups for repair: ${error instanceof Error ? error.message : String(error)}`,
@@ -361,12 +365,12 @@ export class JobOfferStore {
           `Could not query live duplicate groups for repair: ${error instanceof Error ? error.message : String(error)}`,
         );
         if (signal?.aborted) break;
-        if (kind === 'fatal') return counts;
+        if (kind === 'fatal') return { ...counts, stoppedEarly: true };
         if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
           this.logger.warn(
             `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} consecutive retryable database failures`,
           );
-          return counts;
+          return { ...counts, stoppedEarly: true };
         }
         if (candidates.length < chunkSize) break;
         continue;
@@ -391,12 +395,12 @@ export class JobOfferStore {
             `Could not repair duplicate group ${fingerprint}: ${error instanceof Error ? error.message : String(error)}`,
           );
           if (signal?.aborted) break;
-          if (kind === 'fatal') return counts;
+          if (kind === 'fatal') return { ...counts, stoppedEarly: true };
           if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
             this.logger.warn(
               `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} consecutive retryable database failures`,
             );
-            return counts;
+            return { ...counts, stoppedEarly: true };
           }
         }
       }
@@ -404,7 +408,7 @@ export class JobOfferStore {
       if (candidates.length < chunkSize) break;
     }
 
-    return counts;
+    return { ...counts, stoppedEarly: signal?.aborted === true };
   }
 
   /**
