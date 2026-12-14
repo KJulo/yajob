@@ -51,6 +51,37 @@ describe('application CLI', () => {
     }
   });
 
+  it('sets, lists and clears follow-up reminders and validates options', async () => {
+    expect((await yajob('reminders')).stdout).toContain('No follow-ups due.');
+    await yajob('apply', 'https://example.com', '--status', 'applied');
+    const app = await db.prisma.application.findFirstOrThrow();
+    expect((await yajob('remind', app.id, '--in', '2d')).stdout).toContain(
+      `Follow-up for application ${app.id} set to`,
+    );
+    expect((await yajob('reminders')).stdout).toContain('No follow-ups due.');
+    await db.prisma.application.update({
+      where: { id: app.id },
+      data: { followUpAt: new Date('2020-01-01') },
+    });
+    expect((await yajob('reminders')).stdout).toContain(app.id);
+    expect((await yajob('remind', app.id, '--clear')).stdout).toContain(
+      `Follow-up for application ${app.id} cleared.`,
+    );
+    expect((await yajob('remind', app.id)).stderr).toContain(
+      'Use either --in <duration> or --clear.',
+    );
+    expect((await yajob('remind', app.id, '--in', '2d', '--clear')).stderr).toContain(
+      'Use either --in <duration> or --clear.',
+    );
+    await yajob('status', app.id, 'rejected');
+    expect((await yajob('remind', app.id, '--in', '2d')).stderr).toContain(
+      `Application ${app.id} is rejected; final applications have no follow-up.`,
+    );
+    expect((await yajob('remind', 'missing', '--clear')).stderr).toContain(
+      'No application with id "missing".',
+    );
+  });
+
   it('creates offer snapshots safely and rejects duplicate and unknown offers', async () => {
     const offer = await db.prisma.jobOffer.create({
       data: {

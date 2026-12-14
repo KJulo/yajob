@@ -210,6 +210,13 @@ longer happen within one application. Replaying them (the `created` event's `toS
 event's `toStatus`, see `replayStatus`) gives the stored `status`; the column is kept as well so
 lists can filter and index on it without reading the history.
 
+**Follow-up reminders.** The nullable `followUpAt` column stores one reminder per application,
+which is enough and keeps it in the same row the write-first lock already takes. Every activity
+write moves it to activity time plus `FOLLOW_UP_DAYS` in the same statement; final statuses clear
+it in the same transaction. `remind` sets or clears it and counts as activity without writing an
+event, so history stays about the application. Applications predating the migration have no
+reminder until their next activity. Due reminders show only in `reminders`.
+
 **`updatedAt` is the last activity.** Every event write bumps `Application.updatedAt` in the same
 transaction, set to the latest event's timestamp. Adding a contact also bumps `updatedAt`, but writes
 no event: contacts are not part of the status history. Lists sort by it (`updatedAt` desc, then id) and

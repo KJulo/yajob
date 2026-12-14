@@ -6,6 +6,7 @@ import { ExportCommandModule } from './export/export.module.js';
 import { ListCommandModule } from './list/list.module.js';
 import { ScrapeCommandModule } from './scrape/scrape.module.js';
 import { SourcesCommandModule } from './sources/sources.module.js';
+import { RemindersCommandModule } from './reminders/reminders.module.js';
 
 /**
  * Every `yajob` command, one Nest module each. A command module provides its `@Command()` class
@@ -20,4 +21,5 @@ export const CLI_COMMAND_MODULES: readonly Type[] = [
   SourcesCommandModule,
   ListCommandModule,
   ExportCommandModule,
+  RemindersCommandModule,
 ];

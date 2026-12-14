@@ -93,6 +93,8 @@ describe('yajob --help', () => {
       'list',
       'note',
       'profile',
+      'remind',
+      'reminders',
       'scrape',
       'sources',
       'status',

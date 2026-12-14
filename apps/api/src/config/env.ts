@@ -166,6 +166,9 @@ export const envSchema = z.object({
       return [...sources];
     }),
 
+  /** Days after application activity before a follow-up is due. */
+  FOLLOW_UP_DAYS: wholeNumber(7, 1, 365),
+
   // Outbound HTTP client used by the job source providers (`src/http`, see apps/api/README.md).
   /**
    * `User-Agent` sent with every outbound request. Defaults to

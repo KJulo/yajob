@@ -197,6 +197,7 @@ once and the process exits with code 1.
 | `PORT`                  | `3001`                 | TCP port.                                                                                                |
 | `LOG_LEVEL`             | `info`                 | Minimum pino log level.                                                                                  |
 | `DATABASE_URL`          | `file:./data/yajob.db` | SQLite file. Relative paths resolve from `apps/api`.                                                     |
+| `FOLLOW_UP_DAYS`        | `7`                    | Days after application activity before a follow-up is due (1–365).                                       |
 | `ENABLED_JOB_SOURCES`   | unset                  | Comma-separated job sources to enable. Unset: every source except the opt-in restricted ones.            |
 | `LINKEDIN_MAX_PAGES`    | `10`                   | Maximum LinkedIn listing pages (10 cards each) per search run before stopping as partial (`1`–`100`).    |
 | `LINKEDIN_FETCH_DETAIL` | `false`                | Enable LinkedIn `fetchDetail()` requests (off by default; each detail fetch costs an extra ≥ 30 s call). |

@@ -260,6 +260,9 @@ model Application {
   /// First time the application entered `applied`, `null` while it is only saved.
   appliedAt DateTime?
 
+  /// When to follow up; null means no reminder (final status, cleared, or no activity since migration).
+  followUpAt DateTime?
+
   createdAt DateTime @default(now())
   /// Last activity: every event written for the application also bumps this column.
   updatedAt DateTime @updatedAt
@@ -268,6 +271,7 @@ model Application {
   contacts Contact[]
 
   @@index([status])
+  @@index([followUpAt])
 }
 
 /// One entry in an application's history. The events are the source of truth: replaying the
