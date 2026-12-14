@@ -74,6 +74,8 @@ describe('sanitizeTerminalCell', () => {
     expect(sanitizeTerminalCell('A\u115FB\u1160C\u3164D\uFFA0E\u2800F')).toBe('A B C D E F');
     expect(sanitizeTerminalCell('\u2800 Foo\u3164\u2800Bar \uFFA0')).toBe('Foo Bar');
     expect(sanitizeTerminalCell('Acme\u3164\u200D\u2800Inc')).toBe('Acme Inc');
+    expect(sanitizeTerminalCell('\u115F\u1160')).toBe('');
+    expect(sanitizeTerminalCell('Acme\u115F\u1160Inc')).toBe('Acme Inc');
     expect(sanitizeTerminalCell('\u115F\u1161\u11A8')).toBe('\u115F\u1161\u11A8');
     expect(sanitizeTerminalCell('\u1100\u1160\u11A8')).toBe('\u1100\u1160\u11A8');
   });
@@ -209,16 +211,22 @@ describe('formatTable', () => {
     ]);
   });
 
-  it('preserves whitespace in columns opted into preserveWhitespaceColumns while still collapsing other columns', () => {
+  it('preserves whitespace in columns opted into preserveWhitespaceColumns while still mapping blank fillers, normalizing NFC, and collapsing other columns', () => {
     expect(
       formatTable(
         [
           ['NAME', 'INCLUDE'],
           ['Front  end', 'React  Dev'],
-          ['A   B', 'Go   Lang'],
+          ['A\u2800\u2800B', 'Go   Lang'],
+          ['Pra\u0301ctica  1', 'Type   Script'],
         ],
         { preserveWhitespaceColumns: [0] },
       ),
-    ).toEqual(['NAME        INCLUDE', 'Front  end  React Dev', 'A   B       Go Lang']);
+    ).toEqual([
+      'NAME         INCLUDE',
+      'Front  end   React Dev',
+      'A  B         Go Lang',
+      'Práctica  1  Type Script',
+    ]);
   });
 });

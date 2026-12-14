@@ -118,6 +118,10 @@ describe('yajob profile', () => {
       'yajob: The name cannot contain invisible or control characters.\n',
     ],
     [
+      ['profile', 'add', 'Bad', '-i', 'Go\v'],
+      'yajob: A keyword cannot contain invisible or control characters.\n',
+    ],
+    [
       ['profile', 'add', 'Bad', '-i', 'Go\nDev'],
       'yajob: A keyword cannot contain invisible or control characters.\n',
     ],

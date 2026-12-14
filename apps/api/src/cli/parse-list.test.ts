@@ -25,11 +25,13 @@ describe('collectList', () => {
     expect(collectList(' \u00a0Go\u3000 , \u2003Rust\u00a0 ')).toEqual(['Go', 'Rust']);
   });
 
-  it('preserves leading and trailing Unicode invisible separators for downstream validation', () => {
-    expect(collectList('\ufeffReact,Vue\u2028,\u2029')).toEqual([
+  it('preserves leading and trailing Unicode invisible separators and VT/FF for downstream validation', () => {
+    expect(collectList('\ufeffReact,Vue\u2028,\u2029,Go\v,\fRust')).toEqual([
       '\ufeffReact',
       'Vue\u2028',
       '\u2029',
+      'Go\v',
+      '\fRust',
     ]);
   });
 });

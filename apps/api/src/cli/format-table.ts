@@ -10,11 +10,11 @@ const LINE_BREAK_OR_TAB = /[\t\n\v\f\r\u0085\u2028\u2029]+/g;
 /**
  * Blank non-whitespace characters that render as empty cells and would bypass `\p{White_Space}`:
  * Hangul fillers (`U+3164`, `U+FFA0`), Braille Pattern Blank (`U+2800`), and standalone conjoining
- * Hangul jamo fillers (`U+115F` unless followed by `U+1160`–`U+11A7`, and `U+1160` unless preceded
- * by `U+1100`–`U+115F`).
+ * Hangul jamo fillers (`U+115F` unless followed by `U+1161`–`U+11A7`, and `U+1160` unless preceded
+ * by `U+1100`–`U+115E`).
  */
 const BLANK_FILLER_CHARS =
-  /[\u2800\u3164\uFFA0]|\u115F(?![\u1160-\u11A7])|(?<![\u1100-\u115F])\u1160/g;
+  /[\u2800\u3164\uFFA0]|\u115F(?![\u1161-\u11A7])|(?<![\u1100-\u115E])\u1160/g;
 
 /**
  * C0/C1 control characters (`\p{Cc}`), lone UTF-16 surrogates (`\p{Cs}`), and all Unicode format
@@ -100,11 +100,16 @@ export function sanitizeTerminalCell(text: string): string {
 }
 
 /**
- * Strips terminal-unsafe characters while preserving spaces and whitespace runs verbatim (used for
- * columns such as profile names where exact spacing matters).
+ * Applies the same terminal safety normalization as `sanitizeTerminalCell` (line breaks/tabs,
+ * blank fillers, unsafe controls/format chars, and NFC) while keeping spaces and whitespace runs
+ * uncollapsed (used for columns such as profile names where exact spacing matters).
  */
 function sanitizeTerminalCellPreservingWhitespace(text: string): string {
-  return text.replace(LINE_BREAK_OR_TAB, ' ').replace(UNSAFE_TERMINAL_CHARS, '');
+  return text
+    .replace(LINE_BREAK_OR_TAB, ' ')
+    .replace(BLANK_FILLER_CHARS, ' ')
+    .replace(UNSAFE_TERMINAL_CHARS, '')
+    .normalize('NFC');
 }
 
 /**
