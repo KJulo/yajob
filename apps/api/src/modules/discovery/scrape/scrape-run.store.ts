@@ -40,6 +40,7 @@ function parseIdentity(value: string): ParsedIdentity | null {
 const localHostname = hostname();
 const fallbackKey = Symbol.for('yajob.scrapeRun.processIdentity');
 const shared = globalThis as unknown as Record<symbol, string | undefined>;
+// Without /proc, the local UUID cannot detect PID reuse across processes.
 const identity = processIdentity(process.pid) ?? (shared[fallbackKey] ??= `local:${randomUUID()}`);
 const ownIdentity = parseIdentity(identity);
 // Keep legacy hostname-only rows readable without a schema migration.
@@ -61,6 +62,7 @@ export interface ScrapeRunMetrics {
 export class ScrapeRunStore {
   private readonly logger = new Logger(ScrapeRunStore.name);
   private readonly pendingStarts = new Set<Promise<{ id: string }>>();
+  // Forced cleanup is terminal for this singleton: the CLI exits immediately afterward.
   private interrupted = false;
   constructor(private readonly prisma: PrismaService) {}
 
@@ -83,10 +85,17 @@ export class ScrapeRunStore {
       .then((run) => run);
     this.pendingStarts.add(pending);
     try {
-      return (await pending).id;
+      const run = await pending;
+      // The flag may change while the create is pending.
+      if (this.isInterrupted()) throw new Error('Cannot start a run during forced cleanup');
+      return run.id;
     } finally {
       this.pendingStarts.delete(pending);
     }
+  }
+
+  private isInterrupted(): boolean {
+    return this.interrupted;
   }
 
   /** Closes a run with its status and metrics. */
@@ -189,27 +198,25 @@ export class ScrapeRunStore {
       const storedIdentity = run.ownerHostname.slice(localHostname.length + 1);
       const stored = parseIdentity(storedIdentity);
       const parsed = stored !== null && ownIdentity !== null;
-      let dead = parsed && stored.bootId !== ownIdentity.bootId;
+      // A hostname identifies one container; another namespace is an old owner.
+      let dead =
+        parsed && (stored.bootId !== ownIdentity.bootId || stored.pidNs !== ownIdentity.pidNs);
       if (!dead) {
-        if (parsed && stored.pidNs !== ownIdentity.pidNs) continue;
         try {
           process.kill(run.ownerPid, 0);
-          const current = parsed ? parseIdentity(processIdentity(run.ownerPid) ?? '') : null;
-          dead =
-            parsed &&
-            current !== null &&
-            current.bootId === ownIdentity.bootId &&
-            stored.start !== current.start;
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'EPERM') continue;
-          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+          if ((error as NodeJS.ErrnoException).code === 'ESRCH') dead = true;
+          else if ((error as NodeJS.ErrnoException).code !== 'EPERM') {
             this.logger.warn(
               `Could not check scrape owner ${String(run.ownerPid)}: ${String(error)}`,
             );
             continue;
           }
-          dead = true;
         }
+        // EPERM still permits an identity comparison when /proc is readable.
+        const current = !dead && parsed ? parseIdentity(processIdentity(run.ownerPid) ?? '') : null;
+        if (parsed && current !== null && current.bootId === ownIdentity.bootId)
+          dead = stored.start !== current.start;
       }
       if (dead) {
         await this.prisma.scrapeRun.updateMany({

@@ -151,7 +151,8 @@ export class ScrapeCommand extends CommandRunner {
             this.signals.exit(signal === 'SIGTERM' ? 143 : 130);
           }
         };
-        const timer = setTimeout(exit, 1000);
+        // Allow both cleanup writes and the bounded pending-start wait on a busy database.
+        const timer = setTimeout(exit, 15_000);
         void cleanup
           .catch(() => undefined)
           .then(() => {

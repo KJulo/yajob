@@ -216,7 +216,7 @@ describe('ScrapeRunService', () => {
     expect(recover).toHaveBeenCalledOnce();
   });
 
-  it('forced cleanup marks all current process runs but leaves other owners alone', async () => {
+  it('forced cleanup marks all current process runs but leaves other owners alone', async (ctx) => {
     await boot([]);
     const store = moduleRef?.get(ScrapeRunStore);
     if (store === undefined) throw new Error('Missing store');
@@ -246,6 +246,7 @@ describe('ScrapeRunService', () => {
     const parts = /^(.+\n)([0-9a-f-]{36}):(pid:\[[0-9]+\]):([0-9]+)$/i.exec(
       firstRun.ownerHostname ?? '',
     );
+    if (parts === null) ctx.skip();
     const otherBoot =
       parts === null
         ? null
@@ -299,7 +300,15 @@ describe('ScrapeRunService', () => {
     expect((await prisma.scrapeRun.findUniqueOrThrow({ where: { id: reused.id } })).status).toBe(
       'running',
     );
-    await store.recoverStale();
+    // EPERM must still compare readable start ticks for a reused PID.
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('permission denied'), { code: 'EPERM' });
+    });
+    try {
+      await store.recoverStale();
+    } finally {
+      kill.mockRestore();
+    }
     for (const run of [reused, legacy, fallback]) {
       expect((await prisma.scrapeRun.findUniqueOrThrow({ where: { id: run.id } })).status).toBe(
         'running',
@@ -308,7 +317,7 @@ describe('ScrapeRunService', () => {
     if (otherNamespace !== null)
       expect(
         (await prisma.scrapeRun.findUniqueOrThrow({ where: { id: otherNamespace.id } })).status,
-      ).toBe('running');
+      ).toBe('failed');
     if (otherBoot !== null)
       expect(
         (await prisma.scrapeRun.findUniqueOrThrow({ where: { id: otherBoot.id } })).status,
@@ -383,7 +392,7 @@ describe('ScrapeRunService', () => {
     expect(updateMany).toHaveBeenCalledOnce();
     await expect(store.start('late', null, new Date())).rejects.toThrow('forced cleanup');
     resolveStart({ id: 'run' });
-    await starting;
+    await expect(starting).rejects.toThrow('forced cleanup');
     await cleanup;
     expect(updateMany).toHaveBeenCalledTimes(2);
     await expect(store.start('after', null, new Date())).rejects.toThrow('forced cleanup');
@@ -406,7 +415,7 @@ describe('ScrapeRunService', () => {
       await cleanup;
       expect(updateMany).toHaveBeenCalledTimes(2);
       resolveStart({ id: 'late-run' });
-      await starting;
+      await expect(starting).rejects.toThrow('forced cleanup');
       await vi.waitFor(() => {
         expect(updateMany).toHaveBeenCalledTimes(3);
       });
@@ -436,7 +445,7 @@ describe('ScrapeRunService', () => {
     await Promise.resolve();
     expect(updateMany).toHaveBeenCalledOnce();
     resolveStart({ id: 'run' });
-    await starting;
+    await expect(starting).rejects.toThrow('forced cleanup');
     await expect(cleanup).resolves.toBeUndefined();
     expect(updateMany).toHaveBeenCalledTimes(2);
 
