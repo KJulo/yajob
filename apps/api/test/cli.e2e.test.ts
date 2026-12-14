@@ -84,19 +84,18 @@ describe('yajob --help', () => {
     const { stdout } = await yajob(['--help']);
     const commandNames = [...stdout.matchAll(/^ {2}([a-z][\w-]*)\b/gm)].map((match) => match[1]);
 
-    expect(commandNames).toEqual(
-      expect.arrayContaining([
-        'applications',
-        'apply',
-        'status',
-        'note',
-        'export',
-        'help',
-        'list',
-        'sources',
-      ]),
-    );
-    expect(commandNames).toHaveLength(CLI_COMMAND_MODULES.length + 4);
+    expect(commandNames).toEqual([
+      'applications',
+      'apply',
+      'export',
+      'help',
+      'list',
+      'note',
+      'profile',
+      'scrape',
+      'sources',
+      'status',
+    ]);
   });
 
   it('shows the help of one command', async () => {

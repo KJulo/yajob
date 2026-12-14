@@ -135,7 +135,7 @@ pnpm yajob note <applicationId> "text"
 pnpm yajob applications [--status saved,applied] [--since 7d]
 ```
 
-`apply` defaults to `applied` and snapshots the stored offer's details when given an id.
+`apply` defaults to `applied` and snapshots the stored offer's details when given an id or matching URL.
 Status values are `saved`, `applied`, `interviewing`, `offer`, `rejected`, and `withdrawn`;
 transitions follow the application pipeline. The applications table is ordered by latest activity.
 Its `--status` filter accepts comma-separated or repeated values, and `--since` filters by last

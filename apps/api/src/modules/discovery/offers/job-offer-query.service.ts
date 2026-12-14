@@ -167,6 +167,14 @@ export class JobOfferQueryService {
     });
   }
 
+  async findByUrl(urls: readonly string[]): Promise<JobOfferSnapshot | null> {
+    return this.prisma.jobOffer.findFirst({
+      where: { url: { in: [...urls] } },
+      select: { id: true, url: true, title: true, company: true, source: true },
+      orderBy: [{ firstSeenAt: 'asc' }, { id: 'asc' }],
+    });
+  }
+
   async query(filter: JobOfferQueryFilter = {}): Promise<JobOfferQueryResult> {
     if (filter.limit !== undefined && (!Number.isInteger(filter.limit) || filter.limit < 1)) {
       throw new RangeError(`Query limit must be a positive integer (got ${String(filter.limit)}).`);

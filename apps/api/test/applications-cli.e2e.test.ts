@@ -57,7 +57,33 @@ describe('application CLI', () => {
       status: 'applied',
     });
     expect((await yajob('apply', offer.id)).stderr).toContain('already has an application');
+    expect((await yajob('apply', offer.url)).stderr).toContain(
+      'Job offer "offer" already has an application.',
+    );
     expect((await yajob('apply', 'missing')).stderr).toContain('No job offer with id "missing".');
+  });
+
+  it('links an application made from a stored URL, including normalized URLs', async () => {
+    const offer = await db.prisma.jobOffer.create({
+      data: {
+        id: 'url-offer',
+        source: 'board',
+        externalId: 'url',
+        url: 'https://example.org/',
+        title: 'Engineer',
+        company: 'Acme',
+      },
+    });
+    const result = await yajob('apply', 'HTTPS://EXAMPLE.ORG');
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Engineer at Acme');
+    expect(await db.prisma.application.findFirst()).toMatchObject({
+      jobOfferId: offer.id,
+      url: offer.url,
+      title: offer.title,
+      company: offer.company,
+      source: offer.source,
+    });
   });
 
   it('creates URLs with options and validates inputs', async () => {
@@ -78,7 +104,9 @@ describe('application CLI', () => {
     });
     expect(saved.events.some((event) => event.note === 'hello')).toBe(true);
     expect((await yajob('apply', 'http://')).stderr).toContain('Invalid URL');
-    expect((await yajob('apply', 'ftp://example.com')).stderr).toContain('No job offer');
+    expect((await yajob('apply', 'ftp://example.com')).stderr).toContain(
+      'Invalid URL. Expected an HTTP or HTTPS URL.',
+    );
     expect((await yajob('apply', 'https://example.com/\u001b')).stderr).toContain(
       'The URL cannot contain',
     );
@@ -143,6 +171,12 @@ describe('application CLI', () => {
     expect(list.stdout).not.toContain('https://example.com/c');
     expect((await yajob('applications', '--status', 'offer')).stdout).toBe(
       'No applications found.\n',
+    );
+    expect((await yajob('applications', '--status', ',')).stderr).toContain(
+      'At least one status is required.',
+    );
+    expect((await yajob('applications', '--status', ' ')).stderr).toContain(
+      'At least one status is required.',
     );
     expect((await yajob('applications', '--status', 'bad\u001b')).stderr).toContain('bad\\u001b');
   });

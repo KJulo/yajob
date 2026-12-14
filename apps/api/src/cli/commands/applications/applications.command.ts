@@ -65,7 +65,7 @@ export class ApplyCommand extends CommandRunner {
       company?: string;
       source?: string;
     };
-    if (/^https?:\/\//i.test(value)) {
+    if (value.includes('://')) {
       rejectUnsafeTextChars(value, 'The URL');
       try {
         const url = new URL(value);
@@ -75,6 +75,8 @@ export class ApplyCommand extends CommandRunner {
       } catch {
         throw new CliError('Invalid URL. Expected an HTTP or HTTPS URL.');
       }
+      const offer = await this.offers.findByUrl([...new Set([value, input.url])]);
+      if (offer !== null) input = { ...offer, jobOfferId: offer.id };
     } else {
       const offer = await this.offers.findById(value);
       if (offer === null) throw missingOffer(value);
@@ -95,8 +97,10 @@ export class ApplyCommand extends CommandRunner {
       );
     } catch (error) {
       if (error instanceof ApplicationJobOfferConflictError)
-        throw new CliError(`Job offer "${escapeTerminalText(value)}" already has an application.`);
-      if (error instanceof JobOfferNotFoundError) throw missingOffer(value);
+        throw new CliError(
+          `Job offer "${escapeTerminalText(error.jobOfferId)}" already has an application.`,
+        );
+      if (error instanceof JobOfferNotFoundError) throw missingOffer(error.jobOfferId);
       throw error;
     }
   }
@@ -131,17 +135,12 @@ export class StatusCommand extends CommandRunner {
     const status = parseStatus(args[1] ?? '');
     const note = options.note === undefined ? undefined : parseNote(options.note);
     try {
+      const current = await this.applications.get(id);
       const updated = await this.applications.changeStatus(id, status, {
         ...(note !== undefined && { note }),
       });
-      const events = await this.applications.history(id);
-      const event = events.find(
-        (item) =>
-          item.type === 'status_changed' &&
-          item.createdAt.getTime() === updated.updatedAt.getTime(),
-      );
       this.output.line(
-        `Application ${escapeTerminalText(id)}: ${event?.fromStatus ?? ''} → ${updated.status}`,
+        `Application ${escapeTerminalText(id)}: ${current.status} → ${updated.status}`,
       );
     } catch (error) {
       if (error instanceof ApplicationNotFoundError) throw missingApplication(id);
@@ -195,6 +194,7 @@ export class ApplicationsCommand extends CommandRunner {
     super();
   }
   async run(_args: string[], options: { status?: string[]; since?: string } = {}): Promise<void> {
+    if (options.status?.length === 0) throw new CliError('At least one status is required.');
     const selected = options.status?.map(parseStatus);
     const updatedSince =
       options.since === undefined ? undefined : new Date(Date.now() - parseDuration(options.since));
