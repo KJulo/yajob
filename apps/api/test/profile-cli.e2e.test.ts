@@ -253,6 +253,27 @@ describe('yajob profile', () => {
     expect(removed.stdout).not.toContain('\u200b');
   });
 
+  it('preserves whitespace in profile names in profile list while escaping controls and collapsing other columns', async () => {
+    await yajob('profile', 'add', 'Front  end', '-i', 'React  Dev', '-l', 'San  tiago');
+    await db.prisma.searchProfile.create({
+      data: {
+        name: 'Bad\u001b  Name',
+        includeKeywords: ['Go  Lang'],
+        excludeKeywords: [],
+        workModes: [],
+      },
+    });
+
+    const listed = await yajob('profile', 'list');
+    expect(listed.exitCode).toBe(0);
+    expect(listed.stdout.split('\n')).toEqual([
+      'NAME             INCLUDE    EXCLUDE  LOCATION   WORK MODES',
+      'Bad\\u001b  Name  Go Lang             anywhere   any',
+      'Front  end       React Dev           San tiago  any',
+      '',
+    ]);
+  });
+
   it('escapes stored names and locations when showing invalid profiles', async () => {
     const row = await db.prisma.searchProfile.create({
       data: {
