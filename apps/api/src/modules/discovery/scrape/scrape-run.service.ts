@@ -390,7 +390,7 @@ export class ScrapeRunService {
     if (attempts >= limit) {
       this.repairDone = true;
       this.logger.warn(
-        `Stopping duplicate group repair after ${String(this.repairAttempts)} non-retryable and ${String(this.retryableRepairAttempts)} retryable failed passes; remaining groups wait for the next process start`,
+        `Stopping duplicate group repair after ${String(this.repairAttempts)} non-retryable and ${String(this.retryableRepairAttempts)} retryable failed passes since the last pass that repaired a group; remaining groups wait for the next process start`,
       );
     }
   }

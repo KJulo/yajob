@@ -60,18 +60,15 @@ function classifyDatabaseFailure(error: unknown): 'retryable' | 'fatal' | 'other
       record.originalMessage,
     ]) {
       if (typeof value !== 'string') continue;
-      const remaining = value.replace(/\bSQLITE_(?:READONLY_RECOVERY|IOERR_LOCK)\b/gi, () => {
+      const remaining = value.replace(/\bSQLITE_READONLY_RECOVERY\b/gi, () => {
         transient = true;
         return '';
       });
       // SQLITE_CANTOPEN is intentionally treated as fatal.
       if (/\bSQLITE_(FULL|IOERR|READONLY|CORRUPT|CANTOPEN|NOTADB)\w*/i.test(remaining))
         explicitFatal = true;
-      if (
-        /database (?:is readonly|or disk is full)|disk I\/O error|attempt to write a readonly database/i.test(
-          value,
-        )
-      )
+      if (/database or disk is full/i.test(value)) explicitFatal = true;
+      if (/database is readonly|disk I\/O error|attempt to write a readonly database/i.test(value))
         genericFatal = true;
       if (
         /^(P1008|P2028|P2034)$|SQLITE_(BUSY|LOCKED)|database (?:is locked|table is locked)/i.test(
@@ -83,7 +80,7 @@ function classifyDatabaseFailure(error: unknown): 'retryable' | 'fatal' | 'other
     if (record.kind === 'SocketTimeout') retryable = true;
     if (typeof record.extendedCode === 'number') {
       const code = record.extendedCode & 255;
-      if ([264, 3850].includes(record.extendedCode)) {
+      if (record.extendedCode === 264) {
         transient = true;
       } else if ([5, 6].includes(code)) {
         retryable = true;
@@ -361,7 +358,12 @@ export class JobOfferStore {
           );
           return finish(true);
         }
-        await delay(retryDelayMs(consecutiveDatabaseFailures));
+        try {
+          await delay(retryDelayMs(consecutiveDatabaseFailures), undefined, { signal });
+        } catch (error) {
+          if (error instanceof Error && error.name === 'AbortError') return finish(true);
+          throw error;
+        }
         if (signal?.aborted) return finish(true);
         continue;
       }
