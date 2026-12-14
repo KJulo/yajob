@@ -370,7 +370,8 @@ export class ScrapeRunService {
       if (failed > 0 || queryFailures > 0) this.logger.warn(message);
       else if (repaired > 0) this.logger.log(message);
       if (signal.aborted) return;
-      if (failed === 0 && queryFailures === 0) {
+      if (repaired > 0) this.retryableRepairAttempts = 0;
+      if (!stoppedEarly && failed === 0 && groupsSkipped === 0) {
         this.repairDone = true;
         return;
       }
@@ -389,7 +390,7 @@ export class ScrapeRunService {
     if (attempts >= limit) {
       this.repairDone = true;
       this.logger.warn(
-        `Stopping duplicate group repair after ${String(this.repairAttempts)} non-retryable and ${String(this.retryableRepairAttempts)} retryable failed passes; remaining groups wait for the next process start`,
+        `Stopping duplicate group repair after ${String(this.repairAttempts)} non-retryable and ${String(this.retryableRepairAttempts)} retryable failed passes since the last pass that repaired a group; remaining groups wait for the next process start`,
       );
     }
   }

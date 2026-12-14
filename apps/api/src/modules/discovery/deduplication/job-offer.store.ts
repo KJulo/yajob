@@ -44,6 +44,9 @@ const REPAIR_CHUNK_SIZE = 500;
 function classifyDatabaseFailure(error: unknown): 'retryable' | 'fatal' | 'other' {
   const pending: unknown[] = [error];
   const seen = new Set<object>();
+  let transient = false;
+  let explicitFatal = false;
+  let genericFatal = false;
   let retryable = false;
   while (pending.length > 0 && seen.size < 20) {
     const current = pending.pop();
@@ -57,12 +60,16 @@ function classifyDatabaseFailure(error: unknown): 'retryable' | 'fatal' | 'other
       record.originalMessage,
     ]) {
       if (typeof value !== 'string') continue;
-      if (
-        /SQLITE_(FULL|IOERR|READONLY|CORRUPT|CANTOPEN|NOTADB)|database (?:is readonly|or disk is full)|disk I\/O error|attempt to write a readonly database/i.test(
-          value,
-        )
-      )
-        return 'fatal';
+      const remaining = value.replace(/\bSQLITE_READONLY_RECOVERY\b/gi, () => {
+        transient = true;
+        return '';
+      });
+      // SQLITE_CANTOPEN is intentionally treated as fatal.
+      if (/\bSQLITE_(FULL|IOERR|READONLY|CORRUPT|CANTOPEN|NOTADB)\w*/i.test(remaining))
+        explicitFatal = true;
+      if (/database or disk is full/i.test(value)) explicitFatal = true;
+      if (/database is readonly|disk I\/O error|attempt to write a readonly database/i.test(value))
+        genericFatal = true;
       if (
         /^(P1008|P2028|P2034)$|SQLITE_(BUSY|LOCKED)|database (?:is locked|table is locked)/i.test(
           value,
@@ -73,11 +80,17 @@ function classifyDatabaseFailure(error: unknown): 'retryable' | 'fatal' | 'other
     if (record.kind === 'SocketTimeout') retryable = true;
     if (typeof record.extendedCode === 'number') {
       const code = record.extendedCode & 255;
-      if ([8, 10, 11, 13, 14, 26].includes(code)) return 'fatal';
-      if ([5, 6].includes(code)) retryable = true;
+      if (record.extendedCode === 264) {
+        transient = true;
+      } else if ([5, 6].includes(code)) {
+        retryable = true;
+      } else if ([8, 10, 11, 13, 14, 26].includes(code)) explicitFatal = true;
     }
     pending.push(record.cause, record.meta, record.driverAdapterError);
   }
+  if (explicitFatal) return 'fatal';
+  if (transient) return 'retryable';
+  if (genericFatal) return 'fatal';
   return retryable ? 'retryable' : 'other';
 }
 
@@ -100,6 +113,23 @@ function isRetryableTransactionError(error: unknown): boolean {
     if (RETRYABLE_PRISMA_CODES.has(error.code)) {
       return true;
     }
+  }
+
+  const pending: unknown[] = [error];
+  const seen = new Set<object>();
+  while (pending.length > 0 && seen.size < 20) {
+    const current = pending.pop();
+    if (current === null || typeof current !== 'object' || seen.has(current)) continue;
+    seen.add(current);
+    const record = current as Record<string, unknown>;
+    if (
+      record.extendedCode === 264 ||
+      [record.code, record.originalCode, record.message, record.originalMessage].some(
+        (value) => typeof value === 'string' && /\bSQLITE_READONLY_RECOVERY\b/i.test(value),
+      )
+    )
+      return true;
+    pending.push(record.cause, record.meta, record.driverAdapterError);
   }
 
   let current: unknown = error;
@@ -292,6 +322,7 @@ export class JobOfferStore {
     queryFailures: number;
     /** Groups in chunks whose live-group query failed. */
     groupsSkipped: number;
+    /** True only if at least one failure occurred and all failures were retryable. */
     retryableOnly: boolean;
     stoppedEarly: boolean;
   }> {
@@ -306,7 +337,12 @@ export class JobOfferStore {
       retryableOnly: true,
       stoppedEarly: false,
     };
-    if (signal?.aborted) return { ...counts, stoppedEarly: true };
+    const finish = (stoppedEarly: boolean) => ({
+      ...counts,
+      retryableOnly: counts.retryableOnly && counts.failed + counts.queryFailures > 0,
+      stoppedEarly,
+    });
+    if (signal?.aborted) return finish(true);
     // Counts retryable database failures since the last successful repair.
     let consecutiveDatabaseFailures = 0;
     let lastFingerprint: string | undefined;
@@ -326,12 +362,27 @@ export class JobOfferStore {
         candidates = rows;
       } catch (error) {
         counts.queryFailures++;
-        counts.stoppedEarly = true;
-        if (classifyDatabaseFailure(error) !== 'retryable') counts.retryableOnly = false;
+        const kind = classifyDatabaseFailure(error);
+        if (kind === 'retryable') consecutiveDatabaseFailures++;
+        else counts.retryableOnly = false;
         this.logger.warn(
           `Could not query duplicate groups for repair: ${error instanceof Error ? error.message : String(error)}`,
         );
-        return counts;
+        if (signal?.aborted || kind !== 'retryable') return finish(true);
+        if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
+          this.logger.warn(
+            `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} retryable database failures since the last successful repair`,
+          );
+          return finish(true);
+        }
+        try {
+          await delay(retryDelayMs(consecutiveDatabaseFailures), undefined, { signal });
+        } catch (error) {
+          if (error instanceof Error && error.name === 'AbortError') return finish(true);
+          throw error;
+        }
+        if (signal?.aborted) return finish(true);
+        continue;
       }
 
       const fingerprints = candidates.flatMap(({ fingerprint }) =>
@@ -365,12 +416,12 @@ export class JobOfferStore {
           `Could not query live duplicate groups for repair: ${error instanceof Error ? error.message : String(error)}`,
         );
         if (signal?.aborted) break;
-        if (kind === 'fatal') return { ...counts, stoppedEarly: true };
+        if (kind === 'fatal') return finish(true);
         if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
           this.logger.warn(
-            `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} consecutive retryable database failures`,
+            `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} retryable database failures since the last successful repair`,
           );
-          return { ...counts, stoppedEarly: true };
+          return finish(true);
         }
         if (candidates.length < chunkSize) break;
         continue;
@@ -395,12 +446,12 @@ export class JobOfferStore {
             `Could not repair duplicate group ${fingerprint}: ${error instanceof Error ? error.message : String(error)}`,
           );
           if (signal?.aborted) break;
-          if (kind === 'fatal') return { ...counts, stoppedEarly: true };
+          if (kind === 'fatal') return finish(true);
           if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
             this.logger.warn(
-              `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} consecutive retryable database failures`,
+              `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} retryable database failures since the last successful repair`,
             );
-            return { ...counts, stoppedEarly: true };
+            return finish(true);
           }
         }
       }
@@ -408,7 +459,7 @@ export class JobOfferStore {
       if (candidates.length < chunkSize) break;
     }
 
-    return { ...counts, stoppedEarly: signal?.aborted === true };
+    return finish(signal?.aborted === true);
   }
 
   /**
