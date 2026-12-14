@@ -34,11 +34,10 @@ const PEER_ORDER_BY: Prisma.JobOfferOrderByWithRelationInput[] = [
   { id: 'asc' },
 ];
 
-/** Maximum transaction attempts when retrying transient concurrency conflicts (P2002 / SQLITE_BUSY). */
+/** Maximum attempts when retrying transient conflicts (P2002 / SQLITE_BUSY) in transactions and repair reads. */
 const MAX_TRANSACTION_ATTEMPTS = 6;
 const RETRY_BASE_DELAY_MS = 10;
 const RETRY_MAX_DELAY_MS = 200;
-const MAX_CONSECUTIVE_DATABASE_FAILURES = 3;
 const REPAIR_CHUNK_SIZE = 500;
 
 function classifyDatabaseFailure(error: unknown): 'retryable' | 'fatal' | 'other' {
@@ -94,60 +93,15 @@ function classifyDatabaseFailure(error: unknown): 'retryable' | 'fatal' | 'other
   return retryable ? 'retryable' : 'other';
 }
 
-const RETRYABLE_PRISMA_CODES = new Set([
-  // SQLite busy / lock-upgrade conflict mapped by `@prisma/adapter-better-sqlite3` ("Operation has timed out").
-  'P1008',
-  // Unique constraint race on concurrent inserts of the same `(source, externalId)`.
-  'P2002',
-  // Interactive transaction API error (e.g. busy/timeout starting or committing a transaction).
-  'P2028',
-  // Transaction failed due to a write conflict or deadlock.
-  'P2034',
-]);
-
-const BUSY_OR_LOCKED_PATTERN =
-  /SQLITE_BUSY|SQLITE_LOCKED|database is locked|database table is locked/i;
-
+/**
+ * Whether a failed transaction is worth retrying: a unique-constraint race on concurrent inserts of
+ * the same `(source, externalId)` (`P2002`), or a transient busy/locked database failure.
+ */
 function isRetryableTransactionError(error: unknown): boolean {
-  if (error instanceof Prisma.PrismaClientKnownRequestError) {
-    if (RETRYABLE_PRISMA_CODES.has(error.code)) {
-      return true;
-    }
-  }
-
-  const pending: unknown[] = [error];
-  const seen = new Set<object>();
-  while (pending.length > 0 && seen.size < 20) {
-    const current = pending.pop();
-    if (current === null || typeof current !== 'object' || seen.has(current)) continue;
-    seen.add(current);
-    const record = current as Record<string, unknown>;
-    if (
-      record.extendedCode === 264 ||
-      [record.code, record.originalCode, record.message, record.originalMessage].some(
-        (value) => typeof value === 'string' && /\bSQLITE_READONLY_RECOVERY\b/i.test(value),
-      )
-    )
-      return true;
-    pending.push(record.cause, record.meta, record.driverAdapterError);
-  }
-
-  let current: unknown = error;
-  for (let depth = 0; depth < 4 && current !== null && typeof current === 'object'; depth++) {
-    const record = current as { code?: unknown; message?: unknown; cause?: unknown };
-    if (
-      typeof record.code === 'string' &&
-      (record.code.startsWith('SQLITE_BUSY') || record.code.startsWith('SQLITE_LOCKED'))
-    ) {
-      return true;
-    }
-    if (typeof record.message === 'string' && BUSY_OR_LOCKED_PATTERN.test(record.message)) {
-      return true;
-    }
-    current = record.cause;
-  }
-
-  return false;
+  return (
+    (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') ||
+    classifyDatabaseFailure(error) === 'retryable'
+  );
 }
 
 function retryDelayMs(attempt: number): number {
@@ -312,78 +266,42 @@ export class JobOfferStore {
     });
   }
 
-  /** Repairs legacy groups with live postings linked to unpublished roots. */
+  /**
+   * Repairs legacy groups with live postings linked to unpublished roots.
+   *
+   * Each read query is retried in place on retryable database failures. The pass stops early when a
+   * read still fails, a read fails with a non-retryable error, a group repair fails with a retryable
+   * (its retries are exhausted) or fatal error, or `signal` aborts. Any other group repair failure is
+   * counted in `failed` and the pass continues with the next group.
+   */
   async repairUnpublishedRoots(
     signal?: AbortSignal,
     chunkSize = REPAIR_CHUNK_SIZE,
-  ): Promise<{
-    repaired: number;
-    failed: number;
-    queryFailures: number;
-    /** Groups in chunks whose live-group query failed. */
-    groupsSkipped: number;
-    /** True only if at least one failure occurred and all failures were retryable. */
-    retryableOnly: boolean;
-    stoppedEarly: boolean;
-  }> {
+  ): Promise<{ repaired: number; failed: number; stoppedEarly: boolean }> {
     if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) {
       throw new RangeError('chunkSize must be a positive integer');
     }
-    const counts = {
-      repaired: 0,
-      failed: 0,
-      queryFailures: 0,
-      groupsSkipped: 0,
-      retryableOnly: true,
-      stoppedEarly: false,
-    };
-    const finish = (stoppedEarly: boolean) => ({
-      ...counts,
-      retryableOnly: counts.retryableOnly && counts.failed + counts.queryFailures > 0,
-      stoppedEarly,
-    });
-    if (signal?.aborted) return finish(true);
-    // Counts retryable database failures since the last successful repair.
-    let consecutiveDatabaseFailures = 0;
+    let repaired = 0;
+    let failed = 0;
+    const finish = (stoppedEarly: boolean) => ({ repaired, failed, stoppedEarly });
     let lastFingerprint: string | undefined;
 
     while (!signal?.aborted) {
-      let candidates: { fingerprint: string | null }[];
-      try {
-        const rows = await this.prisma.jobOffer.groupBy({
-          by: ['fingerprint'],
-          where: {
-            fingerprint: lastFingerprint === undefined ? { not: null } : { gt: lastFingerprint },
-            duplicateOf: { unpublishedAt: { not: null } },
-          },
-          orderBy: { fingerprint: 'asc' },
-          take: chunkSize,
-        });
-        candidates = rows;
-      } catch (error) {
-        counts.queryFailures++;
-        const kind = classifyDatabaseFailure(error);
-        if (kind === 'retryable') consecutiveDatabaseFailures++;
-        else counts.retryableOnly = false;
-        this.logger.warn(
-          `Could not query duplicate groups for repair: ${error instanceof Error ? error.message : String(error)}`,
-        );
-        if (signal?.aborted || kind !== 'retryable') return finish(true);
-        if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
-          this.logger.warn(
-            `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} retryable database failures since the last successful repair`,
-          );
-          return finish(true);
-        }
-        try {
-          await delay(retryDelayMs(consecutiveDatabaseFailures), undefined, { signal });
-        } catch (error) {
-          if (error instanceof Error && error.name === 'AbortError') return finish(true);
-          throw error;
-        }
-        if (signal?.aborted) return finish(true);
-        continue;
-      }
+      const candidates = await this.readWithRetry(
+        'duplicate groups',
+        () =>
+          this.prisma.jobOffer.groupBy({
+            by: ['fingerprint'],
+            where: {
+              fingerprint: lastFingerprint === undefined ? { not: null } : { gt: lastFingerprint },
+              duplicateOf: { unpublishedAt: { not: null } },
+            },
+            orderBy: { fingerprint: 'asc' },
+            take: chunkSize,
+          }),
+        signal,
+      );
+      if (candidates === null) return finish(true);
 
       const fingerprints = candidates.flatMap(({ fingerprint }) =>
         fingerprint === null ? [] : [fingerprint],
@@ -391,68 +309,30 @@ export class JobOfferStore {
       if (fingerprints.length === 0) break;
       lastFingerprint = fingerprints[fingerprints.length - 1];
 
-      if (signal?.aborted) break;
-
-      let liveGroups: { fingerprint: string | null }[];
-      try {
-        liveGroups = await this.prisma.jobOffer.findMany({
-          where: {
-            fingerprint: { in: fingerprints },
-            unpublishedAt: null,
-          },
-          select: { fingerprint: true },
-          distinct: ['fingerprint'],
-        });
-      } catch (error) {
-        counts.queryFailures++;
-        counts.groupsSkipped += fingerprints.length;
-        const kind = classifyDatabaseFailure(error);
-        if (kind === 'retryable') {
-          consecutiveDatabaseFailures++;
-        } else {
-          counts.retryableOnly = false;
-        }
-        this.logger.warn(
-          `Could not query live duplicate groups for repair: ${error instanceof Error ? error.message : String(error)}`,
-        );
-        if (signal?.aborted) break;
-        if (kind === 'fatal') return finish(true);
-        if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
-          this.logger.warn(
-            `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} retryable database failures since the last successful repair`,
-          );
-          return finish(true);
-        }
-        if (candidates.length < chunkSize) break;
-        continue;
-      }
+      const liveGroups = await this.readWithRetry(
+        'live duplicate groups',
+        () =>
+          this.prisma.jobOffer.findMany({
+            where: { fingerprint: { in: fingerprints }, unpublishedAt: null },
+            select: { fingerprint: true },
+            distinct: ['fingerprint'],
+          }),
+        signal,
+      );
+      if (liveGroups === null) return finish(true);
 
       for (const { fingerprint } of liveGroups) {
         if (signal?.aborted) break;
         if (fingerprint === null) continue;
         try {
           await this.reconcileGroup(fingerprint);
-          counts.repaired++;
-          consecutiveDatabaseFailures = 0;
+          repaired++;
         } catch (error) {
-          counts.failed++;
-          const kind = classifyDatabaseFailure(error);
-          if (kind === 'retryable') {
-            consecutiveDatabaseFailures++;
-          } else {
-            counts.retryableOnly = false;
-          }
+          failed++;
           this.logger.warn(
             `Could not repair duplicate group ${fingerprint}: ${error instanceof Error ? error.message : String(error)}`,
           );
-          if (signal?.aborted) break;
-          if (kind === 'fatal') return finish(true);
-          if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
-            this.logger.warn(
-              `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} retryable database failures since the last successful repair`,
-            );
-            return finish(true);
-          }
+          if (classifyDatabaseFailure(error) !== 'other') return finish(true);
         }
       }
 
@@ -460,6 +340,40 @@ export class JobOfferStore {
     }
 
     return finish(signal?.aborted === true);
+  }
+
+  /**
+   * Runs a repair read, retrying it in place on retryable database failures. Resolves `null` when
+   * the read still fails, fails with a non-retryable error, or `signal` aborts.
+   */
+  private async readWithRetry<T>(
+    label: string,
+    query: () => Promise<T>,
+    signal: AbortSignal | undefined,
+  ): Promise<T | null> {
+    for (let attempt = 1; attempt <= MAX_TRANSACTION_ATTEMPTS; attempt++) {
+      if (signal?.aborted) return null;
+      try {
+        return await query();
+      } catch (error) {
+        if (
+          attempt === MAX_TRANSACTION_ATTEMPTS ||
+          classifyDatabaseFailure(error) !== 'retryable'
+        ) {
+          this.logger.warn(
+            `Could not query ${label} for repair: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          return null;
+        }
+      }
+      try {
+        await delay(retryDelayMs(attempt), undefined, { signal });
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') return null;
+        throw error;
+      }
+    }
+    return null;
   }
 
   /**
