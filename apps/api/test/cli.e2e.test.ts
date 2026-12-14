@@ -84,9 +84,19 @@ describe('yajob --help', () => {
     const { stdout } = await yajob(['--help']);
     const commandNames = [...stdout.matchAll(/^ {2}([a-z][\w-]*)\b/gm)].map((match) => match[1]);
 
-    // One `@Command()` per command module, plus commander's own `help`.
-    expect(commandNames).toEqual(expect.arrayContaining(['export', 'help', 'list', 'sources']));
-    expect(commandNames).toHaveLength(CLI_COMMAND_MODULES.length + 1);
+    expect(commandNames).toEqual(
+      expect.arrayContaining([
+        'applications',
+        'apply',
+        'status',
+        'note',
+        'export',
+        'help',
+        'list',
+        'sources',
+      ]),
+    );
+    expect(commandNames).toHaveLength(CLI_COMMAND_MODULES.length + 4);
   });
 
   it('shows the help of one command', async () => {

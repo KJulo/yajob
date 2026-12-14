@@ -54,6 +54,14 @@ export interface QueriedJobOffer {
   readonly tags: readonly string[];
 }
 
+export interface JobOfferSnapshot {
+  readonly id: string;
+  readonly url: string;
+  readonly title: string;
+  readonly company: string;
+  readonly source: string;
+}
+
 export interface JobOfferQueryResult {
   readonly offers: readonly QueriedJobOffer[];
   /** Total matching offers before applying `limit`. */
@@ -151,6 +159,13 @@ function matchesAnyKeyword(
 @Injectable()
 export class JobOfferQueryService {
   constructor(private readonly prisma: PrismaService) {}
+
+  async findById(id: string): Promise<JobOfferSnapshot | null> {
+    return this.prisma.jobOffer.findUnique({
+      where: { id },
+      select: { id: true, url: true, title: true, company: true, source: true },
+    });
+  }
 
   async query(filter: JobOfferQueryFilter = {}): Promise<JobOfferQueryResult> {
     if (filter.limit !== undefined && (!Number.isInteger(filter.limit) || filter.limit < 1)) {
