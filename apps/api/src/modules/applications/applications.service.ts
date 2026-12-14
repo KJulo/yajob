@@ -71,6 +71,10 @@ const INITIAL_STATUSES: readonly ApplicationStatus[] = [
   ApplicationStatus.applied,
 ];
 
+// Longer than the SQLite busy timeout (5 s, better-sqlite3's default) that the write-first
+// statement may wait for, so a transaction queued behind a scrape is not cut short by Prisma.
+const TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 15_000 } as const;
+
 const EVENT_ORDER = [
   { createdAt: 'asc' },
   { id: 'asc' },
@@ -172,10 +176,9 @@ export class ApplicationsService {
         : requireText('job offer id', input.jobOfferId);
     const note =
       input.note === undefined || input.note === null ? null : requireText('note', input.note);
-    const now = new Date();
-
     // An insert is a write from the first statement, so `create` follows the write-first rule.
     return this.prisma.$transaction(async (tx) => {
+      const now = new Date();
       let application: Application;
       try {
         application = await tx.application.create({
@@ -200,6 +203,8 @@ export class ApplicationsService {
           applicationId: application.id,
           type: ApplicationEventType.created,
           toStatus: status,
+          // Kept in the history even after the offer row is deleted (SetNull clears the column).
+          jobOfferId,
           createdAt: now,
         },
       });
@@ -214,7 +219,7 @@ export class ApplicationsService {
         });
       }
       return application;
-    });
+    }, TRANSACTION_OPTIONS);
   }
 
   /**
@@ -258,7 +263,7 @@ export class ApplicationsService {
         },
       });
       return updated;
-    });
+    }, TRANSACTION_OPTIONS);
   }
 
   /** Records a `note` event. */
@@ -271,7 +276,7 @@ export class ApplicationsService {
       return tx.applicationEvent.create({
         data: { applicationId: id, type: ApplicationEventType.note, note, createdAt: now },
       });
-    });
+    }, TRANSACTION_OPTIONS);
   }
 
   /**
@@ -311,7 +316,7 @@ export class ApplicationsService {
         },
       });
       return updated;
-    });
+    }, TRANSACTION_OPTIONS);
   }
 
   /** Adds a contact to an application. Counts as activity: it bumps `updatedAt`. */
@@ -331,7 +336,7 @@ export class ApplicationsService {
           createdAt: now,
         },
       });
-    });
+    }, TRANSACTION_OPTIONS);
   }
 
   /** The application with its events (chronological, ties by id) and contacts (oldest first). */

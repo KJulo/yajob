@@ -480,6 +480,21 @@ describe('ApplicationsService', () => {
       expect(await db.prisma.contact.count()).toBe(0);
     });
 
+    it('keeps the offer id of a created event after the job offer row is deleted', async () => {
+      await seedOffer('offer-1');
+      const { id } = await applications.create({
+        url: 'https://example.com/jobs/offer-1',
+        jobOfferId: 'offer-1',
+      });
+
+      await db.prisma.jobOffer.delete({ where: { id: 'offer-1' } });
+
+      const stored = await applications.get(id);
+      expect(stored.jobOfferId).toBeNull();
+      expect(stored.events).toHaveLength(1);
+      expect(stored.events[0]).toMatchObject({ type: 'created', jobOfferId: 'offer-1' });
+    });
+
     it('keeps the application and its snapshot when the job offer row is deleted', async () => {
       await seedOffer('offer-1');
       const { id } = await applications.create({ url: 'https://example.com/a' });

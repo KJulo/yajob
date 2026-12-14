@@ -199,7 +199,8 @@ scrape writes, instead of failing a read-to-write lock upgrade with `SQLITE_BUSY
 timestamps it stores, taken after that write, follow commit order.
 
 **Events are the source of truth for history.** Every change writes an `ApplicationEvent` in the
-same transaction: `created` (with `toStatus`, the initial status), `status_changed` (`fromStatus`,
+same transaction: `created` (with `toStatus`, the initial status, and the `jobOfferId` it was
+created with), `status_changed` (`fromStatus`,
 `toStatus` and an optional `note`), `note` and `job_offer_linked`. Events are read chronologically,
 ties broken by id. Replaying them (the `created` event's `toStatus`, then each `status_changed`
 event's `toStatus`, see `replayStatus`) gives the stored `status`; the column is kept as well so
@@ -218,8 +219,8 @@ without an offer may be linked later, once (`null` → id), which writes a `job_
 and fills only the snapshot fields that are still `null` (`url` is never replaced). Moving a link
 to another offer, linking an already linked application, or linking an offer that another
 application already has is rejected. The relation is `onDelete: SetNull`: deleting a posting keeps
-the application, its snapshot and the `job_offer_linked` event, whose `jobOfferId` is a plain value
-rather than a foreign key. Once the column is `null` again, the application can be linked again.
+the application, its snapshot and the `jobOfferId` recorded on its `created` or `job_offer_linked`
+event, a plain value rather than a foreign key. Once the column is `null` again, the application can be linked again.
 An unknown `jobOfferId` (a foreign key violation) surfaces as `JobOfferNotFoundError`.
 
 **Contacts belong to one application (1:N).** A recruiter or interviewer is met through a specific

@@ -283,8 +283,8 @@ model ApplicationEvent {
   toStatus      ApplicationStatus?
   /// Free text: the body of a `note` event, or an optional comment on a status change.
   note          String?
-  /// The offer linked by a `job_offer_linked` event. A plain value, not a foreign key, so the
-  /// history keeps it after the posting row is deleted.
+  /// The offer of a `created` event (when created with one) or a `job_offer_linked` event. A plain
+  /// value, not a foreign key, so the history keeps it after the posting row is deleted.
   jobOfferId    String?
 
   createdAt DateTime @default(now())
