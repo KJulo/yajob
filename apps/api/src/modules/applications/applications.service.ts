@@ -393,9 +393,7 @@ export class ApplicationsService {
 
   /** The application's events, chronological (ties by id). */
   async history(id: string): Promise<ApplicationEvent[]> {
-    return this.busyAware(async () => {
-      return (await this.get(id)).events;
-    });
+    return (await this.get(id)).events;
   }
 
   /** Applications, most recent activity first (ties by id). */
