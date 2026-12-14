@@ -877,6 +877,7 @@ describe('JobOfferStore', () => {
     it.each([264, 520, 3850, 5130, 517])('retries extended code %i', async (extendedCode) => {
       const prisma = moduleRef.get(PrismaService);
       const query = vi.spyOn(prisma.jobOffer, 'groupBy').mockRejectedValue({ extendedCode });
+      const warn = vi.spyOn(Logger.prototype, 'warn');
       expect(await store.repairUnpublishedRoots()).toMatchObject({
         queryFailures: 3,
         retryableOnly: true,
@@ -884,6 +885,36 @@ describe('JobOfferStore', () => {
       });
       expect(query).toHaveBeenCalledTimes(3);
       expect(query.mock.calls[0]?.[0]).toEqual(query.mock.calls[1]?.[0]);
+      expect(warn).toHaveBeenLastCalledWith(
+        expect.stringContaining('3 retryable database failures since the last successful repair'),
+      );
+    });
+
+    it.each([
+      ['SQLITE_IOERR_LOCK', 'disk I/O error', true],
+      ['SQLITE_READONLY_RECOVERY', 'attempt to write a readonly database', true],
+      ['SQLITE_IOERR_READ', 'disk I/O error', false],
+    ])('classifies Prisma P2039 with %s', async (code, message, retryable) => {
+      const prisma = moduleRef.get(PrismaService);
+      vi.spyOn(prisma.jobOffer, 'groupBy').mockRejectedValue({
+        code: 'P2039',
+        message: `Database error. Code: \`${code}\`. Message: \`${message}\``,
+        meta: {
+          driverAdapterError: {
+            cause: {
+              kind: 'sqlite',
+              originalCode: code,
+              originalMessage: message,
+              extendedCode: 1,
+            },
+          },
+        },
+      });
+      expect(await store.repairUnpublishedRoots()).toMatchObject({
+        queryFailures: retryable ? 3 : 1,
+        retryableOnly: retryable,
+        stoppedEarly: true,
+      });
     });
 
     it.each([
@@ -960,6 +991,7 @@ describe('JobOfferStore', () => {
 
     it.each([
       { code: 'SQLITE_IOERR_LOCKX' },
+      { code: 'SQLITE_IOERR_LOCK', message: 'SQLITE_FULL disk full' },
       { code: 'SQLITE_IOERR_LOCK', cause: { extendedCode: 13 } },
       { message: 'SQLITE_READONLY_RECOVERY SQLITE_FULL' },
     ])('keeps fatal values fatal: %o', async (error) => {

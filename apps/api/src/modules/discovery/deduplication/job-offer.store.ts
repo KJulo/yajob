@@ -44,22 +44,15 @@ const REPAIR_CHUNK_SIZE = 500;
 function classifyDatabaseFailure(error: unknown): 'retryable' | 'fatal' | 'other' {
   const pending: unknown[] = [error];
   const seen = new Set<object>();
+  let transient = false;
+  let explicitFatal = false;
+  let genericFatal = false;
   let retryable = false;
   while (pending.length > 0 && seen.size < 20) {
     const current = pending.pop();
     if (current === null || typeof current !== 'object' || seen.has(current)) continue;
     seen.add(current);
     const record = current as Record<string, unknown>;
-    const extendedCode = record.extendedCode;
-    const transientRecord =
-      (typeof extendedCode === 'number' &&
-        ([264, 520, 3850, 5130].includes(extendedCode) || [5, 6].includes(extendedCode & 255))) ||
-      [record.code, record.originalCode].some(
-        (code) =>
-          typeof code === 'string' &&
-          /^SQLITE_(?:READONLY_RECOVERY|READONLY_CANTLOCK|IOERR_LOCK|IOERR_SHMLOCK)$/i.test(code),
-      );
-    if (transientRecord) retryable = true;
     for (const value of [
       record.code,
       record.originalCode,
@@ -70,18 +63,19 @@ function classifyDatabaseFailure(error: unknown): 'retryable' | 'fatal' | 'other
       const remaining = value.replace(
         /\bSQLITE_(?:READONLY_RECOVERY|READONLY_CANTLOCK|IOERR_LOCK|IOERR_SHMLOCK)\b/gi,
         () => {
-          retryable = true;
+          transient = true;
           return '';
         },
       );
       // SQLITE_CANTOPEN is intentionally treated as fatal.
+      if (/\bSQLITE_(FULL|IOERR|READONLY|CORRUPT|CANTOPEN|NOTADB)\w*/i.test(remaining))
+        explicitFatal = true;
       if (
-        !transientRecord &&
-        /SQLITE_(FULL|IOERR|READONLY|CORRUPT|CANTOPEN|NOTADB)|database (?:is readonly|or disk is full)|disk I\/O error|attempt to write a readonly database/i.test(
-          remaining,
+        /database (?:is readonly|or disk is full)|disk I\/O error|attempt to write a readonly database/i.test(
+          value,
         )
       )
-        return 'fatal';
+        genericFatal = true;
       if (
         /^(P1008|P2028|P2034)$|SQLITE_(BUSY|LOCKED)|database (?:is locked|table is locked)/i.test(
           value,
@@ -93,11 +87,14 @@ function classifyDatabaseFailure(error: unknown): 'retryable' | 'fatal' | 'other
     if (typeof record.extendedCode === 'number') {
       const code = record.extendedCode & 255;
       if ([264, 520, 3850, 5130].includes(record.extendedCode) || [5, 6].includes(code)) {
-        retryable = true;
-      } else if (!transientRecord && [8, 10, 11, 13, 14, 26].includes(code)) return 'fatal';
+        transient = true;
+      } else if ([8, 10, 11, 13, 14, 26].includes(code)) explicitFatal = true;
     }
     pending.push(record.cause, record.meta, record.driverAdapterError);
   }
+  if (explicitFatal) return 'fatal';
+  if (transient) return 'retryable';
+  if (genericFatal) return 'fatal';
   return retryable ? 'retryable' : 'other';
 }
 
@@ -358,12 +355,13 @@ export class JobOfferStore {
         this.logger.warn(
           `Could not query duplicate groups for repair: ${error instanceof Error ? error.message : String(error)}`,
         );
-        if (
-          signal?.aborted ||
-          kind !== 'retryable' ||
-          consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES
-        )
+        if (signal?.aborted || kind !== 'retryable') return finish(true);
+        if (consecutiveDatabaseFailures >= MAX_CONSECUTIVE_DATABASE_FAILURES) {
+          this.logger.warn(
+            `Stopping duplicate group repair after ${String(consecutiveDatabaseFailures)} retryable database failures since the last successful repair`,
+          );
           return finish(true);
+        }
         continue;
       }
 
