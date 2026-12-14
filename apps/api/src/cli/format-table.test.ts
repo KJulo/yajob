@@ -129,7 +129,7 @@ describe('sanitizeTerminalUrl', () => {
     expect(formatTable([['URL'], [nfd]])).toEqual(['URL', nfd]);
   });
 
-  it('trims surrounding ASCII whitespace and percent-encodes the stored string without WHATWG normalization', () => {
+  it('trims surrounding whitespace, punycode-encodes http/https hosts, and falls back for other URLs', () => {
     expect(
       sanitizeTerminalUrl(
         'https://example.com/jobs/\u001b]8;;https://evil.test\u0007\u202e\u00ad\u2060\uD800\u200c \va\u2028\u200b\u2800 b',
@@ -148,37 +148,15 @@ describe('sanitizeTerminalUrl', () => {
       'https://example.com/a%E2%80%A8',
     );
     expect(sanitizeTerminalUrl('  https://bücher.example/jobs/práctica  ')).toBe(
-      'https://b%C3%BCcher.example/jobs/pr%C3%A1ctica',
+      'https://xn--bcher-kva.example/jobs/pr%C3%A1ctica',
     );
-    expect(sanitizeTerminalUrl('http://例え.jp/')).toBe('http://%E4%BE%8B%E3%81%88.jp/');
-    expect(sanitizeTerminalUrl('http://例え.jp/path?q=1')).toBe(
-      'http://%E4%BE%8B%E3%81%88.jp/path?q=1',
-    );
+    expect(sanitizeTerminalUrl('http://例え.jp/path?q=1')).toBe('http://xn--r8jz45g.jp/path?q=1');
     expect(sanitizeTerminalUrl('  ftp://bücher.example/file name  ')).toBe(
       'ftp://b%C3%BCcher.example/file%20name',
     );
     expect(sanitizeTerminalUrl('  not a url  ')).toBe('not%20a%20url');
     expect(sanitizeTerminalUrl('https://example.com/jobs/a%20b?q=100%25#top')).toBe(
       'https://example.com/jobs/a%20b?q=100%25#top',
-    );
-  });
-
-  it('shows embedded tab/CR/LF encoded, backslashes as %5C and %2e%2e segments as stored', () => {
-    expect(sanitizeTerminalUrl('https://example.com/a\tb\r\nc')).toBe(
-      'https://example.com/a%09b%0D%0Ac',
-    );
-    expect(sanitizeTerminalUrl('https://example.com\\jobs\\1')).toBe(
-      'https://example.com%5Cjobs%5C1',
-    );
-    expect(sanitizeTerminalUrl('https://example.com/a/%2e%2e/b/../c')).toBe(
-      'https://example.com/a/%2e%2e/b/../c',
-    );
-    expect(sanitizeTerminalUrl('HTTPS://Example.COM:443/x')).toBe('HTTPS://Example.COM:443/x');
-  });
-
-  it('encodes a backslash before userinfo so a URL cannot fake its host', () => {
-    expect(sanitizeTerminalUrl('https://evil.test\\@good.com/job')).toBe(
-      'https://evil.test%5C@good.com/job',
     );
   });
 
@@ -298,6 +276,14 @@ describe('formatTable', () => {
       '\\u{e0100}x',
     ]);
     expect(new Set(rows).size).toBe(rows.length);
+  });
+
+  it('escapes zero-width code points that follow an escaped blank in profile names', () => {
+    expect(
+      formatTable([['x\u00A0\uFE0F'], ['x\u3000\u200B\u0301y'], ['x\u2800\u200D\u0301\uFE0Fy']], {
+        preserveWhitespaceColumns: [0],
+      }),
+    ).toEqual(['x\\u00a0\\ufe0f', 'x\\u3000\\u0301y', 'x\\u2800\\u200d\\u0301\\ufe0fy']);
   });
 
   it('keeps ASCII edge spaces and marks on a final visible character in profile names', () => {

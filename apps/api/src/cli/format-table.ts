@@ -20,12 +20,17 @@ const BLANK_FILLER_CHARS =
 
 /**
  * What the profile name column escapes: every `\p{White_Space}` code point other than U+0020 and
- * every `BLANK_FILLER_CHARS` match.
+ * every `BLANK_FILLER_CHARS` match, together with the run of non-whitespace zero-width or unsafe
+ * code points right after it (so a combining mark or variation selector cannot attach to the last
+ * hex digit of the escape).
  */
-const PROFILE_NAME_ESCAPED_CHARS = new RegExp(
-  String.raw`[\p{White_Space}--[\u0020]]|${BLANK_FILLER_CHARS.source}`,
+const PROFILE_NAME_ESCAPED_RUN = new RegExp(
+  String.raw`(?:[\p{White_Space}--[\u0020]]|${BLANK_FILLER_CHARS.source})[[\p{Cc}\p{Cf}\p{Cs}\p{Mn}\p{Me}\u1160-\u11FF\uD7B0-\uD7FF]--\p{White_Space}]*`,
   'gv',
 );
+
+/** One code point that `UNSAFE_TERMINAL_CHARS` strips. */
+const SINGLE_UNSAFE_TERMINAL_CHAR = /^[[\p{Cc}\p{Cf}\p{Cs}]--[\u200C\u200D]]$/v;
 
 /**
  * C0/C1 control characters (`\p{Cc}`), lone UTF-16 surrogates (`\p{Cs}`), and all Unicode format
@@ -40,12 +45,8 @@ const UNSAFE_TERMINAL_CHARS = /[[\p{Cc}\p{Cf}\p{Cs}]--[\u200C\u200D]]/gv;
 
 const SINGLE_WHITESPACE = /^\p{White_Space}$/u;
 
-/**
- * Any code point outside printable non-space ASCII (`0x21`–`0x7E`), plus the backslash, which
- * browsers read as `/` in http(s) URLs (so `https://evil.test\@good.com/` would otherwise look like a
- * `good.com` link while opening `evil.test`).
- */
-const URL_DISPLAY_ENCODED_CHAR = /[^\u0021-\u005B\u005D-\u007E]/gu;
+/** Any code point outside printable non-space ASCII (`0x21`–`0x7E`). */
+const NON_PRINTABLE_ASCII_URL_CHAR = /[^\u0021-\u007E]/gu;
 
 const LONE_SURROGATE = /^\p{Cs}$/u;
 
@@ -116,6 +117,20 @@ function escapeProfileNameChar(char: string): string {
 }
 
 /**
+ * Escapes a `PROFILE_NAME_ESCAPED_RUN` match: the blank and the zero-width code points after it are
+ * escaped, and unsafe code points in that run are dropped as `UNSAFE_TERMINAL_CHARS` would.
+ */
+function escapeProfileNameRun(run: string): string {
+  let out = '';
+  let first = true;
+  for (const char of run) {
+    if (first || !SINGLE_UNSAFE_TERMINAL_CHAR.test(char)) out += escapeProfileNameChar(char);
+    first = false;
+  }
+  return out;
+}
+
+/**
  * Turns tabs, line breaks (CR/LF/VT/FF/NEL/LS/PS), and blank filler characters into spaces, strips
  * C0/C1 controls, lone surrogates (`\p{Cs}`), and Unicode format characters except ZWJ (`U+200D`)
  * and ZWNJ (`U+200C`), collapses remaining whitespace runs (including runs interleaved with
@@ -135,7 +150,8 @@ export function sanitizeTerminalCell(text: string): string {
  * Sanitizes columns such as profile names where exact spacing matters, so names that differ only
  * in their blanks print differently: every `\p{White_Space}` code point other than U+0020 (tabs and
  * line breaks included) and every blank filler is escaped in `escapeTerminalText`'s format
- * (`\u00a0`, `\u2800`, `\u{xxxxx}`), then unsafe controls/format characters are stripped as in
+ * (`\u00a0`, `\u2800`, `\u{xxxxx}`), as are zero-width code points right after such a blank (so
+ * `x` + NBSP + U+FE0F prints `x\u00a0\ufe0f`, not a variation selector on the hex digit), then unsafe controls/format characters are stripped as in
  * `sanitizeTerminalCell`, the text is normalized to NFC, and leading zero-width code points plus a
  * trailing standalone ZWJ/ZWNJ and any zero-width code points after it are escaped the same way
  * rather than dropped, so `Acme`, `Acme` + ZWJ and a leading combining mark + `Acme` print
@@ -149,7 +165,7 @@ export function sanitizeTerminalCell(text: string): string {
  */
 function sanitizeTerminalCellPreservingWhitespace(text: string): string {
   const normalized = text
-    .replace(PROFILE_NAME_ESCAPED_CHARS, escapeProfileNameChar)
+    .replace(PROFILE_NAME_ESCAPED_RUN, escapeProfileNameRun)
     .replace(UNSAFE_TERMINAL_CHARS, '')
     .normalize('NFC');
   const chars = Array.from(normalized);
@@ -164,17 +180,27 @@ function sanitizeTerminalCellPreservingWhitespace(text: string): string {
 }
 
 /**
- * Sanitizes a URL for terminal display without any WHATWG normalization, so the display is always
- * the stored string: trims surrounding ASCII whitespace only (never Unicode invisibles), then
- * UTF-8 percent-encodes every code point outside printable non-space ASCII `0x21`–`0x7E` (controls
- * such as embedded tab/CR/LF, spaces, and all non-ASCII including IDN hosts) plus the backslash
- * (`%5C`, since browsers treat it as `/` and it could fake the host), shows everything else such as
- * literal `%` and `%2e%2e` segments as stored, and replaces lone UTF-16 surrogates with `%EF%BF%BD`. Does
- * not NFC-normalize so NFD URLs remain distinct from NFC URLs; the resulting pure-ASCII string is
- * also a no-op under `formatTable`'s `sanitizeTerminalCell` pass.
+ * Sanitizes a URL for terminal display: trims surrounding ASCII whitespace, shows parseable
+ * `http:`/`https:` URLs in normalized WHATWG form via `new URL().href` (punycode hosts, and ASCII
+ * tabs/newlines dropped by the WHATWG parser) while keeping the trimmed input as fallback for
+ * anything else, then UTF-8 percent-encodes every non-ASCII code point plus ASCII controls and
+ * spaces (leaving printable non-space ASCII `0x21`–`0x7E`, including literal `%`, untouched) and
+ * replaces lone UTF-16 surrogates with `%EF%BF%BD`. Does not NFC-normalize paths so NFD URLs remain
+ * distinct from NFC URLs; the resulting pure-ASCII string is also a no-op under `formatTable`'s
+ * `sanitizeTerminalCell` pass.
  */
 export function sanitizeTerminalUrl(url: string): string {
-  return trimAsciiWhitespace(url).replace(URL_DISPLAY_ENCODED_CHAR, (char) =>
+  const trimmed = trimAsciiWhitespace(url);
+  let normalized = trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      normalized = parsed.href;
+    }
+  } catch {
+    // Keep the trimmed raw string when the input is not a parseable URL.
+  }
+  return normalized.replace(NON_PRINTABLE_ASCII_URL_CHAR, (char) =>
     LONE_SURROGATE.test(char) ? '%EF%BF%BD' : encodeURIComponent(char),
   );
 }
