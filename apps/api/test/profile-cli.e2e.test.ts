@@ -119,18 +119,62 @@ describe('yajob profile', () => {
     ],
     [
       ['profile', 'add', 'Bad', '-i', 'Go\nDev'],
-      'yajob: A keyword cannot contain control characters.\n',
+      'yajob: A keyword cannot contain invisible or control characters.\n',
+    ],
+    [
+      ['profile', 'add', 'Bad', '-i', 'Go\u202eDev'],
+      'yajob: A keyword cannot contain invisible or control characters.\n',
+    ],
+    [
+      ['profile', 'add', 'Bad', '-i', 'Go\u200bDev'],
+      'yajob: A keyword cannot contain invisible or control characters.\n',
     ],
     [
       ['profile', 'add', 'Bad', '-i', 'Go', '-x', 'bad\tword'],
-      'yajob: A keyword cannot contain control characters.\n',
+      'yajob: A keyword cannot contain invisible or control characters.\n',
+    ],
+    [
+      ['profile', 'add', 'Bad', '-i', 'Go', '-x', 'bad\u2066word'],
+      'yajob: A keyword cannot contain invisible or control characters.\n',
     ],
     [
       ['profile', 'add', 'Bad', '-i', 'Go', '-l', 'Chile\u001b'],
-      'yajob: The location cannot contain control characters.\n',
+      'yajob: The location cannot contain invisible or control characters.\n',
+    ],
+    [
+      ['profile', 'add', 'Bad', '-i', 'Go', '-l', 'Chile\u202e'],
+      'yajob: The location cannot contain invisible or control characters.\n',
+    ],
+    [
+      ['profile', 'add', 'Bad', '-i', 'Go', '-l', 'San\u2028tiago'],
+      'yajob: The location cannot contain invisible or control characters.\n',
     ],
     [
       ['profile', 'add', 'Front\u200bend', '-i', 'Go'],
+      'yajob: The name cannot contain invisible or control characters.\n',
+    ],
+    [
+      ['profile', 'add', 'Front\u3164end', '-i', 'Go'],
+      'yajob: The name cannot contain invisible or control characters.\n',
+    ],
+    [
+      ['profile', 'add', 'Bad', '-i', '\ufeffReact'],
+      'yajob: A keyword cannot contain invisible or control characters.\n',
+    ],
+    [
+      ['profile', 'add', 'Bad', '-i', 'React\u2028'],
+      'yajob: A keyword cannot contain invisible or control characters.\n',
+    ],
+    [
+      ['profile', 'add', 'Bad', '-i', 'Go', '-l', 'Chile\u2028'],
+      'yajob: The location cannot contain invisible or control characters.\n',
+    ],
+    [
+      ['profile', 'add', '\ufeffFrontend', '-i', 'Go'],
+      'yajob: The name cannot contain invisible or control characters.\n',
+    ],
+    [
+      ['profile', 'add', 'Front\u{e0041}end', '-i', 'Go'],
       'yajob: The name cannot contain invisible or control characters.\n',
     ],
     [['profile', 'show', 'Nope'], 'yajob: Search profile "Nope" does not exist.\n'],
@@ -171,6 +215,42 @@ describe('yajob profile', () => {
     expect((await yajob('scrape', '--profile', 'Unsafe')).stderr).toContain(
       'include keyword "Go\\nDev" contains control characters',
     );
+  });
+
+  it('loads stored rows with U+200B or unsafe names and escapes them in list, show, and remove', async () => {
+    const row = await db.prisma.searchProfile.create({
+      data: {
+        name: 'Legacy\u001b\u200bName',
+        includeKeywords: ['React\u200b'],
+        excludeKeywords: ['Intern\u200b'],
+        location: 'Chile\u200b',
+        workModes: [],
+      },
+    });
+    const listed = await yajob('profile', 'list');
+    expect(listed.exitCode).toBe(0);
+    expect(listed.stdout).toContain('Legacy\\u001b\\u200bName');
+    expect(listed.stdout).toContain('React\\u200b');
+    expect(listed.stdout).toContain('Intern\\u200b');
+    expect(listed.stdout).toContain('Chile\\u200b');
+    expect(listed.stdout).not.toContain('(invalid profile');
+    expect(listed.stdout).not.toContain('\u001b');
+    expect(listed.stdout).not.toContain('\u200b');
+
+    const shown = await yajob('profile', 'show', row.id);
+    expect(shown.exitCode).toBe(0);
+    expect(shown.stdout).toContain('Name:       Legacy\\u001b\\u200bName\n');
+    expect(shown.stdout).toContain('Include:    React\\u200b\n');
+    expect(shown.stdout).toContain('Exclude:    Intern\\u200b\n');
+    expect(shown.stdout).toContain('Location:   Chile\\u200b\n');
+    expect(shown.stdout + shown.stderr).not.toContain('\u001b');
+    expect(shown.stdout + shown.stderr).not.toContain('\u200b');
+
+    const removed = await yajob('profile', 'remove', row.id);
+    expect(removed.exitCode).toBe(0);
+    expect(removed.stdout).toContain('Removed search profile "Legacy\\u001b\\u200bName"');
+    expect(removed.stdout).not.toContain('\u001b');
+    expect(removed.stdout).not.toContain('\u200b');
   });
 
   it('escapes stored names and locations when showing invalid profiles', async () => {

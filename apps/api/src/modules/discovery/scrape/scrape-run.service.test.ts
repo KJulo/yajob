@@ -25,8 +25,9 @@ import {
 } from '../providers/job-provider.js';
 import { JobProviderError, UnknownJobSourceError } from '../providers/job-provider.errors.js';
 import { JobProviderRegistry } from '../providers/job-provider.registry.js';
-import { ScrapeRunService } from './scrape-run.service.js';
+import { InvalidScrapeOverridesError, ScrapeRunService } from './scrape-run.service.js';
 import { ScrapeRunStore } from './scrape-run.store.js';
+import * as searchProfileModule from './search-profile.js';
 import { InvalidSearchProfileError, SearchProfileNotFoundError } from './search-profile.js';
 
 /** A registry with a fixed list of providers, all enabled, so tests pick exactly what runs. */
@@ -1011,11 +1012,37 @@ describe('ScrapeRunService', () => {
     expect(result.runs).toEqual([]);
   });
 
-  it('validates stored criteria and location overrides in resolveQuery', async () => {
+  it('validates stored criteria, overrides, and effective profiles in resolveQuery', async () => {
     const service = await boot([fakeProvider({ source: 'one' })]);
-    await expect(service.resolveQuery(profileId, { location: 'San\ttiago' })).rejects.toThrow(
-      'The location cannot contain control characters.',
-    );
+    for (const badLocation of [
+      'San\ttiago',
+      'Chile\u202e',
+      'Chile\u200b',
+      'Chile\u2066',
+      'San\u2028tiago',
+      '\ufeffChile',
+      'Chile\u2028',
+      'Chile\u2029',
+      'Chile\u{e0041}',
+    ]) {
+      await expect(service.resolveQuery(profileId, { location: badLocation })).rejects.toThrow(
+        'The location cannot contain invisible or control characters.',
+      );
+    }
+    for (const badKeyword of [
+      'Go\u202eDev',
+      'Go\u200bDev',
+      'Go\u2069Dev',
+      'Go\u2028Dev',
+      '\ufeffGo',
+      'Go\u2028',
+      'Go\u2029',
+      'Go\u3164Dev',
+    ]) {
+      await expect(
+        service.resolveQuery(profileId, { includeKeywords: [badKeyword] }),
+      ).rejects.toThrow('A keyword cannot contain invisible or control characters.');
+    }
     expect(
       (await service.resolveQuery(profileId, { location: 'Chile\t', includeKeywords: ['Go\r'] }))
         .query.location,
@@ -1035,15 +1062,67 @@ describe('ScrapeRunService', () => {
       data: { includeKeywords: ['Go\tDev'] },
     });
     await expect(service.resolveQuery(profileId)).rejects.toBeInstanceOf(InvalidSearchProfileError);
-    await prisma.searchProfile.update({
-      where: { id: profileId },
-      data: { includeKeywords: ['Go'] },
+    // Overriding the broken includeKeywords succeeds and does not mark matches as saved.
+    const fixedKeywords = await service.resolveQuery(profileId, { includeKeywords: ['React'] });
+    expect(fixedKeywords.profile.includeKeywords).toEqual(['React']);
+    expect(fixedKeywords.matchesSaved).toBe(false);
+    // Even if the override folds identically to the broken stored keyword, never fall back to it.
+    const sameFoldedKeyword = await service.resolveQuery(profileId, {
+      includeKeywords: ['Go Dev'],
     });
+    expect(sameFoldedKeyword.profile.includeKeywords).toEqual(['Go Dev']);
+    expect(sameFoldedKeyword.matchesSaved).toBe(false);
     await prisma.searchProfile.update({
       where: { id: profileId },
-      data: { location: 'San\ttiago' },
+      data: { includeKeywords: ['Go'], location: 'San\ttiago' },
     });
     await expect(service.resolveQuery(profileId)).rejects.toBeInstanceOf(InvalidSearchProfileError);
+    // Overriding the broken location succeeds (with a new location, a cleaned spelling, or clearing it).
+    const fixedLocation = await service.resolveQuery(profileId, { location: 'Chile' });
+    expect(fixedLocation.query.location).toBe('Chile');
+    expect(fixedLocation.matchesSaved).toBe(false);
+    const sameFoldedLocation = await service.resolveQuery(profileId, { location: 'San tiago' });
+    expect(sameFoldedLocation.query.location).toBe('San tiago');
+    expect(sameFoldedLocation.matchesSaved).toBe(false);
+    const clearedLocation = await service.resolveQuery(profileId, { location: '' });
+    expect(clearedLocation.query.location).toBeNull();
+    expect(clearedLocation.matchesSaved).toBe(false);
+    // Overriding a different field still rejects the un-overridden broken location.
+    await expect(
+      service.resolveQuery(profileId, { includeKeywords: ['React'] }),
+    ).rejects.toBeInstanceOf(InvalidSearchProfileError);
+    // Pre-existing stored rows with U+200B in name and keywords remain loadable and scrapeable.
+    await prisma.searchProfile.update({
+      where: { id: profileId },
+      data: { name: 'Legacy\u200bName', includeKeywords: ['React\u200b'], location: null },
+    });
+    const legacy = await service.resolveQuery(profileId);
+    expect(legacy.profile.name).toBe('Legacy\u200bName');
+    expect(legacy.profile.includeKeywords).toEqual(['React\u200b']);
+    expect(legacy.query.keywords).toEqual(['react']);
+  });
+
+  it('wraps empty-expansion InvalidSearchProfileError only when include override replaces stored keywords', async () => {
+    const service = await boot([fakeProvider({ source: 'one' })]);
+    const spy = vi.spyOn(searchProfileModule, 'buildSearchQuery').mockImplementation(() => {
+      throw new InvalidSearchProfileError(profileId, 'it has no include keywords.');
+    });
+    try {
+      // Replacing stored keywords -> InvalidScrapeOverridesError.
+      await expect(
+        service.resolveQuery(profileId, { includeKeywords: ['React'] }),
+      ).rejects.toBeInstanceOf(InvalidScrapeOverridesError);
+      // Matching stored keywords (matchesSaved is true) -> keeps InvalidSearchProfileError.
+      await expect(
+        service.resolveQuery(profileId, { includeKeywords: ['frontend developer'] }),
+      ).rejects.toBeInstanceOf(InvalidSearchProfileError);
+      // Without an includeKeywords override -> keeps InvalidSearchProfileError.
+      await expect(service.resolveQuery(profileId)).rejects.toBeInstanceOf(
+        InvalidSearchProfileError,
+      );
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('passes the expanded profile query to every provider', async () => {

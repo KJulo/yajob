@@ -15,7 +15,7 @@ import { collectList } from '../../parse-list.js';
 import {
   escapeTerminalText,
   formatInvalidProfileError,
-  rejectControlChars,
+  rejectUnsafeTextChars,
 } from '../../profile-helpers.js';
 
 interface AddOptions {
@@ -52,7 +52,9 @@ export class ProfileAddCommand extends CommandRunner {
       location: options.location ?? null,
       workModes: parseWorkModes(options.workMode ?? []),
     });
-    this.output.line(`Created search profile "${profile.name}" (${profile.id}).`);
+    this.output.line(
+      `Created search profile "${escapeTerminalText(profile.name)}" (${profile.id}).`,
+    );
     printProfile(this.output, profile);
   }
 
@@ -77,7 +79,7 @@ export class ProfileAddCommand extends CommandRunner {
     description: 'Location passed to the sources, e.g. "Chile" (default: anywhere)',
   })
   parseLocation(value: string): string {
-    rejectControlChars(value, 'The location');
+    rejectUnsafeTextChars(value, 'The location');
     return value;
   }
 
@@ -110,13 +112,21 @@ export class ProfileListCommand extends CommandRunner {
     const rows = entries.map((entry) =>
       entry.ok
         ? [
-            entry.profile.name,
-            entry.profile.includeKeywords.join(', '),
-            entry.profile.excludeKeywords.join(', '),
-            entry.profile.location ?? ANY_LOCATION,
+            escapeTerminalText(entry.profile.name),
+            entry.profile.includeKeywords.map(escapeTerminalText).join(', '),
+            entry.profile.excludeKeywords.map(escapeTerminalText).join(', '),
+            entry.profile.location === null
+              ? ANY_LOCATION
+              : escapeTerminalText(entry.profile.location),
             workModesLabel(entry.profile),
           ]
-        : [entry.name, '(invalid profile, see "yajob profile show")', '', '', ''],
+        : [
+            escapeTerminalText(entry.name),
+            '(invalid profile, see "yajob profile show")',
+            '',
+            '',
+            '',
+          ],
     );
     for (const line of formatTable([
       ['NAME', 'INCLUDE', 'EXCLUDE', 'LOCATION', 'WORK MODES'],
@@ -173,7 +183,7 @@ export class ProfileShowCommand extends CommandRunner {
       `A scrape searches for ${String(keywords.length)} ${keywords.length === 1 ? 'term' : 'terms'}:`,
     );
     for (const keyword of keywords) {
-      this.output.line(`  ${keyword}`);
+      this.output.line(`  ${escapeTerminalText(keyword)}`);
     }
   }
 }
@@ -198,7 +208,7 @@ export class ProfileRemoveCommand extends CommandRunner {
     const [ref = ''] = expectArguments(args, 1);
     const removed = await this.profiles.remove(ref);
     this.output.line(
-      `Removed search profile "${removed.name}" and its ${String(removed.matches)} ${removed.matches === 1 ? 'match' : 'matches'}.`,
+      `Removed search profile "${escapeTerminalText(removed.name)}" and its ${String(removed.matches)} ${removed.matches === 1 ? 'match' : 'matches'}.`,
     );
   }
 }
@@ -258,10 +268,14 @@ function workModesLabel(profile: ParsedSearchProfile): string {
 }
 
 function printProfile(output: CliOutput, profile: ParsedSearchProfile): void {
-  output.line(`Name:       ${profile.name}`);
+  output.line(`Name:       ${escapeTerminalText(profile.name)}`);
   output.line(`ID:         ${profile.id}`);
-  output.line(`Include:    ${profile.includeKeywords.join(', ')}`);
-  output.line(`Exclude:    ${profile.excludeKeywords.join(', ') || '(none)'}`);
-  output.line(`Location:   ${profile.location ?? ANY_LOCATION}`);
+  output.line(`Include:    ${profile.includeKeywords.map(escapeTerminalText).join(', ')}`);
+  output.line(
+    `Exclude:    ${profile.excludeKeywords.map(escapeTerminalText).join(', ') || '(none)'}`,
+  );
+  output.line(
+    `Location:   ${profile.location === null ? ANY_LOCATION : escapeTerminalText(profile.location)}`,
+  );
   output.line(`Work modes: ${workModesLabel(profile)}`);
 }

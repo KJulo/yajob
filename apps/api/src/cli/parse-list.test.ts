@@ -17,4 +17,12 @@ describe('collectList', () => {
       'Desarrollador Frontend',
     ]);
   });
+
+  it('preserves leading and trailing Unicode invisible separators for downstream validation', () => {
+    expect(collectList('\ufeffReact,Vue\u2028,\u2029')).toEqual([
+      '\ufeffReact',
+      'Vue\u2028',
+      '\u2029',
+    ]);
+  });
 });

@@ -1,16 +1,18 @@
 import { normalizeKeywords } from '@yajob/shared';
 import { z } from 'zod';
 
+import { hasUnsafeTextChars, trimAsciiWhitespace } from './unsafe-chars.js';
+
 const MAX_KEYWORD_LENGTH = 100;
 
 /** A single search keyword: trimmed, non-empty, searchable, and bounded in length. */
 export const KeywordSchema = z
   .string()
-  .trim()
-  .refine((word) => !/\p{Cc}/u.test(word), {
-    error: 'A keyword cannot contain control characters.',
+  .refine((word) => !hasUnsafeTextChars(trimAsciiWhitespace(word)), {
+    error: 'A keyword cannot contain invisible or control characters.',
     abort: true,
   })
+  .trim()
   .min(1, { error: 'A keyword cannot be empty.', abort: true })
   // The keyword engine ignores punctuation; a keyword made only of it would match nothing.
   .refine((word) => normalizeKeywords(word) !== '', {
