@@ -40,6 +40,31 @@ enum DatePrecision {
   instant
 }
 
+/// Where an application stands in the pipeline. Allowed moves are in docs/data-model.md.
+enum ApplicationStatus {
+  /// Kept for later, not sent yet.
+  saved
+  applied
+  interviewing
+  offer
+  /// Final: the company said no.
+  rejected
+  /// Final: the user dropped it.
+  withdrawn
+}
+
+/// What an `ApplicationEvent` records.
+enum ApplicationEventType {
+  /// The application was created (`toStatus` is its initial status).
+  created
+  /// The status moved from `fromStatus` to `toStatus`.
+  status_changed
+  /// A free-text note.
+  note
+  /// The application was linked to the job offer in `jobOfferId`.
+  job_offer_linked
+}
+
 enum ScrapeRunStatus {
   running
   succeeded
@@ -115,7 +140,9 @@ model JobOffer {
   /// Last change to the row. `firstSeenAt` doubles as the creation date.
   updatedAt DateTime @updatedAt
 
-  matches JobOfferMatch[]
+  matches     JobOfferMatch[]
+  /// The application sent for this posting, if any (owned by the applications module).
+  application Application?
 
   @@unique([source, externalId])
   @@index([fingerprint])
@@ -207,4 +234,75 @@ model ScrapeRun {
 
   @@index([searchProfileId, startedAt])
   @@index([source, startedAt])
+}
+
+/// A job the user saved or applied to. Created from a stored `JobOffer` or from a bare URL.
+model Application {
+  id         String    @id @default(cuid())
+  /// The posting this application is for. Set once (at creation or by a later link) and never
+  /// changed; `null` for a bare-URL application or when the posting row was deleted.
+  jobOfferId String?   @unique
+  jobOffer   JobOffer? @relation(fields: [jobOfferId], references: [id], onDelete: SetNull)
+
+  /// Where to apply, copied when the application is created so it survives the posting row.
+  url               String
+  /// Snapshot of the posting title, `null` when unknown (a bare-URL application).
+  title             String?
+  /// Snapshot of the company name, `null` when unknown.
+  company           String?
+  /// Where the job was found, free text (a provider key such as "linkedin", or "referral").
+  source            String?
+  /// The salary the user asked for, free text (e.g. "CLP 3.000.000 gross/month").
+  salaryExpectation String?
+
+  status    ApplicationStatus @default(saved)
+  /// First time the application entered `applied`, `null` while it is only saved.
+  appliedAt DateTime?
+
+  createdAt DateTime @default(now())
+  /// Last activity: every event written for the application also bumps this column.
+  updatedAt DateTime @updatedAt
+
+  events   ApplicationEvent[]
+  contacts Contact[]
+
+  @@index([status])
+}
+
+/// One entry in an application's history. The events are the source of truth: replaying the
+/// `created` and `status_changed` events gives the current status.
+model ApplicationEvent {
+  id            String               @id @default(cuid())
+  applicationId String
+  application   Application          @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  type          ApplicationEventType
+  /// Status before the change, set on `status_changed` only.
+  fromStatus    ApplicationStatus?
+  /// Status after the change, set on `created` and `status_changed`.
+  toStatus      ApplicationStatus?
+  /// Free text: the body of a `note` event, or an optional comment on a status change.
+  note          String?
+  /// The offer linked by a `job_offer_linked` event. A plain value, not a foreign key, so the
+  /// history keeps it after the posting row is deleted.
+  jobOfferId    String?
+
+  createdAt DateTime @default(now())
+
+  @@index([applicationId, createdAt])
+}
+
+/// A person met through one application (recruiter, interviewer). Belongs to that application only.
+model Contact {
+  id            String      @id @default(cuid())
+  applicationId String
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  name          String
+  /// Their role, e.g. "Tech recruiter".
+  role          String?
+  email         String?
+  linkedinUrl   String?
+
+  createdAt DateTime @default(now())
+
+  @@index([applicationId])
 }

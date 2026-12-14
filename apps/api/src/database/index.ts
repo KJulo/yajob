@@ -3,6 +3,8 @@
 export { DatabaseModule } from './database.module.js';
 export { PrismaService } from './prisma.service.js';
 export {
+  ApplicationEventType,
+  ApplicationStatus,
   DatePrecision,
   Prisma,
   SalaryPeriod,
@@ -10,6 +12,9 @@ export {
   WorkMode,
 } from '../generated/prisma/client.js';
 export type {
+  Application,
+  ApplicationEvent,
+  Contact,
   JobOffer,
   JobOfferLocation,
   JobOfferMatch,
