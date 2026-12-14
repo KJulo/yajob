@@ -688,19 +688,36 @@ describe('ScrapeRunService', () => {
     const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
     const store = moduleRef?.get(JobOfferStore);
     if (store === undefined) throw new Error('Missing store');
-    const query = vi
-      .spyOn(prisma.jobOffer, 'groupBy')
-      .mockRejectedValue(new Error('SQLITE_CORRUPT'));
+    const query = vi.spyOn(prisma.jobOffer, 'groupBy').mockRejectedValue(new Error('SQLITE_BUSY'));
     const repair = vi.spyOn(store, 'repairUnpublishedRoots');
     const warn = vi.spyOn(Logger.prototype, 'warn');
 
-    for (let i = 0; i < 4; i++) await service.scrape(profileId);
+    for (let i = 0; i < 11; i++) await service.scrape(profileId);
 
-    expect(repair).toHaveBeenCalledTimes(3);
-    expect(query).toHaveBeenCalledTimes(3);
+    expect(repair).toHaveBeenCalledTimes(10);
+    expect(query).toHaveBeenCalledTimes(30);
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('pass stopped early; remaining groups not attempted'),
     );
+  });
+
+  it('resets the retryable cap when a failed pass repairs a group', async () => {
+    const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
+    const store = moduleRef?.get(JobOfferStore);
+    if (store === undefined) throw new Error('Missing store');
+    const result = {
+      repaired: 0,
+      failed: 1,
+      queryFailures: 0,
+      groupsSkipped: 0,
+      retryableOnly: true,
+      stoppedEarly: false,
+    };
+    const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockResolvedValue(result);
+    for (let i = 0; i < 9; i++) await service.scrape(profileId);
+    repair.mockResolvedValueOnce({ ...result, repaired: 1 });
+    for (let i = 0; i < 11; i++) await service.scrape(profileId);
+    expect(repair).toHaveBeenCalledTimes(19);
   });
 
   it('shares a single in-flight repair across concurrent scrapes', async () => {
