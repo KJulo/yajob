@@ -422,13 +422,15 @@ export class ScrapeRunService {
         matchesSaved,
       );
     } catch (error) {
-      tally.error(`Run failed: ${messageOf(error)}`);
-      if (error instanceof ScrapeRunLateStartError) {
+      const lateStart = error instanceof ScrapeRunLateStartError;
+      if (lateStart) {
+        tally.error('Interrupted (forced exit): source did not start');
         this.logger.warn(`Scrape run of "${source}" did not start: ${messageOf(error)}`);
       } else {
+        tally.error(`Run failed: ${messageOf(error)}`);
         this.logger.error(`Scrape run of "${source}" failed: ${messageOf(error)}`);
       }
-      const outcome = searchStopped('error', toError(error));
+      const outcome = searchStopped(lateStart ? 'aborted' : 'error', toError(error));
       const result = tally.result(source, runId, outcome, 'failed');
       if (runId !== null) {
         await this.finishQuietly(result, new Date());

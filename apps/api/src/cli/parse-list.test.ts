@@ -34,4 +34,26 @@ describe('collectList', () => {
       '\fRust',
     ]);
   });
+
+  it('trims items with long inner whitespace runs', () => {
+    const item = `a${' '.repeat(100_000)}b`;
+    expect(collectList(` ${item} ,x`)).toEqual([item, 'x']);
+  });
+
+  it('matches the previous regex trimming for NBSP, ideographic space, tabs and empty items', () => {
+    const oldTrim = (value: string): string[] =>
+      value
+        .split(',')
+        .map((item) => item.replace(/^[\p{Zs}\t\r\n]+|[\p{Zs}\t\r\n]+$/gu, ''))
+        .filter((item) => item !== '');
+    for (const input of [
+      '\u00a0a\u00a0,\u3000b c\u3000',
+      '\t\tgo\t,\r\n,\n rust \r',
+      ',,\u00a0, \u3000\t,',
+      '\u2003x\u00a0y\u2003,\ufeffz\v',
+      '',
+    ]) {
+      expect(collectList(input)).toEqual(oldTrim(input));
+    }
+  });
 });

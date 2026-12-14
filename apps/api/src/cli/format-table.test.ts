@@ -80,6 +80,14 @@ describe('sanitizeTerminalCell', () => {
     expect(sanitizeTerminalCell('\u1100\u1160\u11A8')).toBe('\u1100\u1160\u11A8');
   });
 
+  it('keeps Hangul Jamo Extended-A choseong and Extended-B jungseong syllables intact', () => {
+    expect(sanitizeTerminalCell('\uA960\u1160 x')).toBe('\uA960\u1160 x');
+    expect(sanitizeTerminalCell('x \uA960\u1160')).toBe('x \uA960\u1160');
+    expect(sanitizeTerminalCell('\u115F\uD7B0 x')).toBe('\u115F\uD7B0 x');
+    expect(sanitizeTerminalCell('A\u115FB')).toBe('A B');
+    expect(sanitizeTerminalCell('A\u1160B')).toBe('A B');
+  });
+
   it('strips lone surrogates while preserving valid surrogate pairs', () => {
     const family = '👨\u200D👩\u200D👧';
     expect(sanitizeTerminalCell('A\uD83DB\uDC68C')).toBe('ABC');
@@ -218,7 +226,7 @@ describe('formatTable', () => {
     ]);
   });
 
-  it('preserves whitespace in columns opted into preserveWhitespaceColumns while still mapping blank fillers, normalizing NFC, and collapsing other columns', () => {
+  it('preserves whitespace in columns opted into preserveWhitespaceColumns while escaping blank fillers, normalizing NFC, and collapsing other columns', () => {
     expect(
       formatTable(
         [
@@ -226,14 +234,68 @@ describe('formatTable', () => {
           ['Front  end', 'React  Dev'],
           ['A\u2800\u2800B', 'Go   Lang'],
           ['Pra\u0301ctica  1', 'Type   Script'],
+          ['Tab\there\nnext', 'x'],
         ],
         { preserveWhitespaceColumns: [0] },
       ),
     ).toEqual([
-      'NAME         INCLUDE',
-      'Front  end   React Dev',
-      'A  B         Go Lang',
-      'Práctica  1  Type Script',
+      'NAME                     INCLUDE',
+      'Front  end               React Dev',
+      'A\\u2800\\u2800B           Go Lang',
+      'Práctica  1              Type Script',
+      'Tab\\u0009here\\u000anext  x',
     ]);
+  });
+
+  it('prints profile names that differ only in their blanks differently', () => {
+    const names = ['a b', 'a\u00A0b', 'a\u2003b', 'a\u3000b', 'a\u2800b'];
+    const rows = formatTable(
+      names.map((name) => [name]),
+      { preserveWhitespaceColumns: [0] },
+    );
+    expect(rows).toEqual(['a b', 'a\\u00a0b', 'a\\u2003b', 'a\\u3000b', 'a\\u2800b']);
+    expect(new Set(rows).size).toBe(names.length);
+  });
+
+  it('passes backslashes and upstream escapeTerminalText escapes through unchanged', () => {
+    expect(formatTable([['Bad\\u001b  Name']], { preserveWhitespaceColumns: [0] })).toEqual([
+      'Bad\\u001b  Name',
+    ]);
+  });
+
+  it('escapes leading zero-width code points and a trailing lone ZWJ/ZWNJ edge in profile names so they stay distinct', () => {
+    const rows = formatTable(
+      [['Acme'], ['Acme\u200D'], ['\u0301Acme'], ['Acme\u200C\u0301'], ['\u{E0100}x']],
+      { preserveWhitespaceColumns: [0] },
+    );
+    expect(rows).toEqual([
+      'Acme',
+      'Acme\\u200d',
+      '\\u0301Acme',
+      'Acme\\u200c\\u0301',
+      '\\u{e0100}x',
+    ]);
+    expect(new Set(rows).size).toBe(rows.length);
+  });
+
+  it('escapes zero-width code points that follow an escaped blank in profile names', () => {
+    expect(
+      formatTable([['x\u00A0\uFE0F'], ['x\u3000\u200B\u0301y'], ['x\u2800\u200D\u0301\uFE0Fy']], {
+        preserveWhitespaceColumns: [0],
+      }),
+    ).toEqual(['x\\u00a0\\ufe0f', 'x\\u3000\\u0301y', 'x\\u2800\\u200d\\u0301\\ufe0fy']);
+  });
+
+  it('keeps ASCII edge spaces and marks on a final visible character in profile names', () => {
+    expect(
+      formatTable(
+        [
+          ['  Acme  ', 'y'],
+          ['Fam ❤\uFE0F', 'z'],
+          ['Pra\u0301', 'w'],
+        ],
+        { preserveWhitespaceColumns: [0] },
+      ),
+    ).toEqual(['  Acme    y', 'Fam ❤\uFE0F    z', 'Prá       w']);
   });
 });

@@ -508,6 +508,9 @@ describe('ScrapeRunService', () => {
     const [run] = (await service.scrape(profileId)).runs;
 
     expect(run?.runId).toBeNull();
+    expect(run?.status).toBe('failed');
+    expect(run?.outcome).toMatchObject({ complete: false, reason: 'aborted' });
+    expect(run?.errorMessage).toBe('Interrupted (forced exit): source did not start');
     expect(errorSpy).not.toHaveBeenCalled();
     expect(warnSpy).toHaveBeenCalledWith(
       'Scrape run of "one" did not start: Cannot start a run during forced cleanup',
