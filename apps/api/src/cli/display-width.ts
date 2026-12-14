@@ -10,7 +10,10 @@
 
 const GRAPHEME_SEGMENTER = new Intl.Segmenter('en', { granularity: 'grapheme' });
 
-const ZERO_WIDTH_CODE_POINT_RE = /^[\p{Cc}\p{Cf}\p{Mn}\p{Me}\u1160-\u11FF\uD7B0-\uD7FF]$/u;
+/** Character class body matching code points that `displayWidth` scores as zero columns wide. */
+export const ZERO_WIDTH_CODE_POINT_CLASS = String.raw`\p{Cc}\p{Cf}\p{Mn}\p{Me}\u1160-\u11FF\uD7B0-\uD7FF`;
+
+const ZERO_WIDTH_CODE_POINT_RE = new RegExp(`^[${ZERO_WIDTH_CODE_POINT_CLASS}]$`, 'u');
 const RGI_EMOJI_RE = /^\p{RGI_Emoji}$/v;
 const EMOJI_PRESENTATION_START_RE = /^\p{Emoji_Presentation}/u;
 const REGIONAL_INDICATOR_RE = /^[\u{1F1E6}-\u{1F1FF}]$/u;

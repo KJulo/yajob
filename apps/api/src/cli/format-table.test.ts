@@ -53,10 +53,21 @@ describe('sanitizeTerminalCell', () => {
     expect(sanitizeTerminalCell('Wide\u3000Space\u00A0\u00A0NBSP')).toBe('Wide Space NBSP');
   });
 
-  it('collapses whitespace runs separated by ZWJ or ZWNJ into a single space', () => {
+  it('collapses whitespace runs separated by zero-width code points into a single space', () => {
     expect(sanitizeTerminalCell('Acme \u200D Inc')).toBe('Acme Inc');
     expect(sanitizeTerminalCell('Acme \u200C Inc')).toBe('Acme Inc');
     expect(sanitizeTerminalCell('Acme \u200D\u200C  \u200D Inc')).toBe('Acme Inc');
+    expect(sanitizeTerminalCell('Acme \u034F Inc')).toBe('Acme Inc');
+    expect(sanitizeTerminalCell('Acme \uFE0F Inc')).toBe('Acme Inc');
+  });
+
+  it('strips leading and trailing zero-width edge sequences before trimming without dropping final marks on visible chars', () => {
+    expect(sanitizeTerminalCell('\u200D  Acme')).toBe('Acme');
+    expect(sanitizeTerminalCell('\u034F  Acme  \u200D')).toBe('Acme');
+    expect(sanitizeTerminalCell('Acme  \u034F')).toBe('Acme');
+    expect(sanitizeTerminalCell('Acme\u200D')).toBe('Acme');
+    expect(sanitizeTerminalCell('🚀 Labs x\u0301')).toBe('🚀 Labs x\u0301');
+    expect(sanitizeTerminalCell('FamCo ❤\uFE0F')).toBe('FamCo ❤\uFE0F');
   });
 
   it('maps blank non-whitespace filler characters to spaces before collapsing whitespace', () => {
@@ -74,16 +85,25 @@ describe('sanitizeTerminalCell', () => {
 });
 
 describe('sanitizeTerminalUrl', () => {
-  it('percent-encodes ZWJ and ZWNJ so hidden joiners stay visible without altering the URL target', () => {
+  it('percent-encodes ZWJ, ZWNJ, and all other non-ASCII code points to standard URI form', () => {
     expect(sanitizeTerminalUrl('https://example.com/jobs/eng\u200Dineer\u200C-role')).toBe(
       'https://example.com/jobs/eng%E2%80%8Dineer%E2%80%8C-role',
     );
     expect(sanitizeTerminalUrl('https://example.com/👨\u200D👩\u200D👧')).toBe(
-      'https://example.com/👨%E2%80%8D👩%E2%80%8D👧',
+      'https://example.com/%F0%9F%91%A8%E2%80%8D%F0%9F%91%A9%E2%80%8D%F0%9F%91%A7',
     );
   });
 
-  it('percent-encodes controls, format characters, whitespace, and blank fillers, and replaces lone surrogates with %EF%BF%BD', () => {
+  it('percent-encodes accented paths without NFC-normalizing so NFD stays distinct from NFC', () => {
+    const nfc = sanitizeTerminalUrl('https://example.com/jobs/pr\u00E1ctica');
+    const nfd = sanitizeTerminalUrl('https://example.com/jobs/pra\u0301ctica');
+    expect(nfc).toBe('https://example.com/jobs/pr%C3%A1ctica');
+    expect(nfd).toBe('https://example.com/jobs/pra%CC%81ctica');
+    expect(nfd).not.toBe(nfc);
+    expect(formatTable([['URL'], [nfd]])).toEqual(['URL', nfd]);
+  });
+
+  it('percent-encodes ASCII controls, spaces, and non-ASCII characters, replaces lone surrogates with %EF%BF%BD, and keeps literal %', () => {
     expect(
       sanitizeTerminalUrl(
         'https://example.com/jobs/\u001b]8;;https://evil.test\u0007\u202e\u00ad\u2060\uD800\u200c \va\u2028\u200b\u2800 b',
@@ -94,9 +114,12 @@ describe('sanitizeTerminalUrl', () => {
     expect(sanitizeTerminalUrl('  https://example.com/a\uDFFFb  ')).toBe(
       '%20%20https://example.com/a%EF%BF%BDb%20%20',
     );
+    expect(sanitizeTerminalUrl('https://example.com/jobs/a%20b?q=100%25#top')).toBe(
+      'https://example.com/jobs/a%20b?q=100%25#top',
+    );
   });
 
-  it('keeps clean URLs intact', () => {
+  it('keeps clean ASCII URLs intact', () => {
     expect(sanitizeTerminalUrl('https://www.getonbrd.com/jobs/practica-frontend?page=1#top')).toBe(
       'https://www.getonbrd.com/jobs/practica-frontend?page=1#top',
     );

@@ -1,4 +1,4 @@
-import { displayWidth } from './display-width.js';
+import { displayWidth, ZERO_WIDTH_CODE_POINT_CLASS } from './display-width.js';
 
 /**
  * Control and Unicode line-break whitespace that must become spaces in single-line table cells:
@@ -25,26 +25,43 @@ const BLANK_FILLER_CHARS = /[\u115F\u1160\u2800\u3164\uFFA0]/g;
 const UNSAFE_TERMINAL_CHARS = /[[\p{Cc}\p{Cf}\p{Cs}]--[\u200C\u200D]]/gv;
 
 /**
- * Any run of Unicode whitespace—including runs interleaved with zero-width joiners (`U+200C`,
- * `U+200D`)—that could otherwise render as two or more spaces and look like a column break.
+ * Any run of Unicode whitespace—including runs interleaved with code points that `displayWidth`
+ * scores as zero columns wide (such as ZWJ/ZWNJ, `U+034F`, or variation selectors)—that could
+ * otherwise render as two or more spaces and look like a column break.
  */
-const WHITESPACE_RUN = /\p{White_Space}+(?:[\u200C\u200D]+\p{White_Space}+)*/gu;
+const WHITESPACE_RUN = new RegExp(
+  String.raw`\p{White_Space}+(?:[${ZERO_WIDTH_CODE_POINT_CLASS}]+\p{White_Space}+)*`,
+  'gu',
+);
+
+/** Leading whitespace and zero-width code points at the start of a cell (no base character). */
+const LEADING_SPACE_OR_ZERO_WIDTH = new RegExp(
+  String.raw`^[\p{White_Space}${ZERO_WIDTH_CODE_POINT_CLASS}]+`,
+  'u',
+);
 
 /**
- * Every character that `sanitizeTerminalCell` would strip, map to space, or collapse, plus ZWJ
- * (`U+200D`) and ZWNJ (`U+200C`). Percent-encoding all of them keeps URLs terminal-safe without
- * silently altering the stored target.
+ * Trailing whitespace (or standalone ZWJ/ZWNJ) together with any zero-width code points after it
+ * at the end of a cell, while preserving combining marks and variation selectors attached to a
+ * final visible character (such as `x\u0301` or `❤\uFE0F`).
  */
-const URL_UNSAFE_CHARS = /[\p{Cc}\p{Cf}\p{Cs}\p{White_Space}\u115F\u1160\u2800\u3164\uFFA0]/gu;
+const TRAILING_SPACE_OR_ZERO_WIDTH = new RegExp(
+  String.raw`(?:\p{White_Space}|[\u200C\u200D])[\p{White_Space}${ZERO_WIDTH_CODE_POINT_CLASS}]*$`,
+  'u',
+);
+
+/** Any code point outside printable non-space ASCII (`0x21`–`0x7E`). */
+const NON_PRINTABLE_ASCII_URL_CHAR = /[^\u0021-\u007E]/gu;
 
 const LONE_SURROGATE = /^\p{Cs}$/u;
 
 /**
  * Turns tabs, line breaks (CR/LF/VT/FF/NEL/LS/PS), and blank filler characters into spaces, strips
  * C0/C1 controls, lone surrogates (`\p{Cs}`), and Unicode format characters except ZWJ (`U+200D`)
- * and ZWNJ (`U+200C`), collapses remaining whitespace runs (including joiner-interleaved runs) into
- * a single ASCII space so a cell cannot mimic a two-space column break, and normalizes to NFC so
- * untrusted text cannot inject escape sequences, spoof display order, or break column alignment.
+ * and ZWNJ (`U+200C`), collapses remaining whitespace runs (including runs interleaved with
+ * zero-width code points) into a single ASCII space, strips leading/trailing zero-width edge
+ * sequences and whitespace, and normalizes to NFC so untrusted text cannot inject escape
+ * sequences, spoof display order, or break column alignment.
  */
 export function sanitizeTerminalCell(text: string): string {
   return text
@@ -52,22 +69,23 @@ export function sanitizeTerminalCell(text: string): string {
     .replace(BLANK_FILLER_CHARS, ' ')
     .replace(UNSAFE_TERMINAL_CHARS, '')
     .replace(WHITESPACE_RUN, ' ')
+    .replace(LEADING_SPACE_OR_ZERO_WIDTH, '')
+    .replace(TRAILING_SPACE_OR_ZERO_WIDTH, '')
     .normalize('NFC')
     .trim();
 }
 
 /**
- * Sanitizes a URL for terminal display by percent-encoding every character that
- * `sanitizeTerminalCell` would strip or collapse (controls, Unicode format characters including
- * ZWJ/ZWNJ/ZWSP/WJ/bidi/soft hyphen, whitespace, and blank fillers), replacing lone UTF-16
- * surrogates with `%EF%BF%BD` so the printed URL stays safe and matches the stored target.
+ * Sanitizes a URL for terminal display by UTF-8 percent-encoding every non-ASCII code point plus
+ * ASCII controls and spaces (leaving printable non-space ASCII `0x21`–`0x7E`, including literal `%`,
+ * untouched) and replacing lone UTF-16 surrogates with `%EF%BF%BD`. Does not NFC-normalize so NFD
+ * URLs remain distinct from NFC URLs; the resulting pure-ASCII string is also a no-op under
+ * `formatTable`'s `sanitizeTerminalCell` pass.
  */
 export function sanitizeTerminalUrl(url: string): string {
-  return url
-    .replace(URL_UNSAFE_CHARS, (char) =>
-      LONE_SURROGATE.test(char) ? '%EF%BF%BD' : encodeURIComponent(char),
-    )
-    .normalize('NFC');
+  return url.replace(NON_PRINTABLE_ASCII_URL_CHAR, (char) =>
+    LONE_SURROGATE.test(char) ? '%EF%BF%BD' : encodeURIComponent(char),
+  );
 }
 
 /**
