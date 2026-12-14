@@ -1,3 +1,4 @@
+import { readFileSync, readlinkSync } from 'node:fs';
 import { hostname } from 'node:os';
 
 import { Logger } from '@nestjs/common';
@@ -84,6 +85,23 @@ class AbortingProvider implements SinglePhaseJobProvider {
     await Promise.resolve();
     context.signal.throwIfAborted();
     return SEARCH_COMPLETE;
+  }
+}
+
+function hasProcessIdentity(): boolean {
+  try {
+    const stat = readFileSync(`/proc/${String(process.pid)}/stat`, 'utf8');
+    const start = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+    const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+    const ns = readlinkSync('/proc/self/ns/pid').trim();
+    return (
+      /^[0-9a-f-]{36}$/i.test(boot) &&
+      /^pid:\[[0-9]+\]$/.test(ns) &&
+      start !== undefined &&
+      /^[0-9]+$/.test(start)
+    );
+  } catch {
+    return false;
   }
 }
 
@@ -216,7 +234,7 @@ describe('ScrapeRunService', () => {
     expect(recover).toHaveBeenCalledOnce();
   });
 
-  it('forced cleanup marks all current process runs but leaves other owners alone', async (ctx) => {
+  it('forced cleanup marks all current process runs but leaves other owners alone', async () => {
     await boot([]);
     const store = moduleRef?.get(ScrapeRunStore);
     if (store === undefined) throw new Error('Missing store');
@@ -242,51 +260,6 @@ describe('ScrapeRunService', () => {
         ownerHostname: `${hostname()}\nlocal:other`,
       },
     });
-    const firstRun = await prisma.scrapeRun.findUniqueOrThrow({ where: { id: first } });
-    const parts = /^(.+\n)([0-9a-f-]{36}):(pid:\[[0-9]+\]):([0-9]+)$/i.exec(
-      firstRun.ownerHostname ?? '',
-    );
-    if (parts === null) ctx.skip();
-    const otherBoot =
-      parts === null
-        ? null
-        : await prisma.scrapeRun.create({
-            data: {
-              source: 'other-boot',
-              ownerPid: process.pid,
-              ownerHostname: `${parts[1] ?? ''}00000000-0000-0000-0000-000000000000:${parts[3] ?? ''}:1`,
-            },
-          });
-    const otherBootOtherNamespace =
-      parts === null
-        ? null
-        : await prisma.scrapeRun.create({
-            data: {
-              source: 'other-boot-other-namespace',
-              ownerPid: process.pid,
-              ownerHostname: `${parts[1] ?? ''}00000000-0000-0000-0000-000000000000:pid:[0]:1`,
-            },
-          });
-    const otherNamespace =
-      parts === null
-        ? null
-        : await prisma.scrapeRun.create({
-            data: {
-              source: 'other-namespace',
-              ownerPid: 2147483647,
-              ownerHostname: `${parts[1] ?? ''}${parts[2] ?? ''}:pid:[0]:${String(BigInt(parts[4] ?? '0') + 1n)}`,
-            },
-          });
-    const oldIdentity =
-      parts === null
-        ? null
-        : await prisma.scrapeRun.create({
-            data: {
-              source: 'old-identity',
-              ownerPid: process.pid,
-              ownerHostname: `${parts[1] ?? ''}${parts[2] ?? ''}:${parts[3] ?? ''}:${String(BigInt(parts[4] ?? '0') + 1n)}`,
-            },
-          });
     await store.failInterrupted();
     for (const id of [first, second]) {
       expect(await prisma.scrapeRun.findUniqueOrThrow({ where: { id } })).toMatchObject({
@@ -300,37 +273,78 @@ describe('ScrapeRunService', () => {
     expect((await prisma.scrapeRun.findUniqueOrThrow({ where: { id: reused.id } })).status).toBe(
       'running',
     );
-    // EPERM must still compare readable start ticks for a reused PID.
-    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
-      throw Object.assign(new Error('permission denied'), { code: 'EPERM' });
+    await store.recoverStale();
+    for (const run of [other, reused, legacy, fallback]) {
+      expect((await prisma.scrapeRun.findUniqueOrThrow({ where: { id: run.id } })).status).toBe(
+        'running',
+      );
+    }
+  });
+
+  it.runIf(hasProcessIdentity())('recovers readable Linux identities', async () => {
+    await boot([]);
+    const store = moduleRef?.get(ScrapeRunStore);
+    if (store === undefined) throw new Error('Missing store');
+    const first = await store.start('first', null, new Date());
+    const firstRun = await prisma.scrapeRun.findUniqueOrThrow({ where: { id: first } });
+    const parts = /^(.+\n)([0-9a-f-]{36}):(pid:\[[0-9]+\]):([0-9]+)$/i.exec(
+      firstRun.ownerHostname ?? '',
+    );
+    if (parts === null) throw new Error('Missing process identity');
+    const otherBoot = await prisma.scrapeRun.create({
+      data: {
+        source: 'other-boot',
+        ownerPid: process.pid,
+        ownerHostname: `${parts[1] ?? ''}00000000-0000-0000-0000-000000000000:${parts[3] ?? ''}:1`,
+      },
+    });
+    const otherBootOtherNamespace = await prisma.scrapeRun.create({
+      data: {
+        source: 'other-boot-other-namespace',
+        ownerPid: process.pid,
+        ownerHostname: `${parts[1] ?? ''}00000000-0000-0000-0000-000000000000:pid:[0]:1`,
+      },
+    });
+    const otherNamespace = await prisma.scrapeRun.create({
+      data: {
+        source: 'other-namespace',
+        ownerPid: 2147483647,
+        ownerHostname: `${parts[1] ?? ''}${parts[2] ?? ''}:pid:[0]:${String(BigInt(parts[4] ?? '0') + 1n)}`,
+      },
+    });
+    const oldIdentity = await prisma.scrapeRun.create({
+      data: {
+        source: 'old-identity',
+        ownerPid: process.pid,
+        ownerHostname: `${parts[1] ?? ''}${parts[2] ?? ''}:${parts[3] ?? ''}:${String(BigInt(parts[4] ?? '0') + 1n)}`,
+      },
+    });
+
+    const dead = await prisma.scrapeRun.create({
+      data: { source: 'dead', ownerPid: 2147483647, ownerHostname: firstRun.ownerHostname },
+    });
+    const originalKill = process.kill.bind(process);
+    const kill = vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (pid === process.pid)
+        throw Object.assign(new Error('permission denied'), { code: 'EPERM' });
+      return originalKill(pid, signal);
     });
     try {
       await store.recoverStale();
     } finally {
       kill.mockRestore();
     }
-    for (const run of [reused, legacy, fallback]) {
+    for (const run of [otherBoot, otherBootOtherNamespace, oldIdentity, dead]) {
       expect((await prisma.scrapeRun.findUniqueOrThrow({ where: { id: run.id } })).status).toBe(
-        'running',
+        'failed',
       );
     }
-    if (otherNamespace !== null)
-      expect(
-        (await prisma.scrapeRun.findUniqueOrThrow({ where: { id: otherNamespace.id } })).status,
-      ).toBe('failed');
-    if (otherBoot !== null)
-      expect(
-        (await prisma.scrapeRun.findUniqueOrThrow({ where: { id: otherBoot.id } })).status,
-      ).toBe('failed');
-    if (otherBootOtherNamespace !== null)
-      expect(
-        (await prisma.scrapeRun.findUniqueOrThrow({ where: { id: otherBootOtherNamespace.id } }))
-          .status,
-      ).toBe('failed');
-    if (oldIdentity !== null)
-      expect(
-        (await prisma.scrapeRun.findUniqueOrThrow({ where: { id: oldIdentity.id } })).status,
-      ).toBe('failed');
+    expect(
+      (await prisma.scrapeRun.findUniqueOrThrow({ where: { id: otherNamespace.id } })).status,
+    ).toBe('running');
+    expect((await prisma.scrapeRun.findUniqueOrThrow({ where: { id: first } })).status).toBe(
+      'running',
+    );
   });
 
   it('does not recover a differently cased hostname matched by SQLite LIKE', async (ctx) => {
@@ -394,7 +408,10 @@ describe('ScrapeRunService', () => {
     resolveStart({ id: 'run' });
     await expect(starting).rejects.toThrow('forced cleanup');
     await cleanup;
-    expect(updateMany).toHaveBeenCalledTimes(2);
+    expect(updateMany).toHaveBeenCalledTimes(3);
+    expect(updateMany.mock.calls[1]?.[0]).toMatchObject({
+      where: { id: 'run', status: 'running' },
+    });
     await expect(store.start('after', null, new Date())).rejects.toThrow('forced cleanup');
   });
 
@@ -417,7 +434,7 @@ describe('ScrapeRunService', () => {
       resolveStart({ id: 'late-run' });
       await expect(starting).rejects.toThrow('forced cleanup');
       await vi.waitFor(() => {
-        expect(updateMany).toHaveBeenCalledTimes(3);
+        expect(updateMany).toHaveBeenCalledTimes(4);
       });
       expect(updateMany.mock.calls[2]?.[0]).toMatchObject({
         where: { id: 'late-run', status: 'running' },
@@ -425,6 +442,25 @@ describe('ScrapeRunService', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('rejects a late start even when its individual cleanup fails', async () => {
+    let resolveStart: (value: { id: string }) => void = () => undefined;
+    const start = new Promise<{ id: string }>((resolve) => {
+      resolveStart = resolve;
+    });
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const store = new ScrapeRunStore({
+      scrapeRun: { create: () => start, updateMany },
+    } as unknown as PrismaService);
+    const starting = store.start('test', null, new Date());
+    const cleanup = store.failInterrupted();
+    await Promise.resolve();
+    updateMany.mockRejectedValueOnce(new Error('busy'));
+    resolveStart({ id: 'late' });
+    await expect(starting).rejects.toThrow('forced cleanup');
+    await cleanup;
+    expect(updateMany).toHaveBeenCalledTimes(3);
   });
 
   it('retries forced cleanup after an initial failure and rethrows only if both fail', async () => {
@@ -447,7 +483,7 @@ describe('ScrapeRunService', () => {
     resolveStart({ id: 'run' });
     await expect(starting).rejects.toThrow('forced cleanup');
     await expect(cleanup).resolves.toBeUndefined();
-    expect(updateMany).toHaveBeenCalledTimes(2);
+    expect(updateMany).toHaveBeenCalledTimes(3);
 
     const failing = vi
       .fn()

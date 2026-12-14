@@ -397,7 +397,7 @@ describe('yajob scrape', () => {
       try {
         interrupt?.('SIGINT');
         interrupt?.('SIGINT');
-        await vi.advanceTimersByTimeAsync(14_999);
+        await vi.advanceTimersByTimeAsync(2_999);
         expect(exit).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(1);
       } finally {

@@ -87,7 +87,21 @@ export class ScrapeRunStore {
     try {
       const run = await pending;
       // The flag may change while the create is pending.
-      if (this.isInterrupted()) throw new Error('Cannot start a run during forced cleanup');
+      if (this.isInterrupted()) {
+        try {
+          await this.prisma.scrapeRun.updateMany({
+            where: { id: run.id, ownerPid: process.pid, ownerHostname: owner, status: 'running' },
+            data: {
+              status: 'failed',
+              finishedAt: new Date(),
+              errorMessage: 'Interrupted (forced exit)',
+            },
+          });
+        } catch (error) {
+          this.logger.warn(`Could not fail interrupted scrape run ${run.id}: ${String(error)}`);
+        }
+        throw new Error('Cannot start a run during forced cleanup');
+      }
       return run.id;
     } finally {
       this.pendingStarts.delete(pending);
@@ -198,10 +212,10 @@ export class ScrapeRunStore {
       const storedIdentity = run.ownerHostname.slice(localHostname.length + 1);
       const stored = parseIdentity(storedIdentity);
       const parsed = stored !== null && ownIdentity !== null;
-      // A hostname identifies one container; another namespace is an old owner.
-      let dead =
-        parsed && (stored.bootId !== ownIdentity.bootId || stored.pidNs !== ownIdentity.pidNs);
+      let dead = parsed && stored.bootId !== ownIdentity.bootId;
       if (!dead) {
+        // Foreign namespaces may contain live owners; stale rows there expire after 12 hours.
+        if (parsed && stored.pidNs !== ownIdentity.pidNs) continue;
         try {
           process.kill(run.ownerPid, 0);
         } catch (error) {
