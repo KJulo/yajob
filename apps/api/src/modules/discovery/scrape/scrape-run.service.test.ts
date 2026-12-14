@@ -818,6 +818,26 @@ describe('ScrapeRunService', () => {
     expect(repair).toHaveBeenCalledTimes(6);
   });
 
+  it('does not warn about an aborted pass that failed nothing', async () => {
+    const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
+    const store = moduleRef?.get(JobOfferStore);
+    if (store === undefined) throw new Error('Missing store');
+    const controller = new AbortController();
+    const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockImplementationOnce(() => {
+      controller.abort();
+      return Promise.resolve({ repaired: 2, failed: 0, stoppedEarly: true });
+    });
+    const warn = vi.spyOn(Logger.prototype, 'warn');
+    const log = vi.spyOn(Logger.prototype, 'log');
+
+    await service.scrape(profileId, { signal: controller.signal });
+
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('duplicate group'));
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining('duplicate group'));
+    await service.scrape(profileId);
+    expect(repair).toHaveBeenCalledTimes(2);
+  });
+
   it('shares a single in-flight repair across concurrent scrapes', async () => {
     const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
     const store = moduleRef?.get(JobOfferStore);

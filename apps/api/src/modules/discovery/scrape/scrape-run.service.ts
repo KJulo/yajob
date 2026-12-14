@@ -364,6 +364,8 @@ export class ScrapeRunService {
       const { repaired, failed, stoppedEarly } =
         await this.jobOffers.repairUnpublishedRoots(signal);
       const message = `Repaired ${String(repaired)} duplicate groups with unpublished roots, ${String(failed)} group repairs failed${stoppedEarly ? '; pass stopped early, remaining groups not attempted' : ''}`;
+      // A cancelled pass that failed nothing is not a problem worth warning about.
+      if (signal.aborted && failed === 0) return;
       if (failed > 0 || stoppedEarly) this.logger.warn(message);
       else if (repaired > 0) this.logger.log(message);
       if (signal.aborted) return;
