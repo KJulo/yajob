@@ -92,30 +92,42 @@ export class ScrapeRunStore {
         select: { id: true },
       })
       // Prisma's promise is lazy; start it now so forced cleanup can await it.
-      .then((run) => run);
+      .then(async (run) => {
+        // The flag may change while the create is pending.
+        if (this.isInterrupted()) {
+          await this.failLateStart(run.id);
+          return { id: run.id, interrupted: true };
+        }
+        return { id: run.id, interrupted: false };
+      });
     this.pendingStarts.add(pending);
     try {
       const run = await pending;
-      // The flag may change while the create is pending.
-      if (this.isInterrupted()) {
-        this.rejectedLateRunIds.add(run.id);
-        try {
-          await this.prisma.scrapeRun.updateMany({
-            where: { id: run.id, ownerPid: process.pid, ownerHostname: owner, status: 'running' },
-            data: {
-              status: 'failed',
-              finishedAt: new Date(),
-              errorMessage: 'Interrupted (forced exit)',
-            },
-          });
-        } catch (error) {
-          this.logger.warn(`Could not fail interrupted scrape run ${run.id}: ${String(error)}`);
+      if (run.interrupted || this.isInterrupted()) {
+        if (!run.interrupted) {
+          await this.failLateStart(run.id);
         }
         throw new ScrapeRunLateStartError();
       }
       return run.id;
     } finally {
       this.pendingStarts.delete(pending);
+    }
+  }
+
+  private async failLateStart(id: string): Promise<void> {
+    try {
+      await this.prisma.scrapeRun.updateMany({
+        where: { id, ownerPid: process.pid, ownerHostname: owner, status: 'running' },
+        data: {
+          status: 'failed',
+          finishedAt: new Date(),
+          errorMessage: 'Interrupted (forced exit)',
+        },
+      });
+      this.rejectedLateRunIds.add(id);
+    } catch (error) {
+      this.logger.warn(`Could not fail interrupted scrape run ${id}: ${String(error)}`);
     }
   }
 

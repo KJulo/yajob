@@ -9,11 +9,12 @@ const LINE_BREAK_OR_TAB = /[\t\n\v\f\r\u0085\u2028\u2029]+/g;
 
 /**
  * Blank non-whitespace characters that render as empty cells and would bypass `\p{White_Space}`:
- * Hangul fillers (`U+3164`, `U+FFA0`) and Braille Pattern Blank (`U+2800`). Conjoining Hangul jamo
- * fillers (`U+115F`, `U+1160`) are left intact so Korean text written with conjoining jamo is not
- * broken.
+ * Hangul fillers (`U+3164`, `U+FFA0`), Braille Pattern Blank (`U+2800`), and standalone conjoining
+ * Hangul jamo fillers (`U+115F` unless followed by `U+1160`–`U+11A7`, and `U+1160` unless preceded
+ * by `U+1100`–`U+115F`).
  */
-const BLANK_FILLER_CHARS = /[\u2800\u3164\uFFA0]/g;
+const BLANK_FILLER_CHARS =
+  /[\u2800\u3164\uFFA0]|\u115F(?![\u1160-\u11A7])|(?<![\u1100-\u115F])\u1160/g;
 
 /**
  * C0/C1 control characters (`\p{Cc}`), lone UTF-16 surrogates (`\p{Cs}`), and all Unicode format
@@ -107,13 +108,14 @@ function sanitizeTerminalCellPreservingWhitespace(text: string): string {
 }
 
 /**
- * Sanitizes a URL for terminal display: trims surrounding whitespace, normalizes parseable
- * `http:`/`https:` URLs through `new URL().href` (producing punycode hosts) while keeping the
- * trimmed input as fallback for anything else, then UTF-8 percent-encodes every non-ASCII code
- * point plus ASCII controls and spaces (leaving printable non-space ASCII `0x21`–`0x7E`, including
- * literal `%`, untouched) and replaces lone UTF-16 surrogates with `%EF%BF%BD`. Does not
- * NFC-normalize paths so NFD URLs remain distinct from NFC URLs; the resulting pure-ASCII string is
- * also a no-op under `formatTable`'s `sanitizeTerminalCell` pass.
+ * Sanitizes a URL for terminal display: trims surrounding whitespace, shows parseable
+ * `http:`/`https:` URLs in normalized WHATWG form via `new URL().href` (punycode hosts, and ASCII
+ * tabs/newlines dropped by the WHATWG parser) while keeping the trimmed input as fallback for
+ * anything else, then UTF-8 percent-encodes every non-ASCII code point plus ASCII controls and
+ * spaces (leaving printable non-space ASCII `0x21`–`0x7E`, including literal `%`, untouched) and
+ * replaces lone UTF-16 surrogates with `%EF%BF%BD`. Does not NFC-normalize paths so NFD URLs remain
+ * distinct from NFC URLs; the resulting pure-ASCII string is also a no-op under `formatTable`'s
+ * `sanitizeTerminalCell` pass.
  */
 export function sanitizeTerminalUrl(url: string): string {
   const trimmed = url.trim();

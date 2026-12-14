@@ -1,6 +1,4 @@
-import { trimAsciiWhitespace } from '../modules/discovery/index.js';
-
-const SURROUNDING_SPACE_SEPARATORS = /^\p{Zs}+|\p{Zs}+$/gu;
+const SURROUNDING_LIST_WHITESPACE = /^[\p{Zs}\t\n\v\f\r]+|[\p{Zs}\t\n\v\f\r]+$/gu;
 
 /**
  * Option parser for list values: splits on commas, trims surrounding ASCII whitespace and Unicode
@@ -12,7 +10,7 @@ export function collectList(value: string, previous: readonly string[] = []): st
     ...previous,
     ...value
       .split(',')
-      .map((item) => trimAsciiWhitespace(item).replace(SURROUNDING_SPACE_SEPARATORS, ''))
+      .map((item) => item.replace(SURROUNDING_LIST_WHITESPACE, ''))
       .filter((item) => item !== ''),
   ];
 }

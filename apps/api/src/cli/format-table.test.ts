@@ -70,11 +70,12 @@ describe('sanitizeTerminalCell', () => {
     expect(sanitizeTerminalCell('FamCo ❤\uFE0F')).toBe('FamCo ❤\uFE0F');
   });
 
-  it('maps blank non-whitespace filler characters to spaces before collapsing whitespace while keeping conjoining jamo fillers', () => {
-    expect(sanitizeTerminalCell('A\u3164B\uFFA0C\u2800D')).toBe('A B C D');
+  it('maps standalone blank filler characters to spaces while keeping conjoining jamo syllables intact', () => {
+    expect(sanitizeTerminalCell('A\u115FB\u1160C\u3164D\uFFA0E\u2800F')).toBe('A B C D E F');
     expect(sanitizeTerminalCell('\u2800 Foo\u3164\u2800Bar \uFFA0')).toBe('Foo Bar');
     expect(sanitizeTerminalCell('Acme\u3164\u200D\u2800Inc')).toBe('Acme Inc');
-    expect(sanitizeTerminalCell('A\u115FB\u1160C')).toBe('A\u115FB\u1160C');
+    expect(sanitizeTerminalCell('\u115F\u1161\u11A8')).toBe('\u115F\u1161\u11A8');
+    expect(sanitizeTerminalCell('\u1100\u1160\u11A8')).toBe('\u1100\u1160\u11A8');
   });
 
   it('strips lone surrogates while preserving valid surrogate pairs', () => {

@@ -454,8 +454,7 @@ describe('ScrapeRunService', () => {
       expect(updateMany).toHaveBeenCalledTimes(2);
       resolveStart({ id: 'late-run' });
       await expect(starting).rejects.toBeInstanceOf(ScrapeRunLateStartError);
-      await Promise.resolve();
-      await Promise.resolve();
+      await vi.runAllTimersAsync();
       expect(updateMany).toHaveBeenCalledTimes(3);
       expect(updateMany.mock.calls[2]?.[0]).toMatchObject({
         where: { id: 'late-run', status: 'running' },
@@ -487,9 +486,15 @@ describe('ScrapeRunService', () => {
     await expect(starting).rejects.toBeInstanceOf(ScrapeRunLateStartError);
     await cleanup;
     expect(updateMany).toHaveBeenCalledTimes(3);
-    expect(updateMany.mock.calls[2]?.[0]).toMatchObject({
-      where: { id: { notIn: ['late'] }, status: 'running' },
+    expect(updateMany.mock.calls[1]?.[0]).toMatchObject({
+      where: { id: 'late', status: 'running' },
     });
+    expect(updateMany.mock.calls[2]?.[0]).toMatchObject({
+      where: { status: 'running' },
+    });
+    expect(
+      (updateMany.mock.calls[2]?.[0] as { where?: { id?: unknown } }).where?.id,
+    ).toBeUndefined();
   });
 
   it('logs late-start rejections during forced cleanup at warn level without calling the source failed', async () => {
