@@ -1,4 +1,4 @@
-import { displayWidth, ZERO_WIDTH_CODE_POINT_CLASS } from './display-width.js';
+import { displayWidth, isZeroWidthCodePoint } from './display-width.js';
 
 /**
  * Control and Unicode line-break whitespace that must become spaces in single-line table cells:
@@ -24,36 +24,61 @@ const BLANK_FILLER_CHARS = /[\u115F\u1160\u2800\u3164\uFFA0]/g;
  */
 const UNSAFE_TERMINAL_CHARS = /[[\p{Cc}\p{Cf}\p{Cs}]--[\u200C\u200D]]/gv;
 
-/**
- * Any run of Unicode whitespace—including runs interleaved with code points that `displayWidth`
- * scores as zero columns wide (such as ZWJ/ZWNJ, `U+034F`, or variation selectors)—that could
- * otherwise render as two or more spaces and look like a column break.
- */
-const WHITESPACE_RUN = new RegExp(
-  String.raw`\p{White_Space}+(?:[${ZERO_WIDTH_CODE_POINT_CLASS}]+\p{White_Space}+)*`,
-  'gu',
-);
-
-/** Leading whitespace and zero-width code points at the start of a cell (no base character). */
-const LEADING_SPACE_OR_ZERO_WIDTH = new RegExp(
-  String.raw`^[\p{White_Space}${ZERO_WIDTH_CODE_POINT_CLASS}]+`,
-  'u',
-);
-
-/**
- * Trailing whitespace (or standalone ZWJ/ZWNJ) together with any zero-width code points after it
- * at the end of a cell, while preserving combining marks and variation selectors attached to a
- * final visible character (such as `x\u0301` or `❤\uFE0F`).
- */
-const TRAILING_SPACE_OR_ZERO_WIDTH = new RegExp(
-  String.raw`(?:\p{White_Space}|[\u200C\u200D])[\p{White_Space}${ZERO_WIDTH_CODE_POINT_CLASS}]*$`,
-  'u',
-);
+const SINGLE_WHITESPACE = /^\p{White_Space}$/u;
 
 /** Any code point outside printable non-space ASCII (`0x21`–`0x7E`). */
 const NON_PRINTABLE_ASCII_URL_CHAR = /[^\u0021-\u007E]/gu;
 
 const LONE_SURROGATE = /^\p{Cs}$/u;
+
+/**
+ * Linear-time pass over code points that collapses whitespace runs (including runs interleaved
+ * with code points `displayWidth` scores as zero-width) into a single ASCII space, strips leading
+ * whitespace/zero-width code points, and strips trailing whitespace (or standalone ZWJ/ZWNJ) along
+ * with any zero-width code points after it while keeping combining marks/variation selectors on a
+ * final visible character.
+ */
+function collapseWhitespaceAndTrimEdges(text: string): string {
+  const out: string[] = [];
+  let inWhitespace = false;
+  const pendingZeroWidth: string[] = [];
+
+  for (const char of text) {
+    if (SINGLE_WHITESPACE.test(char)) {
+      inWhitespace = true;
+      pendingZeroWidth.length = 0;
+      continue;
+    }
+    if (isZeroWidthCodePoint(char)) {
+      if (out.length === 0) continue;
+      if (inWhitespace) {
+        pendingZeroWidth.push(char);
+      } else {
+        out.push(char);
+      }
+      continue;
+    }
+    if (inWhitespace) {
+      if (out.length > 0) {
+        out.push(' ');
+        for (const zw of pendingZeroWidth) out.push(zw);
+      }
+      inWhitespace = false;
+      pendingZeroWidth.length = 0;
+    }
+    out.push(char);
+  }
+
+  let end = out.length;
+  for (let i = out.length - 1; i >= 0; i -= 1) {
+    const ch = out[i];
+    if (ch === undefined || !isZeroWidthCodePoint(ch)) break;
+    if (ch === '\u200C' || ch === '\u200D') end = i;
+  }
+  if (end < out.length) out.length = end;
+
+  return out.join('');
+}
 
 /**
  * Turns tabs, line breaks (CR/LF/VT/FF/NEL/LS/PS), and blank filler characters into spaces, strips
@@ -64,15 +89,11 @@ const LONE_SURROGATE = /^\p{Cs}$/u;
  * sequences, spoof display order, or break column alignment.
  */
 export function sanitizeTerminalCell(text: string): string {
-  return text
+  const cleaned = text
     .replace(LINE_BREAK_OR_TAB, ' ')
     .replace(BLANK_FILLER_CHARS, ' ')
-    .replace(UNSAFE_TERMINAL_CHARS, '')
-    .replace(WHITESPACE_RUN, ' ')
-    .replace(LEADING_SPACE_OR_ZERO_WIDTH, '')
-    .replace(TRAILING_SPACE_OR_ZERO_WIDTH, '')
-    .normalize('NFC')
-    .trim();
+    .replace(UNSAFE_TERMINAL_CHARS, '');
+  return collapseWhitespaceAndTrimEdges(cleaned).normalize('NFC');
 }
 
 /**

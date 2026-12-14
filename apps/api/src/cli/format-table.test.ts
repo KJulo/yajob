@@ -82,6 +82,20 @@ describe('sanitizeTerminalCell', () => {
     expect(sanitizeTerminalCell('A\uDC68\uD83DB')).toBe('AB');
     expect(sanitizeTerminalCell(`🚀\uD800 \uDFFF ${family}`)).toBe(`🚀 ${family}`);
   });
+
+  it('sanitizes long runs of joiners and combining marks in linear time', () => {
+    const manyJoiners = `a${'\u200D'.repeat(50_000)}b`;
+    const manyInterleaved = `a${'\u200C\u0301'.repeat(50_000)}b`;
+    const spacedJoiners = `a ${'\u200D'.repeat(50_000)} b`;
+    const edgeJoiners = `${'\u200D'.repeat(50_000)}  a  ${'\u200D'.repeat(50_000)}`;
+
+    const startedAt = performance.now();
+    expect(sanitizeTerminalCell(manyJoiners)).toBe(manyJoiners);
+    expect(sanitizeTerminalCell(manyInterleaved)).toBe(manyInterleaved);
+    expect(sanitizeTerminalCell(spacedJoiners)).toBe('a b');
+    expect(sanitizeTerminalCell(edgeJoiners)).toBe('a');
+    expect(performance.now() - startedAt).toBeLessThan(500);
+  });
 });
 
 describe('sanitizeTerminalUrl', () => {

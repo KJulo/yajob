@@ -10,10 +10,12 @@
 
 const GRAPHEME_SEGMENTER = new Intl.Segmenter('en', { granularity: 'grapheme' });
 
-/** Character class body matching code points that `displayWidth` scores as zero columns wide. */
-export const ZERO_WIDTH_CODE_POINT_CLASS = String.raw`\p{Cc}\p{Cf}\p{Mn}\p{Me}\u1160-\u11FF\uD7B0-\uD7FF`;
+const ZERO_WIDTH_CODE_POINT_RE = /^[\p{Cc}\p{Cf}\p{Mn}\p{Me}\u1160-\u11FF\uD7B0-\uD7FF]$/u;
 
-const ZERO_WIDTH_CODE_POINT_RE = new RegExp(`^[${ZERO_WIDTH_CODE_POINT_CLASS}]$`, 'u');
+/** Returns whether a single code point is scored as zero columns wide by `displayWidth`. */
+export function isZeroWidthCodePoint(char: string): boolean {
+  return ZERO_WIDTH_CODE_POINT_RE.test(char);
+}
 const RGI_EMOJI_RE = /^\p{RGI_Emoji}$/v;
 const EMOJI_PRESENTATION_START_RE = /^\p{Emoji_Presentation}/u;
 const REGIONAL_INDICATOR_RE = /^[\u{1F1E6}-\u{1F1FF}]$/u;
@@ -97,7 +99,7 @@ function codePointDisplayWidth(char: string): number {
   const codePoint = char.codePointAt(0);
   if (codePoint === undefined) return 0;
   if (codePoint >= 0x20 && codePoint <= 0x7e) return 1;
-  if (ZERO_WIDTH_CODE_POINT_RE.test(char)) return 0;
+  if (isZeroWidthCodePoint(char)) return 0;
   if (
     isEastAsianWide(codePoint) ||
     (EMOJI_PRESENTATION_START_RE.test(char) && !REGIONAL_INDICATOR_RE.test(char))
