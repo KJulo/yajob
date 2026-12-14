@@ -900,6 +900,18 @@ describe('JobOfferStore', () => {
       );
     });
 
+    it.each([
+      { meta: { driverAdapterError: { cause: { originalCode: 'SQLITE_READONLY_RECOVERY' } } } },
+      { meta: { driverAdapterError: { cause: { extendedCode: 264 } } } },
+    ])('retries a transaction after READONLY_RECOVERY %o', async (error) => {
+      const prisma = moduleRef.get(PrismaService);
+      const transaction = vi.spyOn(prisma, '$transaction').mockRejectedValueOnce(error);
+      vi.mocked(delay).mockResolvedValue(undefined);
+      await expect(store.reconcileGroup('missing')).resolves.toBeUndefined();
+      expect(transaction).toHaveBeenCalledTimes(2);
+      expect(delay).toHaveBeenCalledTimes(1);
+    });
+
     it('stops after a candidate retry delay if aborted', async () => {
       const prisma = moduleRef.get(PrismaService);
       const controller = new AbortController();

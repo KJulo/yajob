@@ -371,7 +371,7 @@ export class ScrapeRunService {
       else if (repaired > 0) this.logger.log(message);
       if (signal.aborted) return;
       if (repaired > 0) this.retryableRepairAttempts = 0;
-      if (failed === 0 && queryFailures === 0) {
+      if (!stoppedEarly && failed === 0 && groupsSkipped === 0) {
         this.repairDone = true;
         return;
       }

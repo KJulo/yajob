@@ -686,6 +686,44 @@ describe('ScrapeRunService', () => {
     ).toBeNull();
   });
 
+  it('finishes repair when a candidate query succeeds after a retry', async () => {
+    const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
+    const store = moduleRef?.get(JobOfferStore);
+    if (store === undefined) throw new Error('Missing store');
+    const root = await store.upsert(
+      fakeJob('old-source', { externalId: 'root' }),
+      new Date('2026-01-01'),
+    );
+    const live = await store.upsert(
+      fakeJob('other-source', { externalId: 'live' }),
+      new Date('2026-01-02'),
+    );
+    await prisma.jobOffer.update({
+      where: { id: root.jobOffer.id },
+      data: { unpublishedAt: new Date('2026-01-03') },
+    });
+    const query = vi
+      .spyOn(prisma.jobOffer, 'groupBy')
+      .mockRejectedValueOnce(new Error('SQLITE_BUSY'));
+    const repair = vi.spyOn(store, 'repairUnpublishedRoots');
+
+    await service.scrape(profileId);
+    await service.scrape(profileId);
+
+    expect(repair).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(await repair.mock.results[0]?.value).toMatchObject({
+      repaired: 1,
+      failed: 0,
+      queryFailures: 1,
+      groupsSkipped: 0,
+      stoppedEarly: false,
+    });
+    expect(
+      (await prisma.jobOffer.findUniqueOrThrow({ where: { id: root.jobOffer.id } })).duplicateOfId,
+    ).toBe(live.jobOffer.id);
+  });
+
   it('counts candidate query failures toward the same cap', async () => {
     const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
     const store = moduleRef?.get(JobOfferStore);

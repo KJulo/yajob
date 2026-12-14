@@ -115,6 +115,23 @@ function isRetryableTransactionError(error: unknown): boolean {
     }
   }
 
+  const pending: unknown[] = [error];
+  const seen = new Set<object>();
+  while (pending.length > 0 && seen.size < 20) {
+    const current = pending.pop();
+    if (current === null || typeof current !== 'object' || seen.has(current)) continue;
+    seen.add(current);
+    const record = current as Record<string, unknown>;
+    if (
+      record.extendedCode === 264 ||
+      [record.code, record.originalCode, record.message, record.originalMessage].some(
+        (value) => typeof value === 'string' && /\bSQLITE_READONLY_RECOVERY\b/i.test(value),
+      )
+    )
+      return true;
+    pending.push(record.cause, record.meta, record.driverAdapterError);
+  }
+
   let current: unknown = error;
   for (let depth = 0; depth < 4 && current !== null && typeof current === 'object'; depth++) {
     const record = current as { code?: unknown; message?: unknown; cause?: unknown };
