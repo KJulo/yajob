@@ -1,8 +1,8 @@
 # Data model
 
 The schema lives in [`apps/api/prisma/schema.prisma`](../apps/api/prisma/schema.prisma). This note
-records why it looks the way it does. It covers Job Discovery only (YAJ-10). The Application Tracker
-and CV models come with their own epics. How a provider's `NormalizedJob` maps onto these tables is
+records why it looks the way it does. It covers Job Discovery (YAJ-10) and the Application Tracker
+(YAJ-30). The CV models come with their own epic. How a provider's `NormalizedJob` maps onto these tables is
 in [`job-providers.md`](job-providers.md#mapping-to-the-database).
 
 The field choices follow the source research in [`sources/getonbrd.md`](sources/getonbrd.md) and
@@ -17,6 +17,9 @@ The field choices follow the source research in [`sources/getonbrd.md`](sources/
 | `SearchProfile`    | discovery    | Keywords and filters the user searches with.                              |
 | `JobOfferMatch`    | discovery    | Which profile found which posting, with the per-profile match results.    |
 | `ScrapeRun`        | discovery    | One execution of one provider for one profile.                            |
+| `Application`      | applications | A job the user saved or applied to, with its pipeline status.             |
+| `ApplicationEvent` | applications | One entry in an application's history (creation, status change, note…).   |
+| `Contact`          | applications | A person met through one application (recruiter, interviewer).            |
 
 Every table has one owning module. Only that module's services query it; other modules go through
 its public API (see the boundaries rule in [`apps/api/README.md`](../apps/api/README.md#modules)).
@@ -160,6 +163,83 @@ via an unpersisted run note instead). Accepted postings receive a `JobOfferMatch
 with the keyword engine's `matchedKeywords` and `relevanceScore`. `ScrapeRun.searchProfileId` is
 `null` for a deleted profile or a run with overrides that change what the profile matches; such runs
 do not count for `--new`.
+
+### Application Tracker
+
+`ApplicationsService` (in `modules/applications`) is the only code that reads or writes
+`Application`, `ApplicationEvent` and `Contact`. It never queries `JobOffer`: callers (the CLI)
+look an offer up through discovery's public API and pass its snapshot.
+
+**Pipeline states.** `status` is one of `saved`, `applied`, `interviewing`, `offer`, `rejected`
+and `withdrawn`. The allowed moves (`ALLOWED_TRANSITIONS`, checked by `canTransition`) are:
+
+| From           | To                                      |
+| -------------- | --------------------------------------- |
+| `saved`        | `applied`, `withdrawn`                  |
+| `applied`      | `interviewing`, `rejected`, `withdrawn` |
+| `interviewing` | `offer`, `rejected`, `withdrawn`        |
+| `offer`        | `withdrawn`                             |
+| `rejected`     | none (final)                            |
+| `withdrawn`    | none (final)                            |
+
+Moves only go forward, and never to the same status. A real process does not go back (an interview
+does not become "not applied"), and a backwards move would usually be a typo that rewrites history;
+a mistake is visible in the events instead of silently undone. `rejected` and `withdrawn` are
+final: a company reopening the process, or the user applying again, is a new application. A new
+application starts as `saved` or `applied`. `appliedAt` is set the first time the application
+enters `applied` (at creation or by a move) and never changes afterwards.
+
+A status change reads and validates the status inside the transaction that writes it, after taking
+the write lock, so a concurrent change can never skip validation: the second change is checked
+against the status the first one committed.
+
+**Write-first transactions.** Every transaction that reads an application before writing starts
+with a write on that row, so SQLite takes the write lock first (waiting on the busy timeout while a
+scrape writes, instead of failing a read-to-write lock upgrade with `SQLITE_BUSY`), and the
+timestamps it stores, taken after that write, follow commit order.
+
+**Events are the source of truth for history.** Every change writes an `ApplicationEvent` in the
+same transaction: `created` (with `toStatus`, the initial status, and the `jobOfferId` it was
+created with), `status_changed` (`fromStatus`,
+`toStatus` and an optional `note`), `note` and `job_offer_linked`. Events are read chronologically,
+and `createdAt` follows commit order even across processes: with the write lock held, a write takes
+the current time or, when the clock has not moved past the application's latest event (same
+millisecond, or another process's clock behind), one millisecond after it; the `note` event of a
+`create` comes one millisecond after its `created` event. Ties are still broken by id, but no
+longer happen within one application. Replaying them (the `created` event's `toStatus`, then each `status_changed`
+event's `toStatus`, see `replayStatus`) gives the stored `status`; the column is kept as well so
+lists can filter and index on it without reading the history.
+
+**`updatedAt` is the last activity.** Every event write bumps `Application.updatedAt` in the same
+transaction, set to the latest event's timestamp. Adding a contact also bumps `updatedAt`, but writes
+no event: contacts are not part of the status history. Lists sort by it (`updatedAt` desc, then id) and
+filter on it ("active since").
+
+**Job offer link and snapshots.** `jobOfferId` is optional and unique: an application is for at
+most one stored posting and a posting has at most one application. `url` is required and copied
+when the application is created, with `title`, `company` and `source` when known, so an
+application made from a bare URL (a company careers page, a referral) works the same way and the
+application keeps what the user applied to after the posting row goes away. An application created
+without an offer may be linked later, once (`null` → id), which writes a `job_offer_linked` event
+and fills only the snapshot fields that are still `null` (`url` is never replaced). Moving a link
+to another offer, linking an already linked application, or linking an offer that another
+application already has is rejected. The relation is `onDelete: SetNull`: deleting a posting keeps
+the application, its snapshot and the `jobOfferId` recorded on its `created` or `job_offer_linked`
+event, a plain value rather than a foreign key. Once the column is `null` again, the application can be linked again.
+An unknown `jobOfferId` (a foreign key violation) surfaces as `JobOfferNotFoundError`.
+
+**Contacts belong to one application (1:N).** A recruiter or interviewer is met through a specific
+process, and their role, email or notes are usually tied to it. A shared contact book (N:M) would
+need merge rules for the same person entered twice and a UI to manage it, for a case (the same
+recruiter across companies) that is rare for one job seeker. Deleting an application deletes its
+contacts and events (`onDelete: Cascade`).
+
+**No `cvVersionId` yet.** Which CV version was sent with an application belongs to the CV epic,
+which defines the CV models; the column and its relation are added by that epic's migration.
+
+`source` and `salaryExpectation` are free text: `source` holds a provider key such as `linkedin`
+or something like `referral`, and the expected salary is written the way the user said it. Blank
+optional values are stored as `null`.
 
 ### Deliberately not stored (yet)
 

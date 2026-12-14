@@ -1,0 +1,567 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createTestDatabase, type TestDatabase } from '../../../test/database.js';
+import { ApplicationStatus, type PrismaService } from '../../database/index.js';
+import {
+  ApplicationJobOfferConflictError,
+  ApplicationNotFoundError,
+  InvalidApplicationInputError,
+  InvalidStatusTransitionError,
+  JobOfferNotFoundError,
+} from './application.errors.js';
+import { ApplicationsService, replayStatus } from './applications.service.js';
+
+describe('ApplicationsService', () => {
+  let db: TestDatabase;
+  let applications: ApplicationsService;
+
+  beforeEach(async () => {
+    db = await createTestDatabase();
+    applications = new ApplicationsService(db.prisma as unknown as PrismaService);
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await db.cleanup();
+  });
+
+  async function seedOffer(id: string) {
+    return db.prisma.jobOffer.create({
+      data: {
+        id,
+        source: 'getonbrd',
+        externalId: `ext-${id}`,
+        url: `https://example.com/jobs/${id}`,
+        title: 'Software Engineer',
+        company: 'Acme Corp',
+      },
+    });
+  }
+
+  /** Moves the clock forward so consecutive writes get distinct timestamps. */
+  async function tick(): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+
+  describe('create', () => {
+    it('creates a saved application with a created event', async () => {
+      const created = await applications.create({ url: 'https://example.com/a' });
+
+      expect(created).toMatchObject({
+        url: 'https://example.com/a',
+        jobOfferId: null,
+        title: null,
+        company: null,
+        source: null,
+        salaryExpectation: null,
+        status: 'saved',
+        appliedAt: null,
+      });
+      const { events, contacts } = await applications.get(created.id);
+      expect(contacts).toEqual([]);
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        type: 'created',
+        fromStatus: null,
+        toStatus: 'saved',
+        note: null,
+        jobOfferId: null,
+      });
+      expect(created.updatedAt).toEqual(events[0]?.createdAt);
+    });
+
+    it('creates an applied application with appliedAt and a note event', async () => {
+      await seedOffer('offer-1');
+      const created = await applications.create({
+        url: 'https://example.com/jobs/offer-1',
+        jobOfferId: 'offer-1',
+        title: 'Software Engineer',
+        company: 'Acme Corp',
+        source: 'getonbrd',
+        salaryExpectation: 'USD 4000/month',
+        status: 'applied',
+        note: 'Sent through the form',
+      });
+
+      expect(created).toMatchObject({
+        jobOfferId: 'offer-1',
+        title: 'Software Engineer',
+        company: 'Acme Corp',
+        source: 'getonbrd',
+        salaryExpectation: 'USD 4000/month',
+        status: 'applied',
+      });
+      expect(created.appliedAt).toEqual(created.createdAt);
+      const events = await applications.history(created.id);
+      expect(events.map((event) => [event.type, event.toStatus, event.note])).toEqual([
+        ['created', 'applied', null],
+        ['note', null, 'Sent through the form'],
+      ]);
+    });
+
+    it('stores blank optional fields as null', async () => {
+      const created = await applications.create({
+        url: 'https://example.com/a',
+        title: '',
+        company: '  ',
+        source: null,
+      });
+      expect(created).toMatchObject({ title: null, company: null, source: null });
+    });
+
+    it('rejects an empty url, an empty note and a status other than saved or applied', async () => {
+      await expect(applications.create({ url: '' })).rejects.toBeInstanceOf(
+        InvalidApplicationInputError,
+      );
+      await expect(applications.create({ url: ' \t' })).rejects.toBeInstanceOf(RangeError);
+      // Form feed and vertical tab are ASCII whitespace too.
+      await expect(
+        applications.create({ url: String.fromCharCode(0x0b, 0x0c, 0x0d, 0x0a) }),
+      ).rejects.toBeInstanceOf(InvalidApplicationInputError);
+      await expect(applications.create({ url: 'https://example.com/a', note: '' })).rejects.toThrow(
+        InvalidApplicationInputError,
+      );
+      await expect(
+        applications.create({
+          url: 'https://example.com/a',
+          status: 'interviewing' as 'applied',
+        }),
+      ).rejects.toMatchObject({ name: 'InvalidApplicationInputError', field: 'status' });
+      expect(await db.prisma.application.count()).toBe(0);
+    });
+
+    it('keeps Unicode invisibles in the url (sanitizing is the CLI’s job)', async () => {
+      const created = await applications.create({ url: '​https://example.com/a' });
+      expect(created.url).toBe('​https://example.com/a');
+    });
+
+    it('rejects an unknown job offer with a typed error and writes nothing', async () => {
+      await expect(
+        applications.create({ url: 'https://example.com/a', jobOfferId: 'missing' }),
+      ).rejects.toMatchObject({ name: 'JobOfferNotFoundError', jobOfferId: 'missing' });
+      expect(await db.prisma.application.count()).toBe(0);
+      expect(await db.prisma.applicationEvent.count()).toBe(0);
+    });
+
+    it('rejects a job offer already linked to another application', async () => {
+      await seedOffer('offer-1');
+      await applications.create({ url: 'https://example.com/a', jobOfferId: 'offer-1' });
+
+      const second = applications.create({ url: 'https://example.com/b', jobOfferId: 'offer-1' });
+      await expect(second).rejects.toBeInstanceOf(ApplicationJobOfferConflictError);
+      await expect(second).rejects.toMatchObject({ reason: 'offer-taken' });
+      expect(await db.prisma.application.count()).toBe(1);
+      expect(await db.prisma.applicationEvent.count()).toBe(1);
+    });
+  });
+
+  describe('changeStatus', () => {
+    it('moves forward, records the change and sets appliedAt once', async () => {
+      const { id } = await applications.create({ url: 'https://example.com/a' });
+      await tick();
+
+      const applied = await applications.changeStatus(id, 'applied', { note: 'Via referral' });
+      expect(applied.status).toBe('applied');
+      expect(applied.appliedAt).not.toBeNull();
+      expect(applied.updatedAt).toEqual(applied.appliedAt);
+      await tick();
+
+      const interviewing = await applications.changeStatus(id, 'interviewing');
+      expect(interviewing.appliedAt).toEqual(applied.appliedAt);
+      expect(interviewing.updatedAt.getTime()).toBeGreaterThan(applied.updatedAt.getTime());
+
+      const events = await applications.history(id);
+      expect(
+        events.map((event) => [event.type, event.fromStatus, event.toStatus, event.note]),
+      ).toEqual([
+        ['created', null, 'saved', null],
+        ['status_changed', 'saved', 'applied', 'Via referral'],
+        ['status_changed', 'applied', 'interviewing', null],
+      ]);
+    });
+
+    it('keeps the appliedAt of an application created as applied', async () => {
+      const created = await applications.create({
+        url: 'https://example.com/a',
+        status: 'applied',
+      });
+      await tick();
+      const offer = await applications.changeStatus(created.id, 'interviewing');
+      expect(offer.appliedAt).toEqual(created.appliedAt);
+    });
+
+    it('rejects a transition outside the table and writes nothing', async () => {
+      const { id } = await applications.create({ url: 'https://example.com/a' });
+
+      for (const to of ['saved', 'interviewing', 'offer', 'rejected'] as const) {
+        const attempt = applications.changeStatus(id, to);
+        await expect(attempt).rejects.toBeInstanceOf(InvalidStatusTransitionError);
+        await expect(attempt).rejects.toMatchObject({ from: 'saved', to });
+      }
+      await applications.changeStatus(id, 'withdrawn');
+      await expect(applications.changeStatus(id, 'applied')).rejects.toMatchObject({
+        from: 'withdrawn',
+        to: 'applied',
+      });
+
+      expect(await db.prisma.applicationEvent.count({ where: { applicationId: id } })).toBe(2);
+    });
+
+    it('rejects an unknown application and an empty note', async () => {
+      await expect(applications.changeStatus('missing', 'applied')).rejects.toBeInstanceOf(
+        ApplicationNotFoundError,
+      );
+      const { id } = await applications.create({ url: 'https://example.com/a' });
+      await expect(applications.changeStatus(id, 'applied', { note: '' })).rejects.toBeInstanceOf(
+        InvalidApplicationInputError,
+      );
+      expect((await applications.get(id)).status).toBe('saved');
+    });
+
+    it('validates against the status another process committed', async () => {
+      const { id } = await applications.create({ url: 'https://example.com/a' });
+      // Another writer (outside the service) withdraws it first.
+      await db.prisma.application.update({ where: { id }, data: { status: 'withdrawn' } });
+
+      const attempt = applications.changeStatus(id, 'applied');
+      await expect(attempt).rejects.toBeInstanceOf(InvalidStatusTransitionError);
+      await expect(attempt).rejects.toMatchObject({ from: 'withdrawn', to: 'applied' });
+      const stored = await db.prisma.application.findUniqueOrThrow({ where: { id } });
+      expect(stored).toMatchObject({ status: 'withdrawn', appliedAt: null });
+      expect(await db.prisma.applicationEvent.count({ where: { applicationId: id } })).toBe(1);
+    });
+
+    it('validates each of two concurrent changes against the status the other committed', async () => {
+      const { id } = await applications.create({ url: 'https://example.com/a' });
+
+      const results = await Promise.allSettled([
+        applications.changeStatus(id, 'applied'),
+        applications.changeStatus(id, 'applied'),
+      ]);
+
+      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+      const [rejected] = results.filter((result) => result.status === 'rejected');
+      expect(rejected?.reason).toBeInstanceOf(InvalidStatusTransitionError);
+      const { status, events } = await applications.get(id);
+      expect(events.filter((event) => event.type === 'status_changed')).toHaveLength(1);
+      expect(replayStatus(events)).toBe(status);
+    });
+  });
+
+  describe('addNote', () => {
+    it('records a note event and bumps updatedAt', async () => {
+      const created = await applications.create({ url: 'https://example.com/a' });
+      await tick();
+
+      const event = await applications.addNote(created.id, 'Call on Monday');
+
+      expect(event).toMatchObject({
+        type: 'note',
+        note: 'Call on Monday',
+        applicationId: created.id,
+      });
+      const stored = await applications.get(created.id);
+      expect(stored.updatedAt).toEqual(event.createdAt);
+      expect(stored.updatedAt.getTime()).toBeGreaterThan(created.updatedAt.getTime());
+    });
+
+    it('rejects an empty note and an unknown application', async () => {
+      const { id } = await applications.create({ url: 'https://example.com/a' });
+      await expect(applications.addNote(id, '')).rejects.toBeInstanceOf(
+        InvalidApplicationInputError,
+      );
+      await expect(applications.addNote('missing', 'text')).rejects.toBeInstanceOf(
+        ApplicationNotFoundError,
+      );
+      expect(await db.prisma.applicationEvent.count()).toBe(1);
+    });
+  });
+
+  describe('linkJobOffer', () => {
+    it('links a bare-URL application once, filling only the missing snapshot fields', async () => {
+      await seedOffer('offer-1');
+      const created = await applications.create({
+        url: 'https://example.com/a',
+        title: 'My own title',
+      });
+      await tick();
+
+      const linked = await applications.linkJobOffer(created.id, {
+        jobOfferId: 'offer-1',
+        title: 'Software Engineer',
+        company: 'Acme Corp',
+        source: 'getonbrd',
+      });
+
+      expect(linked).toMatchObject({
+        jobOfferId: 'offer-1',
+        url: 'https://example.com/a',
+        title: 'My own title',
+        company: 'Acme Corp',
+        source: 'getonbrd',
+      });
+      const events = await applications.history(created.id);
+      expect(events.at(-1)).toMatchObject({ type: 'job_offer_linked', jobOfferId: 'offer-1' });
+      expect(linked.updatedAt).toEqual(events.at(-1)?.createdAt);
+    });
+
+    it('rejects relinking an application, to another offer or the same one', async () => {
+      await seedOffer('offer-1');
+      await seedOffer('offer-2');
+      const { id } = await applications.create({
+        url: 'https://example.com/a',
+        jobOfferId: 'offer-1',
+      });
+
+      for (const jobOfferId of ['offer-2', 'offer-1']) {
+        const attempt = applications.linkJobOffer(id, { jobOfferId });
+        await expect(attempt).rejects.toBeInstanceOf(ApplicationJobOfferConflictError);
+        await expect(attempt).rejects.toMatchObject({
+          reason: 'already-linked',
+          jobOfferId: 'offer-1',
+          requestedJobOfferId: jobOfferId,
+        });
+      }
+      expect((await applications.get(id)).jobOfferId).toBe('offer-1');
+      expect(await db.prisma.applicationEvent.count({ where: { applicationId: id } })).toBe(1);
+    });
+
+    it('rejects an offer already linked to another application', async () => {
+      await seedOffer('offer-1');
+      await applications.create({ url: 'https://example.com/a', jobOfferId: 'offer-1' });
+      const { id } = await applications.create({ url: 'https://example.com/b' });
+
+      const attempt = applications.linkJobOffer(id, { jobOfferId: 'offer-1' });
+      await expect(attempt).rejects.toBeInstanceOf(ApplicationJobOfferConflictError);
+      await expect(attempt).rejects.toMatchObject({ reason: 'offer-taken' });
+      expect((await applications.get(id)).jobOfferId).toBeNull();
+    });
+
+    it('rejects an unknown offer, an unknown application and an empty id', async () => {
+      const { id } = await applications.create({ url: 'https://example.com/a' });
+      await expect(applications.linkJobOffer(id, { jobOfferId: 'missing' })).rejects.toBeInstanceOf(
+        JobOfferNotFoundError,
+      );
+      await seedOffer('offer-1');
+      await expect(
+        applications.linkJobOffer('missing', { jobOfferId: 'offer-1' }),
+      ).rejects.toBeInstanceOf(ApplicationNotFoundError);
+      await expect(applications.linkJobOffer(id, { jobOfferId: '' })).rejects.toBeInstanceOf(
+        InvalidApplicationInputError,
+      );
+      expect(await applications.history(id)).toHaveLength(1);
+    });
+  });
+
+  describe('addContact', () => {
+    it('adds contacts to one application and bumps updatedAt', async () => {
+      const created = await applications.create({ url: 'https://example.com/a' });
+      await tick();
+
+      const contact = await applications.addContact(created.id, {
+        name: 'Ana Pérez',
+        role: 'Tech recruiter',
+        email: 'ana@example.com',
+        linkedinUrl: 'https://www.linkedin.com/in/ana',
+      });
+      await applications.addContact(created.id, { name: 'Bruno' });
+
+      expect(contact).toMatchObject({ applicationId: created.id, role: 'Tech recruiter' });
+      const stored = await applications.get(created.id);
+      expect(stored.contacts.map((c) => [c.name, c.role])).toEqual([
+        ['Ana Pérez', 'Tech recruiter'],
+        ['Bruno', null],
+      ]);
+      expect(stored.updatedAt.getTime()).toBeGreaterThan(created.updatedAt.getTime());
+    });
+
+    it('rejects an empty name and an unknown application', async () => {
+      const { id } = await applications.create({ url: 'https://example.com/a' });
+      await expect(applications.addContact(id, { name: '' })).rejects.toBeInstanceOf(
+        InvalidApplicationInputError,
+      );
+      await expect(applications.addContact('missing', { name: 'Ana' })).rejects.toBeInstanceOf(
+        ApplicationNotFoundError,
+      );
+      expect(await db.prisma.contact.count()).toBe(0);
+    });
+  });
+
+  describe('get and list', () => {
+    it('get rejects an unknown application', async () => {
+      await expect(applications.get('missing')).rejects.toBeInstanceOf(ApplicationNotFoundError);
+      await expect(applications.history('missing')).rejects.toBeInstanceOf(
+        ApplicationNotFoundError,
+      );
+    });
+
+    it('lists by last activity, filtered by status and activity date', async () => {
+      const a = await applications.create({ url: 'https://example.com/a' });
+      await tick();
+      const b = await applications.create({ url: 'https://example.com/b', status: 'applied' });
+      await tick();
+      const since = new Date();
+      await tick();
+      await applications.addNote(a.id, 'Still interested');
+
+      expect((await applications.list()).map((app) => app.id)).toEqual([a.id, b.id]);
+      expect((await applications.list({ statuses: [] })).map((app) => app.id)).toEqual([
+        a.id,
+        b.id,
+      ]);
+      expect((await applications.list({ statuses: ['applied'] })).map((app) => app.id)).toEqual([
+        b.id,
+      ]);
+      expect((await applications.list({ updatedSince: since })).map((app) => app.id)).toEqual([
+        a.id,
+      ]);
+      expect(await applications.list({ statuses: ['offer'] })).toEqual([]);
+    });
+
+    it('writes the note of a create one millisecond after the created event', async () => {
+      const { id } = await applications.create({ url: 'https://example.com/a', note: 'first' });
+      const stored = await applications.get(id);
+      expect(stored.events.map((event) => event.type)).toEqual(['created', 'note']);
+      const [created, note] = stored.events.map((event) => event.createdAt.getTime());
+      expect(note).toBe((created ?? 0) + 1);
+      expect(stored.updatedAt.getTime()).toBe(note);
+    });
+
+    it('orders events in commit order when the clock does not move', async () => {
+      await seedOffer('offer-1');
+      // Only `Date` is faked, and only in this test: every write sees the same clock value.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(new Date('2026-12-14T12:00:00.000Z'));
+        const { id } = await applications.create({ url: 'https://example.com/a', note: 'n1' });
+        await applications.changeStatus(id, 'applied');
+        await applications.linkJobOffer(id, { jobOfferId: 'offer-1' });
+        await applications.addNote(id, 'n2');
+        await applications.changeStatus(id, 'interviewing');
+        await applications.changeStatus(id, 'rejected');
+        await applications.addContact(id, { name: 'Ana' });
+
+        const stored = await applications.get(id);
+        expect(stored.events.map((event) => [event.type, event.toStatus])).toEqual([
+          ['created', 'saved'],
+          ['note', null],
+          ['status_changed', 'applied'],
+          ['job_offer_linked', null],
+          ['note', null],
+          ['status_changed', 'interviewing'],
+          ['status_changed', 'rejected'],
+        ]);
+        const times = stored.events.map((event) => event.createdAt.getTime());
+        expect(new Set(times).size).toBe(times.length);
+        expect(times).toEqual([...times].sort((x, y) => x - y));
+        expect(stored.updatedAt.getTime()).toBeGreaterThan(times.at(-1) ?? 0);
+        expect(replayStatus(stored.events)).toBe(stored.status);
+        expect(stored.status).toBe('rejected');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  describe('write-first transactions', () => {
+    it('stores event timestamps that never decrease in commit order', async () => {
+      await seedOffer('offer-1');
+      const { id } = await applications.create({ url: 'https://example.com/a' });
+      // Started together, so their transactions queue for the write lock.
+      await Promise.allSettled([
+        applications.changeStatus(id, 'applied'),
+        applications.addNote(id, 'one'),
+        applications.linkJobOffer(id, { jobOfferId: 'offer-1' }),
+        applications.addNote(id, 'two'),
+        applications.changeStatus(id, 'interviewing'),
+        applications.addContact(id, { name: 'Ana' }),
+        applications.addNote(id, 'three'),
+      ]);
+
+      // SQLite assigns rowids in insertion order, which is commit order here.
+      const rows = await db.prisma.$queryRaw<{ createdAt: number | string | Date }[]>`
+        SELECT "createdAt" FROM "ApplicationEvent" WHERE "applicationId" = ${id} ORDER BY rowid`;
+      const times = rows.map((row) => new Date(row.createdAt).getTime());
+      expect(times).toHaveLength(7);
+      expect(times).toEqual([...times].sort((x, y) => x - y));
+      const stored = await applications.get(id);
+      expect(stored.updatedAt.getTime()).toBeGreaterThanOrEqual(times.at(-1) ?? 0);
+      expect(replayStatus(stored.events)).toBe(stored.status);
+    });
+  });
+
+  describe('history', () => {
+    it('replays the events into the stored status', async () => {
+      const { id } = await applications.create({ url: 'https://example.com/a', note: 'Found it' });
+      await applications.changeStatus(id, 'applied');
+      await applications.addNote(id, 'Followed up');
+      await applications.changeStatus(id, 'interviewing', { note: 'First round' });
+      await applications.addContact(id, { name: 'Ana' });
+      await applications.changeStatus(id, 'offer');
+
+      const { status, events } = await applications.get(id);
+      expect(status).toBe(ApplicationStatus.offer);
+      expect(replayStatus(events)).toBe(status);
+      expect(replayStatus(await applications.history(id))).toBe(status);
+    });
+
+    it('replays nothing without a created event', () => {
+      expect(replayStatus([])).toBeNull();
+    });
+  });
+
+  describe('deletes', () => {
+    it('cascades an application delete to its events and contacts', async () => {
+      const { id } = await applications.create({ url: 'https://example.com/a', note: 'n' });
+      await applications.addContact(id, { name: 'Ana' });
+      const other = await applications.create({ url: 'https://example.com/b' });
+
+      await db.prisma.application.delete({ where: { id } });
+
+      expect(await db.prisma.applicationEvent.count()).toBe(1);
+      expect(await db.prisma.applicationEvent.count({ where: { applicationId: other.id } })).toBe(
+        1,
+      );
+      expect(await db.prisma.contact.count()).toBe(0);
+    });
+
+    it('keeps the offer id of a created event after the job offer row is deleted', async () => {
+      await seedOffer('offer-1');
+      const { id } = await applications.create({
+        url: 'https://example.com/jobs/offer-1',
+        jobOfferId: 'offer-1',
+      });
+
+      await db.prisma.jobOffer.delete({ where: { id: 'offer-1' } });
+
+      const stored = await applications.get(id);
+      expect(stored.jobOfferId).toBeNull();
+      expect(stored.events).toHaveLength(1);
+      expect(stored.events[0]).toMatchObject({ type: 'created', jobOfferId: 'offer-1' });
+    });
+
+    it('keeps the application and its snapshot when the job offer row is deleted', async () => {
+      await seedOffer('offer-1');
+      const { id } = await applications.create({ url: 'https://example.com/a' });
+      await applications.linkJobOffer(id, {
+        jobOfferId: 'offer-1',
+        title: 'Software Engineer',
+        company: 'Acme Corp',
+      });
+
+      await db.prisma.jobOffer.delete({ where: { id: 'offer-1' } });
+
+      const stored = await applications.get(id);
+      expect(stored).toMatchObject({
+        jobOfferId: null,
+        url: 'https://example.com/a',
+        title: 'Software Engineer',
+        company: 'Acme Corp',
+      });
+      expect(stored.events.at(-1)).toMatchObject({
+        type: 'job_offer_linked',
+        jobOfferId: 'offer-1',
+      });
+    });
+  });
+});
