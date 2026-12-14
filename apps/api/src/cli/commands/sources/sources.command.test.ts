@@ -30,8 +30,8 @@ describe('SourcesCommand', () => {
     await new SourcesCommand(registry, output).run();
 
     expect(stdout.trimEnd().split('\n')).toEqual([
-      'SOURCE      NAME        STATUS   URL                                              NOTES',
-      'test-board  Test Board  enabled  https://example.com/board%E2%80%8D%E2%80%8C[31m',
+      'SOURCE      NAME        STATUS   URL                                                          NOTES',
+      'test-board  Test Board  enabled  https://example.com/board%E2%80%8D%E2%80%8C%1B[31m%EF%BF%BD',
     ]);
   });
 });

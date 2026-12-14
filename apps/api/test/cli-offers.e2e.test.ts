@@ -289,7 +289,7 @@ describe('yajob list and yajob export (end to end)', () => {
       const lines = stdout.trimEnd().split('\n');
       expect(lines).toEqual([
         `TITLE                                     COMPANY       SOURCE    WORK MODE  FOUND       URL`,
-        `[31mInjected Title Line Next Para End[0m  2JBad Co Inc  getonbrd  remote     ${formatLocalDate(seenEsc)}  https://www.getonbrd.com/jobs/esc%E2%80%8D%E2%80%8C]8;;https://evil.test`,
+        `[31mInjected Title Line Next Para End[0m  2JBad Co Inc  getonbrd  remote     ${formatLocalDate(seenEsc)}  https://www.getonbrd.com/jobs/esc%E2%80%8D%E2%80%8C%1B]8;;https://evil.test%07%E2%80%AE%E2%81%A6`,
         `Práctica                                  NormCo        getonbrd  remote     ${formatLocalDate(seenNfd)}  https://www.getonbrd.com/jobs/nf%E2%80%8Dd%E2%80%8C`,
         `中文 ${persian} ${hindi}                        ${family} FamCo ❤\uFE0F   getonbrd  remote     ${formatLocalDate(seenUnicode)}  https://www.getonbrd.com/jobs/unicode`,
       ]);

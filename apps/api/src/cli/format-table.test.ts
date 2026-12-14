@@ -53,6 +53,18 @@ describe('sanitizeTerminalCell', () => {
     expect(sanitizeTerminalCell('Wide\u3000Space\u00A0\u00A0NBSP')).toBe('Wide Space NBSP');
   });
 
+  it('collapses whitespace runs separated by ZWJ or ZWNJ into a single space', () => {
+    expect(sanitizeTerminalCell('Acme \u200D Inc')).toBe('Acme Inc');
+    expect(sanitizeTerminalCell('Acme \u200C Inc')).toBe('Acme Inc');
+    expect(sanitizeTerminalCell('Acme \u200D\u200C  \u200D Inc')).toBe('Acme Inc');
+  });
+
+  it('maps blank non-whitespace filler characters to spaces before collapsing whitespace', () => {
+    expect(sanitizeTerminalCell('A\u115FB\u1160C\u3164D\uFFA0E\u2800F')).toBe('A B C D E F');
+    expect(sanitizeTerminalCell('\u2800 Foo\u3164\u2800Bar \uFFA0')).toBe('Foo Bar');
+    expect(sanitizeTerminalCell('Acme\u3164\u200D\u2800Inc')).toBe('Acme Inc');
+  });
+
   it('strips lone surrogates while preserving valid surrogate pairs', () => {
     const family = '👨\u200D👩\u200D👧';
     expect(sanitizeTerminalCell('A\uD83DB\uDC68C')).toBe('ABC');
@@ -71,12 +83,17 @@ describe('sanitizeTerminalUrl', () => {
     );
   });
 
-  it('strips controls, format characters, and lone surrogates, collapses whitespace, and percent-encodes joiners', () => {
+  it('percent-encodes controls, format characters, whitespace, and blank fillers, and replaces lone surrogates with %EF%BF%BD', () => {
     expect(
       sanitizeTerminalUrl(
-        '  https://example.com/jobs/\u001b]8;;https://evil.test\u0007\u202e\u00ad\uD800\u200c \va\u2028\u200b b  ',
+        'https://example.com/jobs/\u001b]8;;https://evil.test\u0007\u202e\u00ad\u2060\uD800\u200c \va\u2028\u200b\u2800 b',
       ),
-    ).toBe('https://example.com/jobs/]8;;https://evil.test%E2%80%8C a b');
+    ).toBe(
+      'https://example.com/jobs/%1B]8;;https://evil.test%07%E2%80%AE%C2%AD%E2%81%A0%EF%BF%BD%E2%80%8C%20%0Ba%E2%80%A8%E2%80%8B%E2%A0%80%20b',
+    );
+    expect(sanitizeTerminalUrl('  https://example.com/a\uDFFFb  ')).toBe(
+      '%20%20https://example.com/a%EF%BF%BDb%20%20',
+    );
   });
 
   it('keeps clean URLs intact', () => {

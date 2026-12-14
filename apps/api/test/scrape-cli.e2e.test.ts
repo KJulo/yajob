@@ -126,12 +126,11 @@ describe('yajob scrape', () => {
     );
     expect((await db.prisma.jobOffer.findFirstOrThrow()).unpublishedAt).not.toBeNull();
     expect(await db.prisma.jobOfferMatch.count()).toBe(0);
-    const runs = await db.prisma.scrapeRun.findMany({
-      orderBy: [{ startedAt: 'asc' }, { id: 'asc' }],
+    expect(await db.prisma.scrapeRun.count()).toBe(2);
+    const secondRun = await db.prisma.scrapeRun.findFirstOrThrow({
+      where: { id: { not: firstRun.id } },
     });
-    expect(runs).toHaveLength(2);
-    expect(runs[0]?.id).toBe(firstRun.id);
-    expect(runs[1]).toMatchObject({ status: 'succeeded', errorMessage: null, gone: 0 });
+    expect(secondRun).toMatchObject({ status: 'succeeded', errorMessage: null, gone: 0 });
   });
   it('applies stored detail when --no-details skips requests', async () => {
     const savedProfile = await profile();
