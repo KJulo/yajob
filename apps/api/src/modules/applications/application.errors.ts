@@ -22,24 +22,6 @@ export class InvalidStatusTransitionError extends Error {
 }
 
 /**
- * The application's status changed between reading it and updating it (another process moved it).
- * Nothing was written; `current` is the status found on the re-read.
- */
-export class ApplicationStatusConflictError extends Error {
-  override readonly name = 'ApplicationStatusConflictError';
-
-  constructor(
-    readonly applicationId: string,
-    readonly expected: ApplicationStatus,
-    readonly current: ApplicationStatus,
-  ) {
-    super(
-      `Application "${applicationId}" changed from "${expected}" to "${current}" in the meantime; nothing was written.`,
-    );
-  }
-}
-
-/**
  * The job offer link is refused: the application is already linked to an offer (`already-linked`),
  * or the offer belongs to another application (`offer-taken`).
  */

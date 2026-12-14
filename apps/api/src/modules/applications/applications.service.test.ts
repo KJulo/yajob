@@ -5,7 +5,6 @@ import { ApplicationStatus, type PrismaService } from '../../database/index.js';
 import {
   ApplicationJobOfferConflictError,
   ApplicationNotFoundError,
-  ApplicationStatusConflictError,
   InvalidApplicationInputError,
   InvalidStatusTransitionError,
   JobOfferNotFoundError,
@@ -215,51 +214,30 @@ describe('ApplicationsService', () => {
       expect((await applications.get(id)).status).toBe('saved');
     });
 
-    it('does not apply a change validated against a stale status', async () => {
+    it('validates against the status another process committed', async () => {
       const { id } = await applications.create({ url: 'https://example.com/a' });
-      const stale = await db.prisma.application.findUniqueOrThrow({ where: { id } });
-      // Another process withdraws the application right after this one read it as `saved`.
-      vi.spyOn(db.prisma.application, 'findUnique').mockImplementationOnce((async () => {
-        await db.prisma.application.update({ where: { id }, data: { status: 'withdrawn' } });
-        return stale;
-      }) as never);
+      // Another writer (outside the service) withdraws it first.
+      await db.prisma.application.update({ where: { id }, data: { status: 'withdrawn' } });
 
       const attempt = applications.changeStatus(id, 'applied');
-      await expect(attempt).rejects.toBeInstanceOf(ApplicationStatusConflictError);
-      await expect(attempt).rejects.toMatchObject({ expected: 'saved', current: 'withdrawn' });
-
+      await expect(attempt).rejects.toBeInstanceOf(InvalidStatusTransitionError);
+      await expect(attempt).rejects.toMatchObject({ from: 'withdrawn', to: 'applied' });
       const stored = await db.prisma.application.findUniqueOrThrow({ where: { id } });
       expect(stored).toMatchObject({ status: 'withdrawn', appliedAt: null });
       expect(await db.prisma.applicationEvent.count({ where: { applicationId: id } })).toBe(1);
     });
 
-    it('reports a not found application deleted after the read', async () => {
-      const { id } = await applications.create({ url: 'https://example.com/a' });
-      const stale = await db.prisma.application.findUniqueOrThrow({ where: { id } });
-      vi.spyOn(db.prisma.application, 'findUnique').mockImplementationOnce((async () => {
-        await db.prisma.application.delete({ where: { id } });
-        return stale;
-      }) as never);
-
-      await expect(applications.changeStatus(id, 'applied')).rejects.toBeInstanceOf(
-        ApplicationNotFoundError,
-      );
-    });
-
-    it('lets only one of two concurrent changes from the same status through', async () => {
+    it('validates each of two concurrent changes against the status the other committed', async () => {
       const { id } = await applications.create({ url: 'https://example.com/a' });
 
       const results = await Promise.allSettled([
         applications.changeStatus(id, 'applied'),
-        applications.changeStatus(id, 'withdrawn'),
+        applications.changeStatus(id, 'applied'),
       ]);
 
       expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
       const [rejected] = results.filter((result) => result.status === 'rejected');
-      expect(
-        rejected?.reason instanceof ApplicationStatusConflictError ||
-          rejected?.reason instanceof InvalidStatusTransitionError,
-      ).toBe(true);
+      expect(rejected?.reason).toBeInstanceOf(InvalidStatusTransitionError);
       const { status, events } = await applications.get(id);
       expect(events.filter((event) => event.type === 'status_changed')).toHaveLength(1);
       expect(replayStatus(events)).toBe(status);
@@ -436,7 +414,34 @@ describe('ApplicationsService', () => {
       const { id } = await applications.create({ url: 'https://example.com/a', note: 'first' });
       const events = await applications.history(id);
       expect(events[0]?.createdAt).toEqual(events[1]?.createdAt);
-      expect(events.map((event) => event.id)).toEqual(events.map((event) => event.id).sort());
+      expect(events.map((event) => event.type)).toEqual(['created', 'note']);
+    });
+  });
+
+  describe('write-first transactions', () => {
+    it('stores event timestamps that never decrease in commit order', async () => {
+      await seedOffer('offer-1');
+      const { id } = await applications.create({ url: 'https://example.com/a' });
+      // Started together, so their transactions queue for the write lock.
+      await Promise.allSettled([
+        applications.changeStatus(id, 'applied'),
+        applications.addNote(id, 'one'),
+        applications.linkJobOffer(id, { jobOfferId: 'offer-1' }),
+        applications.addNote(id, 'two'),
+        applications.changeStatus(id, 'interviewing'),
+        applications.addContact(id, { name: 'Ana' }),
+        applications.addNote(id, 'three'),
+      ]);
+
+      // SQLite assigns rowids in insertion order, which is commit order here.
+      const rows = await db.prisma.$queryRaw<{ createdAt: number | string | Date }[]>`
+        SELECT "createdAt" FROM "ApplicationEvent" WHERE "applicationId" = ${id} ORDER BY rowid`;
+      const times = rows.map((row) => new Date(row.createdAt).getTime());
+      expect(times).toHaveLength(7);
+      expect(times).toEqual([...times].sort((x, y) => x - y));
+      const stored = await applications.get(id);
+      expect(stored.updatedAt.getTime()).toBeGreaterThanOrEqual(times.at(-1) ?? 0);
+      expect(replayStatus(stored.events)).toBe(stored.status);
     });
   });
 

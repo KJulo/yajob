@@ -239,8 +239,9 @@ model ScrapeRun {
 /// A job the user saved or applied to. Created from a stored `JobOffer` or from a bare URL.
 model Application {
   id         String    @id @default(cuid())
-  /// The posting this application is for. Set once (at creation or by a later link) and never
-  /// changed; `null` for a bare-URL application or when the posting row was deleted.
+  /// The posting this application is for, `null` for a bare-URL application. Set at creation or
+  /// by a later link (`null` → id) and never moved to another offer. Deleting the posting row sets
+  /// it back to `null` (SetNull), after which the application can be linked again.
   jobOfferId String?   @unique
   jobOffer   JobOffer? @relation(fields: [jobOfferId], references: [id], onDelete: SetNull)
 

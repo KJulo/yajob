@@ -189,10 +189,14 @@ final: a company reopening the process, or the user applying again, is a new app
 application starts as `saved` or `applied`. `appliedAt` is set the first time the application
 enters `applied` (at creation or by a move) and never changes afterwards.
 
-A status change updates the row only while it still has the status that was validated
-(`updateMany` with `where: { id, status: from }`). When another process changed it in between,
-nothing is written and the caller gets the status found on a re-read, so a concurrent change can
-never skip validation.
+A status change reads and validates the status inside the transaction that writes it, after taking
+the write lock, so a concurrent change can never skip validation: the second change is checked
+against the status the first one committed.
+
+**Write-first transactions.** Every transaction that reads an application before writing starts
+with a write on that row, so SQLite takes the write lock first (waiting on the busy timeout while a
+scrape writes, instead of failing a read-to-write lock upgrade with `SQLITE_BUSY`), and the
+timestamps it stores, taken after that write, follow commit order.
 
 **Events are the source of truth for history.** Every change writes an `ApplicationEvent` in the
 same transaction: `created` (with `toStatus`, the initial status), `status_changed` (`fromStatus`,

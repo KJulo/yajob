@@ -12,7 +12,6 @@ import {
 import {
   ApplicationJobOfferConflictError,
   ApplicationNotFoundError,
-  ApplicationStatusConflictError,
   InvalidApplicationInputError,
   InvalidStatusTransitionError,
   JobOfferNotFoundError,
@@ -97,6 +96,36 @@ function isKnownError(error: unknown, code: string): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === code;
 }
 
+/** The columns a unique constraint violation names, from Prisma's `target` or the driver adapter. */
+function uniqueFields(error: Prisma.PrismaClientKnownRequestError): string[] {
+  const meta = error.meta as
+    | {
+        target?: unknown;
+        driverAdapterError?: { cause?: { constraint?: { fields?: unknown } } };
+      }
+    | undefined;
+  const fields = meta?.target ?? meta?.driverAdapterError?.cause?.constraint?.fields;
+  if (typeof fields === 'string') return [fields];
+  return Array.isArray(fields) ? fields.filter((f): f is string => typeof f === 'string') : [];
+}
+
+/**
+ * Maps the database errors of an `Application` write that sets `jobOfferId`: the unique index on
+ * it (`offer-taken`) and its foreign key, the only one on `Application` (`JobOfferNotFoundError`).
+ * Anything else is returned unchanged.
+ */
+function jobOfferError(error: unknown, jobOfferId: string): unknown {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return error;
+  if (error.code === 'P2002' && uniqueFields(error).includes('jobOfferId')) {
+    return new ApplicationJobOfferConflictError('offer-taken', jobOfferId);
+  }
+  const model = (error.meta as { modelName?: unknown } | undefined)?.modelName;
+  if (error.code === 'P2003' && model === 'Application') {
+    return new JobOfferNotFoundError(jobOfferId);
+  }
+  return error;
+}
+
 /**
  * Replays an application's events (in chronological order) into its status: the `created` event's
  * `toStatus`, then each `status_changed` event's `toStatus`. `null` when there is no `created` event.
@@ -145,9 +174,11 @@ export class ApplicationsService {
       input.note === undefined || input.note === null ? null : requireText('note', input.note);
     const now = new Date();
 
-    try {
-      return await this.prisma.$transaction(async (tx) => {
-        const application = await tx.application.create({
+    // An insert is a write from the first statement, so `create` follows the write-first rule.
+    return this.prisma.$transaction(async (tx) => {
+      let application: Application;
+      try {
+        application = await tx.application.create({
           data: {
             url,
             jobOfferId,
@@ -161,36 +192,35 @@ export class ApplicationsService {
             updatedAt: now,
           },
         });
+      } catch (error) {
+        throw jobOfferId === null ? error : jobOfferError(error, jobOfferId);
+      }
+      await tx.applicationEvent.create({
+        data: {
+          applicationId: application.id,
+          type: ApplicationEventType.created,
+          toStatus: status,
+          createdAt: now,
+        },
+      });
+      if (note !== null) {
         await tx.applicationEvent.create({
           data: {
             applicationId: application.id,
-            type: ApplicationEventType.created,
-            toStatus: status,
+            type: ApplicationEventType.note,
+            note,
             createdAt: now,
           },
         });
-        if (note !== null) {
-          await tx.applicationEvent.create({
-            data: {
-              applicationId: application.id,
-              type: ApplicationEventType.note,
-              note,
-              createdAt: now,
-            },
-          });
-        }
-        return application;
-      });
-    } catch (error) {
-      if (jobOfferId !== null) throw this.jobOfferError(error, jobOfferId);
-      throw error;
-    }
+      }
+      return application;
+    });
   }
 
   /**
    * Moves an application to `to` and records a `status_changed` event (with `note`, when given).
-   * The update only applies while the status is still the one validated, so a concurrent change
-   * cannot skip validation: it surfaces as `ApplicationStatusConflictError` instead.
+   * The status is read and validated under the write lock, so a concurrent change cannot skip
+   * validation.
    */
   async changeStatus(
     id: string,
@@ -201,15 +231,13 @@ export class ApplicationsService {
       options.note === undefined || options.note === null
         ? null
         : requireText('note', options.note);
-    const current = await this.prisma.application.findUnique({ where: { id } });
-    if (current === null) throw new ApplicationNotFoundError(id);
-    const from = current.status;
-    if (!canTransition(from, to)) throw new InvalidStatusTransitionError(from, to);
-
-    const now = new Date();
-    const updated = await this.prisma.$transaction(async (tx) => {
-      const { count } = await tx.application.updateMany({
-        where: { id, status: from },
+    return this.prisma.$transaction(async (tx) => {
+      const current = await this.lock(tx, id);
+      const from = current.status;
+      if (!canTransition(from, to)) throw new InvalidStatusTransitionError(from, to);
+      const now = new Date();
+      const updated = await tx.application.update({
+        where: { id },
         data: {
           status: to,
           updatedAt: now,
@@ -219,7 +247,6 @@ export class ApplicationsService {
             : {}),
         },
       });
-      if (count === 0) return null;
       await tx.applicationEvent.create({
         data: {
           applicationId: id,
@@ -230,21 +257,17 @@ export class ApplicationsService {
           createdAt: now,
         },
       });
-      return tx.application.findUniqueOrThrow({ where: { id } });
+      return updated;
     });
-    if (updated !== null) return updated;
-
-    const reread = await this.prisma.application.findUnique({ where: { id } });
-    if (reread === null) throw new ApplicationNotFoundError(id);
-    throw new ApplicationStatusConflictError(id, from, reread.status);
   }
 
   /** Records a `note` event. */
   async addNote(id: string, text: string): Promise<ApplicationEvent> {
     const note = requireText('note', text);
-    const now = new Date();
     return this.prisma.$transaction(async (tx) => {
-      await this.touch(tx, id, now);
+      await this.lock(tx, id);
+      const now = new Date();
+      await tx.application.update({ where: { id }, data: { updatedAt: now } });
       return tx.applicationEvent.create({
         data: { applicationId: id, type: ApplicationEventType.note, note, createdAt: now },
       });
@@ -258,16 +281,16 @@ export class ApplicationsService {
    */
   async linkJobOffer(id: string, input: LinkJobOfferInput): Promise<Application> {
     const jobOfferId = requireText('job offer id', input.jobOfferId);
-    const now = new Date();
-    try {
-      return await this.prisma.$transaction(async (tx) => {
-        const current = await tx.application.findUnique({ where: { id } });
-        if (current === null) throw new ApplicationNotFoundError(id);
-        if (current.jobOfferId !== null) {
-          throw new ApplicationJobOfferConflictError('already-linked', jobOfferId, id);
-        }
-        const { count } = await tx.application.updateMany({
-          where: { id, jobOfferId: null },
+    return this.prisma.$transaction(async (tx) => {
+      const current = await this.lock(tx, id);
+      if (current.jobOfferId !== null) {
+        throw new ApplicationJobOfferConflictError('already-linked', jobOfferId, id);
+      }
+      const now = new Date();
+      let updated: Application;
+      try {
+        updated = await tx.application.update({
+          where: { id },
           data: {
             jobOfferId,
             title: current.title ?? optionalText(input.title),
@@ -276,33 +299,28 @@ export class ApplicationsService {
             updatedAt: now,
           },
         });
-        if (count === 0) {
-          // Linked (or deleted) by another process between the read and the update.
-          const reread = await tx.application.findUnique({ where: { id } });
-          if (reread === null) throw new ApplicationNotFoundError(id);
-          throw new ApplicationJobOfferConflictError('already-linked', jobOfferId, id);
-        }
-        await tx.applicationEvent.create({
-          data: {
-            applicationId: id,
-            type: ApplicationEventType.job_offer_linked,
-            jobOfferId,
-            createdAt: now,
-          },
-        });
-        return tx.application.findUniqueOrThrow({ where: { id } });
+      } catch (error) {
+        throw jobOfferError(error, jobOfferId);
+      }
+      await tx.applicationEvent.create({
+        data: {
+          applicationId: id,
+          type: ApplicationEventType.job_offer_linked,
+          jobOfferId,
+          createdAt: now,
+        },
       });
-    } catch (error) {
-      throw this.jobOfferError(error, jobOfferId);
-    }
+      return updated;
+    });
   }
 
   /** Adds a contact to an application. Counts as activity: it bumps `updatedAt`. */
   async addContact(id: string, input: AddContactInput): Promise<Contact> {
     const name = requireText('contact name', input.name);
-    const now = new Date();
     return this.prisma.$transaction(async (tx) => {
-      await this.touch(tx, id, now);
+      await this.lock(tx, id);
+      const now = new Date();
+      await tx.application.update({ where: { id }, data: { updatedAt: now } });
       return tx.contact.create({
         data: {
           applicationId: id,
@@ -349,18 +367,19 @@ export class ApplicationsService {
     });
   }
 
-  /** Bumps `updatedAt`, failing with `ApplicationNotFoundError` when the application is missing. */
-  private async touch(tx: Prisma.TransactionClient, id: string, now: Date): Promise<void> {
-    const { count } = await tx.application.updateMany({ where: { id }, data: { updatedAt: now } });
-    if (count === 0) throw new ApplicationNotFoundError(id);
-  }
-
-  /** Maps the database errors of a write that sets `jobOfferId` to this module's errors. */
-  private jobOfferError(error: unknown, jobOfferId: string): unknown {
-    if (isKnownError(error, 'P2002')) {
-      return new ApplicationJobOfferConflictError('offer-taken', jobOfferId);
+  /**
+   * Write-first rule: the first statement of a transaction that reads before writing is this
+   * write on the application row. SQLite then takes the write lock up front, so a concurrent
+   * writer (a scrape) makes it wait on the busy timeout instead of failing a read-to-write lock
+   * upgrade with SQLITE_BUSY, and `now`, taken after it, follows commit order. Returns the row as
+   * seen under the lock.
+   */
+  private async lock(tx: Prisma.TransactionClient, id: string): Promise<Application> {
+    try {
+      return await tx.application.update({ where: { id }, data: { updatedAt: new Date() } });
+    } catch (error) {
+      if (isKnownError(error, 'P2025')) throw new ApplicationNotFoundError(id);
+      throw error;
     }
-    if (isKnownError(error, 'P2003')) return new JobOfferNotFoundError(jobOfferId);
-    return error;
   }
 }
