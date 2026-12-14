@@ -111,7 +111,9 @@ function trailingZeroWidthEdgeStart(chars: readonly string[]): number {
 
 /**
  * Escapes one code point in `escapeTerminalText`'s format (`\uxxxx` in lowercase hex for BMP code
- * points, `\u{xxxxx}` above the BMP) so the list column matches `profile show`/`remove`.
+ * points, `\u{xxxxx}` above the BMP), the same format used by `profile show`/`remove`. List-only
+ * escapes of ZWJ, ZWNJ, and variation selectors are for display and cannot be typed back into
+ * `profile show` as the original name.
  */
 function escapeProfileNameChar(char: string): string {
   const code = char.codePointAt(0) ?? 0;
@@ -153,8 +155,11 @@ export function sanitizeTerminalCell(text: string): string {
  * unsafe characters in those tails are dropped. Then unsafe controls and format characters are
  * stripped as in `sanitizeTerminalCell`, and the text is normalized to NFC. Finally, leading
  * zero-width characters, trailing standalone ZWJ/ZWNJ runs, joiners adjacent to printable ASCII,
- * and variation selectors after printable ASCII are escaped, except selectors in keycap sequences.
- * Combining marks and selectors after non-ASCII visible characters remain intact. Nothing is
+ * and variation selectors after printable ASCII are escaped, except selectors in keycap sequences;
+ * any following zero-width run is also escaped. These joiner and selector escapes are display-only
+ * and cannot be typed back into `profile show` as the original name, though their escape format is
+ * the same as `profile show`/`remove`. Combining marks and selectors after non-ASCII visible
+ * characters remain intact unless they follow an escaped code point. Nothing is
  * trimmed, U+0020 is never collapsed, and the output is printable text that
  * `displayWidth` measures correctly. Backslashes are not escaped, so escapes already applied
  * upstream by `escapeTerminalText` pass through unchanged; a literally typed `\u00a0` therefore
@@ -171,6 +176,7 @@ function sanitizeTerminalCellPreservingWhitespace(text: string): string {
   let start = 0;
   while (start < chars.length && isZeroWidthCodePoint(chars[start] ?? '')) start += 1;
   const end = Math.max(start, trailingZeroWidthEdgeStart(chars));
+  let escapingZeroWidthRun = false;
   return chars
     .map((char, index) => {
       const previous = chars[index - 1] ?? '';
@@ -181,8 +187,10 @@ function sanitizeTerminalCellPreservingWhitespace(text: string): string {
       const escape =
         index < start ||
         index >= end ||
+        (escapingZeroWidthRun && isZeroWidthCodePoint(char)) ||
         (joiner && (PRINTABLE_ASCII.test(previous) || PRINTABLE_ASCII.test(next))) ||
         (VARIATION_SELECTOR.test(char) && PRINTABLE_ASCII.test(previous) && !keycap);
+      escapingZeroWidthRun = escape;
       return escape ? escapeProfileNameChar(char) : char;
     })
     .join('');

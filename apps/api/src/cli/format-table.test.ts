@@ -319,6 +319,16 @@ describe('formatTable', () => {
     expect(new Set(rows).size).toBe(names.length);
   });
 
+  it('escapes zero-width runs following a final-pass escape while preserving keycaps', () => {
+    const names = ['Ac\u200D\u0301me', 'A\uFE0F\uFE0E', 'A\uFE0F\u20E3', '1\uFE0F\u20E3'];
+    expect(
+      formatTable(
+        names.map((name) => [name]),
+        { preserveWhitespaceColumns: [0] },
+      ),
+    ).toEqual(['Ac\\u200d\\u0301me', 'A\\ufe0f\\ufe0e', 'A\\ufe0f\\u20e3', '1\uFE0F\u20E3']);
+  });
+
   it('preserves keycaps, emoji and script shaping, non-ASCII selectors, and ASCII combining marks', () => {
     const names = [
       '1\uFE0F\u20E3',
