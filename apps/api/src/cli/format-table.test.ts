@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatTable, sanitizeTerminalCell } from './format-table.js';
+import { formatTable, sanitizeTerminalCell, sanitizeTerminalUrl } from './format-table.js';
 
 describe('sanitizeTerminalCell', () => {
   it('keeps family emoji ZWJ sequences and variation selectors intact', () => {
@@ -45,6 +45,98 @@ describe('sanitizeTerminalCell', () => {
 
   it('normalizes NFD accents to NFC and trims surrounding whitespace', () => {
     expect(sanitizeTerminalCell('  Pra\u0301ctica  ')).toBe('Práctica');
+  });
+
+  it('collapses whitespace runs after stripping controls so cells cannot mimic a column break', () => {
+    expect(sanitizeTerminalCell('Foo  Bar   Baz')).toBe('Foo Bar Baz');
+    expect(sanitizeTerminalCell('Foo \u001b Bar \u200b Baz \n Qux')).toBe('Foo Bar Baz Qux');
+    expect(sanitizeTerminalCell('Wide\u3000Space\u00A0\u00A0NBSP')).toBe('Wide Space NBSP');
+  });
+
+  it('collapses whitespace runs separated by zero-width code points into a single space', () => {
+    expect(sanitizeTerminalCell('Acme \u200D Inc')).toBe('Acme Inc');
+    expect(sanitizeTerminalCell('Acme \u200C Inc')).toBe('Acme Inc');
+    expect(sanitizeTerminalCell('Acme \u200D\u200C  \u200D Inc')).toBe('Acme Inc');
+    expect(sanitizeTerminalCell('Acme \u034F Inc')).toBe('Acme Inc');
+    expect(sanitizeTerminalCell('Acme \uFE0F Inc')).toBe('Acme Inc');
+  });
+
+  it('strips leading and trailing zero-width edge sequences before trimming without dropping final marks on visible chars', () => {
+    expect(sanitizeTerminalCell('\u200D  Acme')).toBe('Acme');
+    expect(sanitizeTerminalCell('\u034F  Acme  \u200D')).toBe('Acme');
+    expect(sanitizeTerminalCell('Acme  \u034F')).toBe('Acme');
+    expect(sanitizeTerminalCell('Acme\u200D')).toBe('Acme');
+    expect(sanitizeTerminalCell('🚀 Labs x\u0301')).toBe('🚀 Labs x\u0301');
+    expect(sanitizeTerminalCell('FamCo ❤\uFE0F')).toBe('FamCo ❤\uFE0F');
+  });
+
+  it('maps blank non-whitespace filler characters to spaces before collapsing whitespace', () => {
+    expect(sanitizeTerminalCell('A\u115FB\u1160C\u3164D\uFFA0E\u2800F')).toBe('A B C D E F');
+    expect(sanitizeTerminalCell('\u2800 Foo\u3164\u2800Bar \uFFA0')).toBe('Foo Bar');
+    expect(sanitizeTerminalCell('Acme\u3164\u200D\u2800Inc')).toBe('Acme Inc');
+  });
+
+  it('strips lone surrogates while preserving valid surrogate pairs', () => {
+    const family = '👨\u200D👩\u200D👧';
+    expect(sanitizeTerminalCell('A\uD83DB\uDC68C')).toBe('ABC');
+    expect(sanitizeTerminalCell('A\uDC68\uD83DB')).toBe('AB');
+    expect(sanitizeTerminalCell(`🚀\uD800 \uDFFF ${family}`)).toBe(`🚀 ${family}`);
+  });
+
+  it('sanitizes long runs of joiners and combining marks in linear time', () => {
+    const manyJoiners = `a${'\u200D'.repeat(50_000)}b`;
+    const manyInterleaved = `a${'\u200C\u0301'.repeat(50_000)}b`;
+    const spacedJoiners = `a ${'\u200D'.repeat(50_000)} b`;
+    const edgeJoiners = `${'\u200D'.repeat(50_000)}  a  ${'\u200D'.repeat(50_000)}`;
+
+    const startedAt = performance.now();
+    expect(sanitizeTerminalCell(manyJoiners)).toBe(manyJoiners);
+    expect(sanitizeTerminalCell(manyInterleaved)).toBe(manyInterleaved);
+    expect(sanitizeTerminalCell(spacedJoiners)).toBe('a b');
+    expect(sanitizeTerminalCell(edgeJoiners)).toBe('a');
+    expect(performance.now() - startedAt).toBeLessThan(500);
+  });
+});
+
+describe('sanitizeTerminalUrl', () => {
+  it('percent-encodes ZWJ, ZWNJ, and all other non-ASCII code points to standard URI form', () => {
+    expect(sanitizeTerminalUrl('https://example.com/jobs/eng\u200Dineer\u200C-role')).toBe(
+      'https://example.com/jobs/eng%E2%80%8Dineer%E2%80%8C-role',
+    );
+    expect(sanitizeTerminalUrl('https://example.com/👨\u200D👩\u200D👧')).toBe(
+      'https://example.com/%F0%9F%91%A8%E2%80%8D%F0%9F%91%A9%E2%80%8D%F0%9F%91%A7',
+    );
+  });
+
+  it('percent-encodes accented paths without NFC-normalizing so NFD stays distinct from NFC', () => {
+    const nfc = sanitizeTerminalUrl('https://example.com/jobs/pr\u00E1ctica');
+    const nfd = sanitizeTerminalUrl('https://example.com/jobs/pra\u0301ctica');
+    expect(nfc).toBe('https://example.com/jobs/pr%C3%A1ctica');
+    expect(nfd).toBe('https://example.com/jobs/pra%CC%81ctica');
+    expect(nfd).not.toBe(nfc);
+    expect(formatTable([['URL'], [nfd]])).toEqual(['URL', nfd]);
+  });
+
+  it('percent-encodes ASCII controls, spaces, and non-ASCII characters, replaces lone surrogates with %EF%BF%BD, and keeps literal %', () => {
+    expect(
+      sanitizeTerminalUrl(
+        'https://example.com/jobs/\u001b]8;;https://evil.test\u0007\u202e\u00ad\u2060\uD800\u200c \va\u2028\u200b\u2800 b',
+      ),
+    ).toBe(
+      'https://example.com/jobs/%1B]8;;https://evil.test%07%E2%80%AE%C2%AD%E2%81%A0%EF%BF%BD%E2%80%8C%20%0Ba%E2%80%A8%E2%80%8B%E2%A0%80%20b',
+    );
+    expect(sanitizeTerminalUrl('  https://example.com/a\uDFFFb  ')).toBe(
+      '%20%20https://example.com/a%EF%BF%BDb%20%20',
+    );
+    expect(sanitizeTerminalUrl('https://example.com/jobs/a%20b?q=100%25#top')).toBe(
+      'https://example.com/jobs/a%20b?q=100%25#top',
+    );
+  });
+
+  it('keeps clean ASCII URLs intact', () => {
+    expect(sanitizeTerminalUrl('https://www.getonbrd.com/jobs/practica-frontend?page=1#top')).toBe(
+      'https://www.getonbrd.com/jobs/practica-frontend?page=1#top',
+    );
   });
 });
 
@@ -91,19 +183,19 @@ describe('formatTable', () => {
     ]);
   });
 
-  it('sanitizes controls, soft hyphens, TABs and Unicode line breaks in every cell before measuring', () => {
+  it('sanitizes controls, soft hyphens, lone surrogates, whitespace runs, TABs and Unicode line breaks in every cell before measuring', () => {
     expect(
       formatTable([
         ['NAME', 'INCLUDE', 'LOCATION'],
         ['Soft\u00ADHyphen', 'foo\tbar', 'A\vB\fC\u0085D'],
         ['\u001b[31mRed\u202E', 'line1\u2028line2', 'para1\u2029para2'],
-        ['Plain', 'short', 'ok'],
+        ['Lone\uD800Surr\uDFFF', 'a  b \u001b c', 'ok'],
       ]),
     ).toEqual([
       'NAME        INCLUDE      LOCATION',
       'SoftHyphen  foo bar      A B C D',
       '[31mRed     line1 line2  para1 para2',
-      'Plain       short        ok',
+      'LoneSurr    a b c        ok',
     ]);
   });
 });

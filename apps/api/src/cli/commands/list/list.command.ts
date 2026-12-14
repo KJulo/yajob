@@ -2,7 +2,7 @@ import { Command, CommandRunner, Help, Option } from 'nest-commander';
 
 import { JobOfferQueryService, JobProviderRegistry } from '../../../modules/discovery/index.js';
 import { CliOutput } from '../../cli-output.js';
-import { formatTable, sanitizeTerminalCell } from '../../format-table.js';
+import { formatTable, sanitizeTerminalUrl } from '../../format-table.js';
 import {
   collectOption,
   OFFER_FILTER_HELP_FOOTER,
@@ -11,16 +11,6 @@ import {
 } from '../offer-filter-options.js';
 
 const DEFAULT_LIST_LIMIT = 50;
-
-const JOINER_CHARS = /[\u200C\u200D]/g;
-
-/**
- * Sanitizes a URL for terminal display by also stripping ZWJ (`U+200D`) and ZWNJ (`U+200C`),
- * which are invisible in links and would make the printed URL differ from what is opened.
- */
-export function sanitizeTerminalUrl(url: string): string {
-  return sanitizeTerminalCell(url.replace(JOINER_CHARS, ''));
-}
 
 function formatLocalDate(date: Date): string {
   const year = date.getFullYear().toString().padStart(4, '0');

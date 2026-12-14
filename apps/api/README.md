@@ -58,30 +58,31 @@ pnpm yajob scrape --profile Frontend --source linkedin,getonbrd --keywords "full
 With one saved profile it is selected automatically; with several, choose one with `--profile`.
 Without `--source`, all enabled sources run. See `yajob sources` and `ENABLED_JOB_SOURCES` to
 configure restricted sources. Overrides apply only to this run; exclude keywords stay in effect.
-Durations use minutes, hours, days or weeks, with a minimum of `24h`; durations that are not a
-whole number of days round up with a notice (for example `36h` becomes 2 days).
-Overriding keywords, location or work mode to values that differ from the profile stores offers but
-does not save matches to the profile and records the run with `searchProfileId: null` (so it does
-not count for `yajob list --new`); `--since` alone (or overrides matching the profile) keeps the
-profile id and still saves matches. For two-phase sources, each listing without cached detail that
-passes the location, age, work-mode and exclude-keyword filters costs a detail request, including
-postings stored earlier without detail. Include keywords are checked after detail fetching. Detail is cached using
-`detailFetchedAt`, and unpublished postings are rechecked at most every 24 hours. A rate limit or block stops detail
-requests for the rest of the run. Use `--no-details` to skip these requests; stored detail is still
-applied to filtering. Confirmed gone postings stay unpublished; after the cooldown they are skipped
-as unknown until detail can be rechecked, with a run note when rechecking is unavailable.
-`--with-details` remains accepted for compatibility but prints a deprecation warning. The summary
-reports counts per source and in total.
-`NEW` and `UPDATED` count every posting the run stored (including detailed postings rejected by the
-filters and newly gone ones), so they can exceed `MATCHED`. `DUPLICATES` counts matched postings of
-this run that duplicate another source's posting (hidden in views that hide duplicates), counted on
-every run that sees them. A failed source or no runs exits with code 1; interrupting a scrape once
-aborts gracefully and prints its summary. SIGINT exits with code 130 and SIGTERM with code 143
-(the conventional 128 plus signal number). A second interrupt attempts for up to one second to
-mark running rows owned by this process failed before exiting. A later scrape recovers running rows
-whose recorded local owner process no longer exists, and any running row older than 12 hours,
-including legacy rows without owner information. A long-running scrape that finishes after recovery
-can still record its final result.
+Durations use minutes, hours, days or weeks, with a minimum of `24h`; durations that are not a whole
+number of days round up with a notice (for example `36h` becomes 2 days). Overriding keywords,
+location or work mode to values that differ from the profile stores offers but does not save matches
+to the profile and records the run with `searchProfileId: null` (so it does not count for
+`yajob list --new`); `--since` alone (or overrides matching the profile) keeps the profile id and
+still saves matches. For two-phase sources, each listing without cached detail that passes the age,
+work-mode, exclude-keyword and (when the source does not filter location server-side) location
+filters costs a detail request, including postings stored earlier without detail, except unpublished
+postings still within their 24-hour cooldown (which cost no request). Include keywords are checked
+after detail fetching. Detail is cached using `detailFetchedAt`, and unpublished postings are
+rechecked at most every 24 hours. A rate limit or block stops detail requests for the rest of the
+run. Use `--no-details` to skip these requests; stored detail is still applied to filtering.
+Confirmed gone postings stay unpublished; after the cooldown they are skipped as unknown until
+detail can be rechecked, with a run note when rechecking is unavailable. `--with-details` remains
+accepted for compatibility but prints a deprecation warning. The summary reports counts per source
+and in total. `NEW` and `UPDATED` count every posting the run stored (including detailed postings
+rejected by the filters and newly gone ones), so they can exceed `MATCHED`. `DUPLICATES` counts
+matched postings of this run that duplicate another source's posting (hidden in views that hide
+duplicates), counted on every run that sees them. A failed source or no runs exits with code 1;
+interrupting a scrape once aborts gracefully and prints its summary. SIGINT exits with code 130 and
+SIGTERM with code 143 (the conventional 128 plus signal number). A second interrupt attempts for up
+to one second to mark running rows owned by this process failed before exiting. A later scrape
+recovers running rows whose recorded local owner process no longer exists, and any running row older
+than 12 hours, including legacy rows without owner information. A long-running scrape that finishes
+after recovery can still record its final result.
 
 `pnpm yajob` runs the compiled `dist/cli.js`, so rebuild after changing the code. The package also
 declares it as its `yajob` binary.

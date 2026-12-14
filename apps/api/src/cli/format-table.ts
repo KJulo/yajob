@@ -1,4 +1,4 @@
-import { displayWidth } from './display-width.js';
+import { displayWidth, isZeroWidthCodePoint } from './display-width.js';
 
 /**
  * Control and Unicode line-break whitespace that must become spaces in single-line table cells:
@@ -8,26 +8,105 @@ import { displayWidth } from './display-width.js';
 const LINE_BREAK_OR_TAB = /[\t\n\v\f\r\u0085\u2028\u2029]+/g;
 
 /**
- * C0/C1 control characters (`\p{Cc}`) and all Unicode format characters (`\p{Cf}`) except ZWJ
- * (`U+200D`) and ZWNJ (`U+200C`). This strips escape/control bytes, all bidi controls
- * (`U+061C`, `U+200E–U+200F`, `U+202A–U+202E`, `U+2066–U+2069`), soft hyphen (`U+00AD`, which
- * terminals draw as a visible hyphen in non-wrapping cells), tag characters and other invisible
- * format controls, while keeping ZWJ/ZWNJ and variation selectors (`\p{Mn}`) needed by emoji
- * sequences and scripts such as Persian and Hindi.
+ * Blank non-whitespace characters that render as empty cells and would bypass `\p{White_Space}`:
+ * Hangul fillers (`U+115F`, `U+1160`, `U+3164`, `U+FFA0`) and Braille Pattern Blank (`U+2800`).
  */
-const UNSAFE_TERMINAL_CHARS = /[[\p{Cc}\p{Cf}]--[\u200C\u200D]]/gv;
+const BLANK_FILLER_CHARS = /[\u115F\u1160\u2800\u3164\uFFA0]/g;
 
 /**
- * Collapses tabs and line breaks (CR/LF/VT/FF/NEL/LS/PS) into spaces, strips C0/C1 controls and
- * Unicode format characters except ZWJ (`U+200D`) and ZWNJ (`U+200C`), and normalizes to NFC so
- * untrusted text cannot inject escape sequences, spoof display order, or break column alignment.
+ * C0/C1 control characters (`\p{Cc}`), lone UTF-16 surrogates (`\p{Cs}`), and all Unicode format
+ * characters (`\p{Cf}`) except ZWJ (`U+200D`) and ZWNJ (`U+200C`). This strips escape/control
+ * bytes, unpaired surrogates, all bidi controls (`U+061C`, `U+200E–U+200F`, `U+202A–U+202E`,
+ * `U+2066–U+2069`), soft hyphen (`U+00AD`, which terminals draw as a visible hyphen in
+ * non-wrapping cells), tag characters and other invisible format controls, while keeping ZWJ/ZWNJ
+ * and variation selectors (`\p{Mn}`) needed by emoji sequences and scripts such as Persian and
+ * Hindi.
+ */
+const UNSAFE_TERMINAL_CHARS = /[[\p{Cc}\p{Cf}\p{Cs}]--[\u200C\u200D]]/gv;
+
+const SINGLE_WHITESPACE = /^\p{White_Space}$/u;
+
+/** Any code point outside printable non-space ASCII (`0x21`–`0x7E`). */
+const NON_PRINTABLE_ASCII_URL_CHAR = /[^\u0021-\u007E]/gu;
+
+const LONE_SURROGATE = /^\p{Cs}$/u;
+
+/**
+ * Linear-time pass over code points that collapses whitespace runs (including runs interleaved
+ * with code points `displayWidth` scores as zero-width) into a single ASCII space, strips leading
+ * whitespace/zero-width code points, and strips trailing whitespace (or standalone ZWJ/ZWNJ) along
+ * with any zero-width code points after it while keeping combining marks/variation selectors on a
+ * final visible character.
+ */
+function collapseWhitespaceAndTrimEdges(text: string): string {
+  const out: string[] = [];
+  let inWhitespace = false;
+  const pendingZeroWidth: string[] = [];
+
+  for (const char of text) {
+    if (SINGLE_WHITESPACE.test(char)) {
+      inWhitespace = true;
+      pendingZeroWidth.length = 0;
+      continue;
+    }
+    if (isZeroWidthCodePoint(char)) {
+      if (out.length === 0) continue;
+      if (inWhitespace) {
+        pendingZeroWidth.push(char);
+      } else {
+        out.push(char);
+      }
+      continue;
+    }
+    if (inWhitespace) {
+      if (out.length > 0) {
+        out.push(' ');
+        for (const zw of pendingZeroWidth) out.push(zw);
+      }
+      inWhitespace = false;
+      pendingZeroWidth.length = 0;
+    }
+    out.push(char);
+  }
+
+  let end = out.length;
+  for (let i = out.length - 1; i >= 0; i -= 1) {
+    const ch = out[i];
+    if (ch === undefined || !isZeroWidthCodePoint(ch)) break;
+    if (ch === '\u200C' || ch === '\u200D') end = i;
+  }
+  if (end < out.length) out.length = end;
+
+  return out.join('');
+}
+
+/**
+ * Turns tabs, line breaks (CR/LF/VT/FF/NEL/LS/PS), and blank filler characters into spaces, strips
+ * C0/C1 controls, lone surrogates (`\p{Cs}`), and Unicode format characters except ZWJ (`U+200D`)
+ * and ZWNJ (`U+200C`), collapses remaining whitespace runs (including runs interleaved with
+ * zero-width code points) into a single ASCII space, strips leading/trailing zero-width edge
+ * sequences and whitespace, and normalizes to NFC so untrusted text cannot inject escape
+ * sequences, spoof display order, or break column alignment.
  */
 export function sanitizeTerminalCell(text: string): string {
-  return text
+  const cleaned = text
     .replace(LINE_BREAK_OR_TAB, ' ')
-    .replace(UNSAFE_TERMINAL_CHARS, '')
-    .normalize('NFC')
-    .trim();
+    .replace(BLANK_FILLER_CHARS, ' ')
+    .replace(UNSAFE_TERMINAL_CHARS, '');
+  return collapseWhitespaceAndTrimEdges(cleaned).normalize('NFC');
+}
+
+/**
+ * Sanitizes a URL for terminal display by UTF-8 percent-encoding every non-ASCII code point plus
+ * ASCII controls and spaces (leaving printable non-space ASCII `0x21`–`0x7E`, including literal `%`,
+ * untouched) and replacing lone UTF-16 surrogates with `%EF%BF%BD`. Does not NFC-normalize so NFD
+ * URLs remain distinct from NFC URLs; the resulting pure-ASCII string is also a no-op under
+ * `formatTable`'s `sanitizeTerminalCell` pass.
+ */
+export function sanitizeTerminalUrl(url: string): string {
+  return url.replace(NON_PRINTABLE_ASCII_URL_CHAR, (char) =>
+    LONE_SURROGATE.test(char) ? '%EF%BF%BD' : encodeURIComponent(char),
+  );
 }
 
 /**

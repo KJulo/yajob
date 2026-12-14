@@ -173,7 +173,8 @@ allowing it to become published again while limiting repeat requests. Aborting `
 current run short (`partial`, or `failed` if nothing was found) and skips the remaining sources.
 
 The `inserted` and `updated` metrics count stored postings, including cached rejected and newly
-gone postings; `gone` counts postings confirmed or still known to be gone and is persisted on the run.
+gone postings; `gone` counts yielded listings confirmed or still known to be gone (within their
+24-hour cooldown) and is persisted on the run.
 
 Staleness (`staleAfterHours`) and ending matches after complete searches are not applied yet.
 
