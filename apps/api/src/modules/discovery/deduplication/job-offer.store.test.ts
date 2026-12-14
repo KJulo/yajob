@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 import { Logger } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { type FullJob, jobSource, type NormalizedJob, type SearchQuery } from '@yajob/shared';
@@ -15,6 +17,8 @@ import { DatabaseModule, PrismaService } from '../../../database/index.js';
 import { consumeSearch } from '../providers/consume-search.js';
 import { computeJobFingerprint } from './fingerprint.js';
 import { JobOfferStore } from './job-offer.store.js';
+
+vi.mock('node:timers/promises', () => ({ setTimeout: vi.fn().mockResolvedValue(undefined) }));
 
 const T1 = new Date('2026-12-01T10:00:00.000Z');
 const T2 = new Date('2026-12-01T12:00:00.000Z');
@@ -874,7 +878,7 @@ describe('JobOfferStore', () => {
       expect(reconcile).toHaveBeenCalledTimes(1);
     });
 
-    it.each([264, 520, 3850, 5130, 517])('retries extended code %i', async (extendedCode) => {
+    it.each([264, 3850, 517])('retries extended code %i', async (extendedCode) => {
       const prisma = moduleRef.get(PrismaService);
       const query = vi.spyOn(prisma.jobOffer, 'groupBy').mockRejectedValue({ extendedCode });
       const warn = vi.spyOn(Logger.prototype, 'warn');
@@ -888,6 +892,24 @@ describe('JobOfferStore', () => {
       expect(warn).toHaveBeenLastCalledWith(
         expect.stringContaining('3 retryable database failures since the last successful repair'),
       );
+    });
+
+    it('stops after a candidate retry delay if aborted', async () => {
+      const prisma = moduleRef.get(PrismaService);
+      const controller = new AbortController();
+      const query = vi
+        .spyOn(prisma.jobOffer, 'groupBy')
+        .mockRejectedValue(new Error('SQLITE_BUSY'));
+      vi.mocked(delay).mockImplementationOnce(() => {
+        controller.abort();
+        return Promise.resolve();
+      });
+      expect(await store.repairUnpublishedRoots(controller.signal)).toMatchObject({
+        queryFailures: 1,
+        retryableOnly: true,
+        stoppedEarly: true,
+      });
+      expect(query).toHaveBeenCalledTimes(1);
     });
 
     it.each([
@@ -932,11 +954,6 @@ describe('JobOfferStore', () => {
         message: 'disk I/O error',
         extendedCode: 3850,
       },
-      {
-        kind: 'sqlite',
-        code: 'SQLITE_READONLY_CANTLOCK',
-        message: 'attempt to write a readonly database',
-      },
       { kind: 'sqlite', extendedCode: 264, message: 'attempt to write a readonly database' },
     ])('retries transient adapter record %o', async (error) => {
       const prisma = moduleRef.get(PrismaService);
@@ -963,34 +980,38 @@ describe('JobOfferStore', () => {
       });
     });
 
-    it.each([266, 13, 14, 8])('treats extended code %i as fatal', async (extendedCode) => {
-      const prisma = moduleRef.get(PrismaService);
-      const query = vi.spyOn(prisma.jobOffer, 'groupBy').mockRejectedValue({ extendedCode });
-      expect(await store.repairUnpublishedRoots()).toMatchObject({
-        queryFailures: 1,
-        retryableOnly: false,
-        stoppedEarly: true,
-      });
-      expect(query).toHaveBeenCalledTimes(1);
-    });
+    it.each([266, 13, 14, 8, 520, 5130])(
+      'treats extended code %i as fatal',
+      async (extendedCode) => {
+        const prisma = moduleRef.get(PrismaService);
+        const query = vi.spyOn(prisma.jobOffer, 'groupBy').mockRejectedValue({ extendedCode });
+        expect(await store.repairUnpublishedRoots()).toMatchObject({
+          queryFailures: 1,
+          retryableOnly: false,
+          stoppedEarly: true,
+        });
+        expect(query).toHaveBeenCalledTimes(1);
+      },
+    );
 
-    it.each([
-      'SQLITE_READONLY_RECOVERY',
-      'SQLITE_READONLY_CANTLOCK',
-      'SQLITE_IOERR_LOCK',
-      'SQLITE_IOERR_SHMLOCK',
-    ])('retries extended name %s', async (code) => {
-      const prisma = moduleRef.get(PrismaService);
-      vi.spyOn(prisma.jobOffer, 'groupBy').mockRejectedValue({ code });
-      expect(await store.repairUnpublishedRoots()).toMatchObject({
-        queryFailures: 3,
-        retryableOnly: true,
-        stoppedEarly: true,
-      });
-    });
+    it.each(['SQLITE_READONLY_RECOVERY', 'SQLITE_IOERR_LOCK'])(
+      'retries extended name %s',
+      async (code) => {
+        const prisma = moduleRef.get(PrismaService);
+        vi.spyOn(prisma.jobOffer, 'groupBy').mockRejectedValue({ code });
+        expect(await store.repairUnpublishedRoots()).toMatchObject({
+          queryFailures: 3,
+          retryableOnly: true,
+          stoppedEarly: true,
+        });
+      },
+    );
 
     it.each([
       { code: 'SQLITE_IOERR_LOCKX' },
+      { code: 'SQLITE_READONLY_CANTLOCK' },
+      { code: 'SQLITE_IOERR_SHMLOCK' },
+      { extendedCode: 5, message: 'database or disk is full' },
       { code: 'SQLITE_IOERR_LOCK', message: 'SQLITE_FULL disk full' },
       { code: 'SQLITE_IOERR_LOCK', cause: { extendedCode: 13 } },
       { message: 'SQLITE_READONLY_RECOVERY SQLITE_FULL' },

@@ -60,13 +60,10 @@ function classifyDatabaseFailure(error: unknown): 'retryable' | 'fatal' | 'other
       record.originalMessage,
     ]) {
       if (typeof value !== 'string') continue;
-      const remaining = value.replace(
-        /\bSQLITE_(?:READONLY_RECOVERY|READONLY_CANTLOCK|IOERR_LOCK|IOERR_SHMLOCK)\b/gi,
-        () => {
-          transient = true;
-          return '';
-        },
-      );
+      const remaining = value.replace(/\bSQLITE_(?:READONLY_RECOVERY|IOERR_LOCK)\b/gi, () => {
+        transient = true;
+        return '';
+      });
       // SQLITE_CANTOPEN is intentionally treated as fatal.
       if (/\bSQLITE_(FULL|IOERR|READONLY|CORRUPT|CANTOPEN|NOTADB)\w*/i.test(remaining))
         explicitFatal = true;
@@ -86,8 +83,10 @@ function classifyDatabaseFailure(error: unknown): 'retryable' | 'fatal' | 'other
     if (record.kind === 'SocketTimeout') retryable = true;
     if (typeof record.extendedCode === 'number') {
       const code = record.extendedCode & 255;
-      if ([264, 520, 3850, 5130].includes(record.extendedCode) || [5, 6].includes(code)) {
+      if ([264, 3850].includes(record.extendedCode)) {
         transient = true;
+      } else if ([5, 6].includes(code)) {
+        retryable = true;
       } else if ([8, 10, 11, 13, 14, 26].includes(code)) explicitFatal = true;
     }
     pending.push(record.cause, record.meta, record.driverAdapterError);
@@ -362,6 +361,8 @@ export class JobOfferStore {
           );
           return finish(true);
         }
+        await delay(retryDelayMs(consecutiveDatabaseFailures));
+        if (signal?.aborted) return finish(true);
         continue;
       }
 

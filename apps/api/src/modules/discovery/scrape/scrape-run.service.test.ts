@@ -30,6 +30,8 @@ import { ScrapeRunStore } from './scrape-run.store.js';
 import * as searchProfileModule from './search-profile.js';
 import { InvalidSearchProfileError, SearchProfileNotFoundError } from './search-profile.js';
 
+vi.mock('node:timers/promises', () => ({ setTimeout: vi.fn().mockResolvedValue(undefined) }));
+
 /** A registry with a fixed list of providers, all enabled, so tests pick exactly what runs. */
 function stubRegistry(providers: readonly JobProvider[]) {
   return {
