@@ -32,6 +32,31 @@ function parseNote(value: string): string {
   if (!note) throw new CliError('The note cannot be empty.');
   return note;
 }
+function hrefOf(text: string): string {
+  const value = trimAsciiWhitespace(text);
+  try {
+    return new URL(value).href;
+  } catch {
+    return value;
+  }
+}
+function applicationTarget(application: {
+  jobOfferId: string | null;
+  url: string;
+  title: string | null;
+  company: string | null;
+}): string {
+  if (application.jobOfferId === null) return sanitizeTerminalUrl(application.url);
+  const title =
+    application.title && trimAsciiWhitespace(application.title)
+      ? escapeTerminalText(application.title)
+      : sanitizeTerminalUrl(application.url);
+  const company =
+    application.company && trimAsciiWhitespace(application.company)
+      ? ` at ${escapeTerminalText(application.company)}`
+      : '';
+  return `${title}${company}`;
+}
 function missingApplication(id: string): CliError {
   return new CliError(`No application with id "${escapeTerminalText(id)}".`);
 }
@@ -65,6 +90,7 @@ export class ApplyCommand extends CommandRunner {
       company?: string;
       source?: string;
     };
+    let targetHref: string;
     if (value.includes('://')) {
       rejectUnsafeTextChars(value, 'The URL');
       try {
@@ -72,6 +98,7 @@ export class ApplyCommand extends CommandRunner {
         if (url.protocol !== 'http:' && url.protocol !== 'https:')
           throw new Error('Invalid protocol');
         input = { url: url.href };
+        targetHref = url.href;
       } catch {
         throw new CliError('Invalid URL. Expected an HTTP or HTTPS URL.');
       }
@@ -84,19 +111,45 @@ export class ApplyCommand extends CommandRunner {
           `${missingOffer(value).message} To apply to a URL, include http:// or https://.`,
         );
       input = { ...offer, jobOfferId: offer.id };
+      targetHref = hrefOf(offer.url);
     }
     try {
+      const all = await this.applications.list();
+      const sameUrl = all
+        .filter((app) => hrefOf(app.url) === targetHref)
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+      if (input.jobOfferId !== undefined) {
+        const existing = all.find((app) => app.jobOfferId === input.jobOfferId);
+        if (existing)
+          throw new CliError(
+            `Job offer "${escapeTerminalText(input.jobOfferId)}" already has application ${escapeTerminalText(existing.id)}.`,
+          );
+        const unlinked = sameUrl.find((app) => app.jobOfferId === null);
+        if (unlinked) {
+          const application = await this.applications.linkJobOffer(unlinked.id, {
+            jobOfferId: input.jobOfferId,
+            title: input.title ?? null,
+            company: input.company ?? null,
+            source: input.source ?? null,
+          });
+          if (note !== undefined) await this.applications.addNote(application.id, note);
+          this.output.line(
+            `Linked existing application ${escapeTerminalText(application.id)} (${application.status}) to job offer ${escapeTerminalText(input.jobOfferId)}: ${applicationTarget(application)}`,
+          );
+          return;
+        }
+      }
+      if (sameUrl[0])
+        throw new CliError(
+          `Application ${escapeTerminalText(sameUrl[0].id)} already exists for this URL.`,
+        );
       const application = await this.applications.create({
         ...input,
         status,
         ...(note !== undefined && { note }),
       });
-      const target =
-        application.jobOfferId === null
-          ? sanitizeTerminalUrl(application.url)
-          : `${escapeTerminalText(application.title ?? '')} at ${escapeTerminalText(application.company ?? '')}`;
       this.output.line(
-        `Created application ${escapeTerminalText(application.id)} (${application.status}): ${target}`,
+        `Created application ${escapeTerminalText(application.id)} (${application.status}): ${applicationTarget(application)}`,
       );
     } catch (error) {
       if (error instanceof ApplicationJobOfferConflictError)
@@ -107,7 +160,7 @@ export class ApplyCommand extends CommandRunner {
       throw error;
     }
   }
-  @Option({ flags: '--note <text>', description: 'Add a note to the application' }) parseNote(
+  @Option({ flags: '--note <text>', description: 'Add a note to the application' }) parseNoteOption(
     value: string,
   ): string {
     return value;
@@ -116,7 +169,7 @@ export class ApplyCommand extends CommandRunner {
     flags: '--status <status>',
     description: 'Initial status: saved or applied (default: applied)',
   })
-  parseStatus(value: string): string {
+  parseStatusOption(value: string): string {
     return value;
   }
 }
@@ -147,7 +200,9 @@ export class StatusCommand extends CommandRunner {
     } catch (error) {
       if (error instanceof ApplicationNotFoundError) throw missingApplication(id);
       if (error instanceof InvalidStatusTransitionError) {
-        const allowed = ALLOWED_TRANSITIONS[error.from];
+        const allowed = Object.hasOwn(ALLOWED_TRANSITIONS, error.from)
+          ? ALLOWED_TRANSITIONS[error.from]
+          : [];
         throw new CliError(
           `Cannot move application ${escapeTerminalText(id)} from ${error.from} to ${error.to}. Allowed next: ${allowed.join(', ') || 'none (final status)'}.`,
         );
@@ -155,9 +210,8 @@ export class StatusCommand extends CommandRunner {
       throw error;
     }
   }
-  @Option({ flags: '--note <text>', description: 'Add a note to the status change' }) parseNote(
-    value: string,
-  ): string {
+  @Option({ flags: '--note <text>', description: 'Add a note to the status change' })
+  parseNoteOption(value: string): string {
     return value;
   }
 }
@@ -165,7 +219,7 @@ export class StatusCommand extends CommandRunner {
 @Command({
   name: 'note',
   arguments: '<applicationId> <text...>',
-  description: 'Add a note to an application',
+  description: 'Add a note to an application. Use -- before a note that starts with "-".',
 })
 export class NoteCommand extends CommandRunner {
   constructor(
@@ -226,7 +280,7 @@ export class ApplicationsCommand extends CommandRunner {
     flags: '--status <statuses>',
     description: 'Filter by status (comma-separated or repeatable)',
   })
-  parseStatus(value: string, previous?: string[]): string[] {
+  parseStatusOption(value: string, previous?: string[]): string[] {
     return collectList(value, previous);
   }
   @Option({

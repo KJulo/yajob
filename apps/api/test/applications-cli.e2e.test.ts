@@ -56,9 +56,9 @@ describe('application CLI', () => {
       source: offer.source,
       status: 'applied',
     });
-    expect((await yajob('apply', offer.id)).stderr).toContain('already has an application');
+    expect((await yajob('apply', offer.id)).stderr).toContain('already has application');
     expect((await yajob('apply', offer.url)).stderr).toContain(
-      'Job offer "offer" already has an application.',
+      'Job offer "offer" already has application',
     );
     expect((await yajob('apply', 'missing')).stderr).toContain(
       'No job offer with id "missing". To apply to a URL, include http:// or https://.',
@@ -86,6 +86,76 @@ describe('application CLI', () => {
       company: offer.company,
       source: offer.source,
     });
+  });
+
+  it('deduplicates canonical URLs while retaining distinct paths', async () => {
+    expect((await yajob('apply', 'https://a.example/x')).exitCode).toBe(0);
+    for (const url of ['https://a.example/x', 'https://A.EXAMPLE/x']) {
+      const duplicate = await yajob('apply', url);
+      expect(duplicate.exitCode).toBe(1);
+      expect(duplicate.stderr).toContain('already exists for this URL');
+    }
+    expect(await db.prisma.application.count()).toBe(1);
+    expect((await yajob('apply', 'https://a.example/x/')).exitCode).toBe(0);
+    expect(await db.prisma.application.count()).toBe(2);
+  });
+
+  it('links the oldest matching URL application to a later offer and adds a note', async () => {
+    await yajob('apply', 'https://a.example/x', '--status', 'saved');
+    const original = await db.prisma.application.findFirstOrThrow();
+    const offer = await db.prisma.jobOffer.create({
+      data: {
+        id: 'later',
+        source: 'board',
+        externalId: 'later',
+        url: 'https://A.EXAMPLE/x',
+        title: 'Engineer',
+        company: 'Acme',
+      },
+    });
+    const result = await yajob('apply', offer.id, '--status', 'applied', '--note', 'follow up');
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(
+      `Linked existing application ${original.id} (saved) to job offer later: Engineer at Acme`,
+    );
+    const linked = await db.prisma.application.findUniqueOrThrow({
+      where: { id: original.id },
+      include: { events: true },
+    });
+    expect(linked.jobOfferId).toBe(offer.id);
+    expect(linked.events.filter((event) => event.type === 'job_offer_linked')).toHaveLength(1);
+    expect(linked.events.some((event) => event.note === 'follow up')).toBe(true);
+    expect(await db.prisma.application.count()).toBe(1);
+    const duplicate = await yajob('apply', offer.id);
+    expect(duplicate.exitCode).toBe(1);
+    expect(duplicate.stderr).toContain(`Job offer "later" already has application ${original.id}.`);
+  });
+
+  it('uses the URL for blank offer titles and omits blank companies', async () => {
+    const blankTitle = await db.prisma.jobOffer.create({
+      data: {
+        id: 'blank-title',
+        source: 'board',
+        externalId: 'blank-title',
+        url: 'https://a.example/blank',
+        title: ' ',
+        company: 'Acme',
+      },
+    });
+    const blankCompany = await db.prisma.jobOffer.create({
+      data: {
+        id: 'blank-company',
+        source: 'board',
+        externalId: 'blank-company',
+        url: 'https://a.example/title',
+        title: 'Engineer',
+        company: ' ',
+      },
+    });
+    expect((await yajob('apply', blankTitle.id)).stdout).toContain(
+      ': https://a.example/blank at Acme',
+    );
+    expect((await yajob('apply', blankCompany.id)).stdout).toContain(': Engineer\n');
   });
 
   it('creates URLs with options and validates inputs', async () => {
@@ -139,6 +209,12 @@ describe('application CLI', () => {
     expect(
       await db.prisma.applicationEvent.findFirst({
         where: { applicationId: application.id, note: 'called recruiter today' },
+      }),
+    ).not.toBeNull();
+    expect((await yajob('note', application.id, '--', '-10% counter')).exitCode).toBe(0);
+    expect(
+      await db.prisma.applicationEvent.findFirst({
+        where: { applicationId: application.id, note: '-10% counter' },
       }),
     ).not.toBeNull();
     expect((await yajob('note', 'missing', 'hello')).stderr).toContain(
