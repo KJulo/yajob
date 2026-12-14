@@ -529,7 +529,13 @@ describe('ScrapeRunService', () => {
     const controller = new AbortController();
     const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockImplementationOnce(() => {
       controller.abort();
-      return Promise.resolve({ repaired: 0, failed: 0, queryFailures: 0 });
+      return Promise.resolve({
+        repaired: 0,
+        failed: 0,
+        queryFailures: 0,
+        groupsSkipped: 0,
+        retryableOnly: true,
+      });
     });
     await service.scrape(profileId, { signal: controller.signal });
     await service.scrape(profileId);
@@ -543,9 +549,13 @@ describe('ScrapeRunService', () => {
     const service = await boot([fakeProvider({ source: 'one' })]);
     const store = moduleRef?.get(JobOfferStore);
     if (store === undefined) throw new Error('Missing store');
-    const repair = vi
-      .spyOn(store, 'repairUnpublishedRoots')
-      .mockResolvedValueOnce({ repaired: 1, failed: 1, queryFailures: 0 });
+    const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockResolvedValueOnce({
+      repaired: 1,
+      failed: 1,
+      queryFailures: 0,
+      groupsSkipped: 0,
+      retryableOnly: true,
+    });
     await service.scrape(profileId);
     await service.scrape(profileId);
     await service.scrape(profileId);
@@ -581,7 +591,7 @@ describe('ScrapeRunService', () => {
     warn.mockRestore();
   });
 
-  it('counts transient database failures toward the per-process repair attempt cap', async () => {
+  it('caps transient database failures after ten passes', async () => {
     const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
     const store = moduleRef?.get(JobOfferStore);
     if (store === undefined) throw new Error('Missing store');
@@ -594,20 +604,14 @@ describe('ScrapeRunService', () => {
       where: { id: root.jobOffer.id },
       data: { unpublishedAt: new Date('2026-01-03') },
     });
-    const reconcile = store.reconcileGroup.bind(store);
-    vi.spyOn(store, 'reconcileGroup')
-      .mockRejectedValueOnce(new Error('SQLITE_BUSY'))
-      .mockRejectedValueOnce(new Error('SQLITE_BUSY'))
-      .mockRejectedValueOnce(new Error('SQLITE_BUSY'))
-      .mockRejectedValueOnce(new Error('SQLITE_BUSY'))
-      .mockImplementation(reconcile);
+    vi.spyOn(store, 'reconcileGroup').mockRejectedValue(new Error('SQLITE_BUSY'));
     const repair = vi.spyOn(store, 'repairUnpublishedRoots');
 
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 12; i++) {
       await service.scrape(profileId);
     }
 
-    expect(repair).toHaveBeenCalledTimes(3);
+    expect(repair).toHaveBeenCalledTimes(10);
     expect(
       (await prisma.jobOffer.findUniqueOrThrow({ where: { id: root.jobOffer.id } })).duplicateOfId,
     ).toBeNull();
@@ -639,7 +643,13 @@ describe('ScrapeRunService', () => {
       await recoverStale();
       recovered += 1;
     });
-    let finishRepair!: (value: { repaired: number; failed: number; queryFailures: number }) => void;
+    let finishRepair!: (value: {
+      repaired: number;
+      failed: number;
+      queryFailures: number;
+      groupsSkipped: number;
+      retryableOnly: boolean;
+    }) => void;
     const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -654,7 +664,13 @@ describe('ScrapeRunService', () => {
       expect(recovered).toBe(2);
     });
     await Promise.resolve();
-    finishRepair({ repaired: 1, failed: 0, queryFailures: 0 });
+    finishRepair({
+      repaired: 1,
+      failed: 0,
+      queryFailures: 0,
+      groupsSkipped: 0,
+      retryableOnly: true,
+    });
 
     const [resultA, resultB] = await Promise.all([first, second]);
     expect(resultA.runs[0]?.status).toBe('succeeded');
@@ -662,7 +678,7 @@ describe('ScrapeRunService', () => {
     expect(repair).toHaveBeenCalledTimes(1);
   });
 
-  it('returns after abort while an in-flight reconcile finishes', async () => {
+  it('waits for an in-flight reconcile to finish after an abort before scrape resolves', async () => {
     const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
     const store = moduleRef?.get(JobOfferStore);
     if (store === undefined) throw new Error('Missing store');
@@ -681,10 +697,6 @@ describe('ScrapeRunService', () => {
       });
     }
     let finishReconcile!: () => void;
-    let reconciled!: () => void;
-    const reconcileFinished = new Promise<void>((resolve) => {
-      reconciled = resolve;
-    });
     const reconcile = store.reconcileGroup.bind(store);
     const reconcileSpy = vi
       .spyOn(store, 'reconcileGroup')
@@ -693,7 +705,6 @@ describe('ScrapeRunService', () => {
           finishReconcile = resolve;
         });
         await reconcile(fingerprint, tx);
-        reconciled();
       });
 
     const controller = new AbortController();
@@ -708,10 +719,9 @@ describe('ScrapeRunService', () => {
 
     controller.abort();
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(settled).toBe(true);
+    expect(settled).toBe(false);
 
     finishReconcile();
-    await reconcileFinished;
     const result = await scrapePromise;
     expect(result.runs).toEqual([]);
     // Only the in-flight group ran; the second group was skipped between groups.
@@ -730,7 +740,13 @@ describe('ScrapeRunService', () => {
       recovered += 1;
     });
     const seenSignals: AbortSignal[] = [];
-    let finishRepair!: (value: { repaired: number; failed: number; queryFailures: number }) => void;
+    let finishRepair!: (value: {
+      repaired: number;
+      failed: number;
+      queryFailures: number;
+      groupsSkipped: number;
+      retryableOnly: boolean;
+    }) => void;
     const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockImplementationOnce((signal) => {
       if (signal !== undefined) seenSignals.push(signal);
       return new Promise((resolve) => {
@@ -752,14 +768,20 @@ describe('ScrapeRunService', () => {
     expect((await first).runs).toEqual([]);
     expect(seenSignals[0]?.aborted).toBe(false);
 
-    finishRepair({ repaired: 1, failed: 0, queryFailures: 0 });
+    finishRepair({
+      repaired: 1,
+      failed: 0,
+      queryFailures: 0,
+      groupsSkipped: 0,
+      retryableOnly: true,
+    });
     const resultB = await second;
     expect(resultB.runs[0]?.status).toBe('succeeded');
     await service.scrape(profileId);
     expect(repair).toHaveBeenCalledTimes(1);
   });
 
-  it('cancels shared repair and lets the last waiter leave before it unwinds', async () => {
+  it('cancels shared repair and awaits completion only on the last waiter to abort', async () => {
     const service = await boot([fakeProvider({ source: 'one', jobs: [] })]);
     const store = moduleRef?.get(JobOfferStore);
     const runStore = moduleRef?.get(ScrapeRunStore);
@@ -771,7 +793,13 @@ describe('ScrapeRunService', () => {
       recovered += 1;
     });
     const seenSignals: AbortSignal[] = [];
-    let finishFirst!: (value: { repaired: number; failed: number; queryFailures: number }) => void;
+    let finishFirst!: (value: {
+      repaired: number;
+      failed: number;
+      queryFailures: number;
+      groupsSkipped: number;
+      retryableOnly: boolean;
+    }) => void;
     const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockImplementationOnce((signal) => {
       if (signal !== undefined) seenSignals.push(signal);
       return new Promise((resolve) => {
@@ -799,19 +827,24 @@ describe('ScrapeRunService', () => {
 
     controllerB.abort();
     expect(seenSignals[0]?.aborted).toBe(true);
-    expect((await second).runs).toEqual([]);
-    expect(secondSettled).toBe(true);
+    expect(secondSettled).toBe(false);
 
     const third = service.scrape(profileId);
     await vi.waitFor(() => {
       expect(recovered).toBe(3);
     });
     await Promise.resolve();
-    // The third caller does not overlap the unwinding repair.
-    expect(secondSettled).toBe(true);
+    // Last waiter still awaits unwinding repair, and third does not overlap it.
+    expect(secondSettled).toBe(false);
     expect(repair).toHaveBeenCalledTimes(1);
 
-    finishFirst({ repaired: 0, failed: 0, queryFailures: 0 });
+    finishFirst({
+      repaired: 0,
+      failed: 0,
+      queryFailures: 0,
+      groupsSkipped: 0,
+      retryableOnly: true,
+    });
     const [resultB, resultC] = await Promise.all([second, third]);
     expect(resultB.runs).toEqual([]);
     expect(resultC.runs[0]?.status).toBe('succeeded');
@@ -829,7 +862,13 @@ describe('ScrapeRunService', () => {
       await recoverStale();
       recovered += 1;
     });
-    let finishFirst!: (value: { repaired: number; failed: number; queryFailures: number }) => void;
+    let finishFirst!: (value: {
+      repaired: number;
+      failed: number;
+      queryFailures: number;
+      groupsSkipped: number;
+      retryableOnly: boolean;
+    }) => void;
     const repair = vi.spyOn(store, 'repairUnpublishedRoots').mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -847,8 +886,7 @@ describe('ScrapeRunService', () => {
       expect(repair).toHaveBeenCalledTimes(1);
     });
     controllerA.abort();
-    expect((await first).runs).toEqual([]);
-    expect(firstSettled).toBe(true);
+    expect(firstSettled).toBe(false);
 
     const controllerB = new AbortController();
     const second = service.scrape(profileId, { signal: controllerB.signal });
@@ -858,11 +896,17 @@ describe('ScrapeRunService', () => {
     await Promise.resolve();
 
     controllerB.abort();
-    // Caller B returns at once while the cancelled repair unwinds.
+    // Caller B returns at once while Caller A continues draining the cancelled repair.
     expect((await second).runs).toEqual([]);
-    expect(firstSettled).toBe(true);
+    expect(firstSettled).toBe(false);
 
-    finishFirst({ repaired: 0, failed: 0, queryFailures: 0 });
+    finishFirst({
+      repaired: 0,
+      failed: 0,
+      queryFailures: 0,
+      groupsSkipped: 0,
+      retryableOnly: true,
+    });
     expect((await first).runs).toEqual([]);
     expect(repair).toHaveBeenCalledTimes(1);
   });

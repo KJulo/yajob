@@ -119,6 +119,7 @@ const MAX_ERROR_MESSAGES = 5;
 const MAX_ERROR_MESSAGE_LENGTH = 2000;
 /** Maximum failed duplicate-root repair passes per process before waiting for the next process start. */
 const MAX_REPAIR_ATTEMPTS = 3;
+const MAX_RETRYABLE_REPAIR_ATTEMPTS = 10;
 
 /**
  * The scrape orchestrator. Given a search profile and the sources to use, it runs each source in
@@ -143,6 +144,7 @@ export class ScrapeRunService {
   private readonly logger = new Logger(ScrapeRunService.name);
   private repairDone = false;
   private repairAttempts = 0;
+  private retryableRepairAttempts = 0;
   private activeRepair: {
     promise: Promise<void>;
     readonly controller: AbortController;
@@ -296,6 +298,8 @@ export class ScrapeRunService {
         current.waiters -= 1;
         if (current.waiters === 0) {
           current.controller.abort();
+          // Wait for the transaction to unwind before the last caller can close Prisma.
+          return;
         }
         leaveEarly();
       };
@@ -325,9 +329,9 @@ export class ScrapeRunService {
 
   private async runRepair(signal: AbortSignal): Promise<void> {
     try {
-      const { repaired, failed, queryFailures } =
+      const { repaired, failed, queryFailures, groupsSkipped, retryableOnly } =
         await this.jobOffers.repairUnpublishedRoots(signal);
-      const message = `Repaired ${String(repaired)} duplicate groups with unpublished roots, ${String(failed)} group repairs and ${String(queryFailures)} queries failed`;
+      const message = `Repaired ${String(repaired)} duplicate groups with unpublished roots, ${String(failed)} group repairs and ${String(queryFailures)} queries failed (${String(groupsSkipped)} groups skipped)`;
       if (failed > 0 || queryFailures > 0) this.logger.warn(message);
       else if (repaired > 0) this.logger.log(message);
       if (signal.aborted) return;
@@ -335,7 +339,7 @@ export class ScrapeRunService {
         this.repairDone = true;
         return;
       }
-      this.recordRepairAttempt();
+      this.recordRepairAttempt(retryableOnly);
     } catch (error) {
       this.logger.warn(`Could not repair duplicate groups: ${messageOf(error)}`);
       if (!signal.aborted) {
@@ -344,12 +348,13 @@ export class ScrapeRunService {
     }
   }
 
-  private recordRepairAttempt(): void {
-    this.repairAttempts += 1;
-    if (this.repairAttempts >= MAX_REPAIR_ATTEMPTS) {
+  private recordRepairAttempt(retryableOnly = false): void {
+    const attempts = retryableOnly ? ++this.retryableRepairAttempts : ++this.repairAttempts;
+    const limit = retryableOnly ? MAX_RETRYABLE_REPAIR_ATTEMPTS : MAX_REPAIR_ATTEMPTS;
+    if (attempts >= limit) {
       this.repairDone = true;
       this.logger.warn(
-        `Stopping duplicate group repair after ${String(this.repairAttempts)} failed attempts; remaining groups wait for the next process start`,
+        `Stopping duplicate group repair after ${String(attempts)} failed attempts; remaining groups wait for the next process start`,
       );
     }
   }
