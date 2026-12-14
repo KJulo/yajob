@@ -60,7 +60,9 @@ describe('application CLI', () => {
     expect((await yajob('apply', offer.url)).stderr).toContain(
       'Job offer "offer" already has an application.',
     );
-    expect((await yajob('apply', 'missing')).stderr).toContain('No job offer with id "missing".');
+    expect((await yajob('apply', 'missing')).stderr).toContain(
+      'No job offer with id "missing". To apply to a URL, include http:// or https://.',
+    );
   });
 
   it('links an application made from a stored URL, including normalized URLs', async () => {
@@ -131,7 +133,14 @@ describe('application CLI', () => {
     expect((await yajob('status', application.id, 'applied')).stderr).toContain(
       'Allowed next: none (final status).',
     );
-    expect((await yajob('note', application.id, 'hello')).stdout).toContain('Added note');
+    expect((await yajob('note', application.id, 'called', 'recruiter', 'today')).stdout).toContain(
+      'Added note',
+    );
+    expect(
+      await db.prisma.applicationEvent.findFirst({
+        where: { applicationId: application.id, note: 'called recruiter today' },
+      }),
+    ).not.toBeNull();
     expect((await yajob('note', 'missing', 'hello')).stderr).toContain(
       'No application with id "missing".',
     );

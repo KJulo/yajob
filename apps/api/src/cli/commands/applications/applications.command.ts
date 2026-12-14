@@ -79,7 +79,10 @@ export class ApplyCommand extends CommandRunner {
       if (offer !== null) input = { ...offer, jobOfferId: offer.id };
     } else {
       const offer = await this.offers.findById(value);
-      if (offer === null) throw missingOffer(value);
+      if (offer === null)
+        throw new CliError(
+          `${missingOffer(value).message} To apply to a URL, include http:// or https://.`,
+        );
       input = { ...offer, jobOfferId: offer.id };
     }
     try {
@@ -135,12 +138,11 @@ export class StatusCommand extends CommandRunner {
     const status = parseStatus(args[1] ?? '');
     const note = options.note === undefined ? undefined : parseNote(options.note);
     try {
-      const current = await this.applications.get(id);
       const updated = await this.applications.changeStatus(id, status, {
         ...(note !== undefined && { note }),
       });
       this.output.line(
-        `Application ${escapeTerminalText(id)}: ${current.status} → ${updated.status}`,
+        `Application ${escapeTerminalText(id)}: ${updated.previousStatus} → ${updated.application.status}`,
       );
     } catch (error) {
       if (error instanceof ApplicationNotFoundError) throw missingApplication(id);
@@ -162,7 +164,7 @@ export class StatusCommand extends CommandRunner {
 
 @Command({
   name: 'note',
-  arguments: '<applicationId> <text>',
+  arguments: '<applicationId> <text...>',
   description: 'Add a note to an application',
 })
 export class NoteCommand extends CommandRunner {
@@ -174,7 +176,7 @@ export class NoteCommand extends CommandRunner {
   }
   async run(args: string[]): Promise<void> {
     const id = trimAsciiWhitespace(args[0] ?? '');
-    const note = parseNote(args[1] ?? '');
+    const note = parseNote(args.slice(1).join(' '));
     try {
       await this.applications.addNote(id, note);
     } catch (error) {
