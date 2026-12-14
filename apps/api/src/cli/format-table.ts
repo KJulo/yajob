@@ -19,12 +19,13 @@ const BLANK_FILLER_CHARS =
   /[\u2800\u3164\uFFA0]|\u115F(?![\u1161-\u11A7\uD7B0-\uD7C6])|(?<![\u1100-\u115E\uA960-\uA97C])\u1160/g;
 
 /**
- * Matches a non-space whitespace character, blank filler, or existing lowercase Unicode escape,
+ * Matches a non-space whitespace character, blank filler, or existing Unicode escape with either
+ * uppercase or lowercase hex digits,
  * followed by non-whitespace zero-width or unsafe code points. The tail is handled before NFC so
  * marks cannot attach to or compose with the final hex digit of either kind of escape.
  */
 const PROFILE_NAME_ESCAPED_RUN = new RegExp(
-  String.raw`(\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|[\p{White_Space}--[\u0020]]|${BLANK_FILLER_CHARS.source})([[\p{Cc}\p{Cf}\p{Cs}\p{Mn}\p{Me}\u1160-\u11FF\uD7B0-\uD7FF]--\p{White_Space}]*)`,
+  String.raw`(\\u(?:[0-9a-fA-F]{4}|\{[0-9a-fA-F]+\})|[\p{White_Space}--[\u0020]]|${BLANK_FILLER_CHARS.source})([[\p{Cc}\p{Cf}\p{Cs}\p{Mn}\p{Me}\u1160-\u11FF\uD7B0-\uD7FF]--\p{White_Space}]*)`,
   'gv',
 );
 
@@ -45,7 +46,8 @@ const UNSAFE_TERMINAL_CHARS = /[[\p{Cc}\p{Cf}\p{Cs}]--[\u200C\u200D]]/gv;
 const SINGLE_WHITESPACE = /^\p{White_Space}$/u;
 const VARIATION_SELECTOR = /^\p{Variation_Selector}$/u;
 const PRINTABLE_ASCII = /^[\u0020-\u007E]$/u;
-const KEYCAP_BASE = /^[0-9#*]$/u;
+const LATIN = /^\p{Script=Latin}$/u;
+const EMOJI_OR_IDEOGRAPHIC = /^[\p{Emoji}\p{Ideographic}]$/u;
 
 /** Any code point outside printable non-space ASCII (`0x21`–`0x7E`). */
 const NON_PRINTABLE_ASCII_URL_CHAR = /[^\u0021-\u007E]/gu;
@@ -154,12 +156,14 @@ export function sanitizeTerminalCell(text: string): string {
  * `\u{xxxxx}`); zero-width tails after these blanks or existing escapes are also escaped, while
  * unsafe characters in those tails are dropped. Then unsafe controls and format characters are
  * stripped as in `sanitizeTerminalCell`, and the text is normalized to NFC. Finally, leading
- * zero-width characters, trailing standalone ZWJ/ZWNJ runs, joiners adjacent to printable ASCII,
- * and variation selectors after printable ASCII are escaped, except selectors in keycap sequences;
- * any following zero-width run is also escaped. These joiner and selector escapes are display-only
+ * zero-width characters and trailing standalone ZWJ/ZWNJ runs are escaped. A joiner is also escaped
+ * when its nearest preceding or following non-zero-width code point is printable ASCII or Latin;
+ * joiners between Greek or Cyrillic letters remain a known limit. Variation selectors are escaped
+ * unless their nearest preceding non-zero-width base is Emoji or Ideographic. Any zero-width run
+ * following an escaped code point is also escaped. These joiner and selector escapes are display-only
  * and cannot be typed back into `profile show` as the original name, though their escape format is
- * the same as `profile show`/`remove`. Combining marks and selectors after non-ASCII visible
- * characters remain intact unless they follow an escaped code point. Nothing is
+ * the same as `profile show`/`remove`. Other combining marks remain intact unless they follow an
+ * escaped code point. Nothing is
  * trimmed, U+0020 is never collapsed, and the output is printable text that
  * `displayWidth` measures correctly. Backslashes are not escaped, so escapes already applied
  * upstream by `escapeTerminalText` pass through unchanged; a literally typed `\u00a0` therefore
@@ -176,21 +180,32 @@ function sanitizeTerminalCellPreservingWhitespace(text: string): string {
   let start = 0;
   while (start < chars.length && isZeroWidthCodePoint(chars[start] ?? '')) start += 1;
   const end = Math.max(start, trailingZeroWidthEdgeStart(chars));
+  const nextVisible: string[] = [];
+  let next = '';
+  for (let index = chars.length - 1; index >= 0; index -= 1) {
+    nextVisible[index] = next;
+    const char = chars[index] ?? '';
+    if (!isZeroWidthCodePoint(char)) next = char;
+  }
+  let base = '';
   let escapingZeroWidthRun = false;
   return chars
     .map((char, index) => {
-      const previous = chars[index - 1] ?? '';
-      const next = chars[index + 1] ?? '';
+      const following = nextVisible[index] ?? '';
+      const zeroWidth = isZeroWidthCodePoint(char);
       const joiner = char === '\u200C' || char === '\u200D';
-      const keycap =
-        (char === '\uFE0E' || char === '\uFE0F') && KEYCAP_BASE.test(previous) && next === '\u20E3';
       const escape =
         index < start ||
         index >= end ||
-        (escapingZeroWidthRun && isZeroWidthCodePoint(char)) ||
-        (joiner && (PRINTABLE_ASCII.test(previous) || PRINTABLE_ASCII.test(next))) ||
-        (VARIATION_SELECTOR.test(char) && PRINTABLE_ASCII.test(previous) && !keycap);
+        (escapingZeroWidthRun && zeroWidth) ||
+        (joiner &&
+          (PRINTABLE_ASCII.test(base) ||
+            LATIN.test(base) ||
+            PRINTABLE_ASCII.test(following) ||
+            LATIN.test(following))) ||
+        (VARIATION_SELECTOR.test(char) && !EMOJI_OR_IDEOGRAPHIC.test(base));
       escapingZeroWidthRun = escape;
+      if (!zeroWidth) base = char;
       return escape ? escapeProfileNameChar(char) : char;
     })
     .join('');

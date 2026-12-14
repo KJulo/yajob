@@ -294,6 +294,8 @@ describe('formatTable', () => {
       `${escapeTerminalText('x\u200B')}\u0307`,
       '\\u0041\u0301',
       '\\u{e0001}\uFE0F',
+      '\\u00AA\u0301',
+      '\\u{E0001}\uFE0F',
     ];
     const rows = formatTable(
       names.map((name) => [name]),
@@ -305,6 +307,8 @@ describe('formatTable', () => {
       'x\\u200b\\u0307',
       '\\u0041\\u0301',
       '\\u{e0001}\\ufe0f',
+      '\\u00AA\\u0301',
+      '\\u{E0001}\\ufe0f',
     ]);
     expect(rows[0]).not.toBe(rows[1]);
   });
@@ -327,6 +331,34 @@ describe('formatTable', () => {
         { preserveWhitespaceColumns: [0] },
       ),
     ).toEqual(['Ac\\u200d\\u0301me', 'A\\ufe0f\\ufe0e', 'A\\ufe0f\\u20e3', '1\uFE0F\u20E3']);
+  });
+
+  it('uses visible bases and following characters to distinguish marks and joiners', () => {
+    const names = [
+      'q\u0303\uFE0F',
+      'q\u0303',
+      'x\u0301\u200D\u0301y',
+      'x\u0301\u0301y',
+      'Acme\u0301\uFE0F',
+      'Acme\u0301',
+      'é\u200Cé',
+    ];
+    const rows = formatTable(
+      names.map((name) => [name]),
+      { preserveWhitespaceColumns: [0] },
+    );
+    expect(rows).toEqual([
+      'q\u0303\\ufe0f',
+      'q\u0303',
+      'x\u0301\\u200d\\u0301y',
+      'x\u0301\u0301y',
+      'Acmé\\ufe0f',
+      'Acmé',
+      'é\\u200cé',
+    ]);
+    expect(rows[0]).not.toBe(rows[1]);
+    expect(rows[2]).not.toBe(rows[3]);
+    expect(rows[4]).not.toBe(rows[5]);
   });
 
   it('preserves keycaps, emoji and script shaping, non-ASCII selectors, and ASCII combining marks', () => {
