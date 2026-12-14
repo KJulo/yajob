@@ -151,7 +151,8 @@ export class ScrapeCommand extends CommandRunner {
             this.signals.exit(signal === 'SIGTERM' ? 143 : 130);
           }
         };
-        const timer = setTimeout(exit, 1000);
+        // Allow the 300 ms pending-start wait and two short cleanup writes.
+        const timer = setTimeout(exit, 3_000);
         void cleanup
           .catch(() => undefined)
           .then(() => {
