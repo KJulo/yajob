@@ -389,6 +389,7 @@ describe('yajob scrape', () => {
       return () => undefined;
     });
     const exit = vi.spyOn(ScrapeSignals.prototype, 'exit').mockImplementation(() => undefined);
+    let exitCallsBeforeDeadline: number | undefined;
     vi.spyOn(ScrapeRunService.prototype, 'failInterrupted').mockImplementation(
       () => new Promise<void>(() => undefined),
     );
@@ -398,7 +399,7 @@ describe('yajob scrape', () => {
         interrupt?.('SIGINT');
         interrupt?.('SIGINT');
         await vi.advanceTimersByTimeAsync(2_999);
-        expect(exit).not.toHaveBeenCalled();
+        exitCallsBeforeDeadline = exit.mock.calls.length;
         await vi.advanceTimersByTimeAsync(1);
       } finally {
         vi.useRealTimers();
@@ -407,6 +408,7 @@ describe('yajob scrape', () => {
       return { complete: true };
     });
     await cli('scrape', '--source', 'fake-alpha');
+    expect(exitCallsBeforeDeadline).toBe(0);
     expect(exit).toHaveBeenCalledExactlyOnceWith(130);
   });
   it('prints the restriction notice before running an opt-in restricted source', async () => {

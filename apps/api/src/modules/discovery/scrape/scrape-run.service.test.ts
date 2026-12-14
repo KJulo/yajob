@@ -345,6 +345,19 @@ describe('ScrapeRunService', () => {
     expect((await prisma.scrapeRun.findUniqueOrThrow({ where: { id: first } })).status).toBe(
       'running',
     );
+    const reusedAfterSuccessfulProbe = await prisma.scrapeRun.create({
+      data: {
+        source: 'reused-after-successful-probe',
+        ownerPid: process.pid,
+        ownerHostname: oldIdentity.ownerHostname,
+      },
+    });
+    expect(process.kill(process.pid, 0)).toBe(true);
+    await store.recoverStale();
+    expect(
+      (await prisma.scrapeRun.findUniqueOrThrow({ where: { id: reusedAfterSuccessfulProbe.id } }))
+        .status,
+    ).toBe('failed');
   });
 
   it('does not recover a differently cased hostname matched by SQLite LIKE', async (ctx) => {
