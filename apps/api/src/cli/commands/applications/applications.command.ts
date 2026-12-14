@@ -33,6 +33,9 @@ function parseNote(value: string): string {
   if (!note) throw new CliError('The note cannot be empty.');
   return note;
 }
+function quoteNote(note: string): string {
+  return escapeTerminalText("'" + note.replaceAll("'", "'\\''") + "'");
+}
 function isFinal(status: ApplicationStatus): boolean {
   return Object.hasOwn(ALLOWED_TRANSITIONS, status) && ALLOWED_TRANSITIONS[status].length === 0;
 }
@@ -143,6 +146,7 @@ export class ApplyCommand extends CommandRunner {
               source: input.source ?? null,
             });
           } catch (error) {
+            if (error instanceof ApplicationNotFoundError) throw missingApplication(unlinked.id);
             if (error instanceof ApplicationJobOfferConflictError) {
               if (error.reason === 'already-linked')
                 throw new CliError(
@@ -173,7 +177,7 @@ export class ApplyCommand extends CommandRunner {
                   error instanceof Error ? error.message : String(error),
                 );
                 throw new CliError(
-                  `Linked application ${id} to job offer ${escapedOfferId}, but changing the status failed: ${message}. Finish with: yajob status ${id} ${status}`,
+                  `Linked application ${id} to job offer ${escapedOfferId}, but changing the status failed: ${message}. Finish with: yajob status ${id} ${status}${note === undefined ? '' : ` && yajob note ${id} -- ${quoteNote(note)}`}`,
                 );
               }
             } else {
@@ -192,7 +196,7 @@ export class ApplyCommand extends CommandRunner {
                 error instanceof Error ? error.message : String(error),
               );
               throw new CliError(
-                `Linked application ${id} to job offer ${escapedOfferId}, but adding the note failed: ${message}. Finish with: yajob note ${id} -- "${escapeTerminalText(note)}"`,
+                `Linked application ${id} to job offer ${escapedOfferId}, but adding the note failed: ${message}. Finish with: yajob note ${id} -- ${quoteNote(note)}`,
               );
             }
           }

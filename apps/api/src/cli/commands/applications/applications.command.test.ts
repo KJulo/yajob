@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+
 import { describe, expect, it, vi } from 'vitest';
 
 import { CliError } from '../../cli-error.js';
@@ -85,11 +87,43 @@ describe('ApplyCommand linking', () => {
     const { command, service, line } = setup();
     service.addNote.mockRejectedValue(new Error('note failed'));
     await expect(command.run(['offer'], { status: 'saved', note: '-10% counter' })).rejects.toThrow(
-      'Linked application app to job offer offer, but adding the note failed: note failed. Finish with: yajob note app -- "-10% counter"',
+      "Linked application app to job offer offer, but adding the note failed: note failed. Finish with: yajob note app -- '-10% counter'",
     );
     expect(line).toHaveBeenCalledWith(
       'Linked existing application app to job offer offer: Dev at Acme',
     );
+  });
+
+  it('includes the pending note command when the status step fails', async () => {
+    const { command, service } = setup();
+    service.changeStatus.mockRejectedValue(new Error('status failed'));
+    await expect(command.run(['offer'], { note: 'follow up' })).rejects.toThrow(
+      "Finish with: yajob status app applied && yajob note app -- 'follow up'",
+    );
+    expect(service.addNote).not.toHaveBeenCalled();
+  });
+
+  it('quotes a note so a POSIX shell passes it back unchanged', async () => {
+    const { command, service } = setup();
+    service.addNote.mockRejectedValue(new Error('note failed'));
+    const note = `a "double" $VAR \`backtick\` it's ok`;
+    let message = '';
+    try {
+      await command.run(['offer'], { status: 'saved', note });
+    } catch (error) {
+      expect(error).toBeInstanceOf(CliError);
+      message = (error as Error).message;
+    }
+    const prefix = 'Finish with: yajob note app -- ';
+    expect(message).toContain(prefix);
+    const argument = message.slice(message.indexOf(prefix) + prefix.length);
+    expect(execFileSync('sh', ['-c', `printf %s ${argument}`], { encoding: 'utf8' })).toBe(note);
+  });
+
+  it('maps an application deleted during linking to the existing missing message', async () => {
+    const { command, service } = setup();
+    service.linkJobOffer.mockRejectedValue(new ApplicationNotFoundError('app'));
+    await expect(command.run(['offer'])).rejects.toThrow('No application with id "app".');
   });
 
   it.each(['status', 'note'])(
