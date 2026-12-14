@@ -296,7 +296,6 @@ export class ScrapeRunService {
         current.waiters -= 1;
         if (current.waiters === 0) {
           current.controller.abort();
-          return;
         }
         leaveEarly();
       };
@@ -326,19 +325,17 @@ export class ScrapeRunService {
 
   private async runRepair(signal: AbortSignal): Promise<void> {
     try {
-      const { repaired, failed, transientOnly } =
+      const { repaired, failed, queryFailures } =
         await this.jobOffers.repairUnpublishedRoots(signal);
-      const message = `Repaired ${String(repaired)} duplicate groups with unpublished roots, ${String(failed)} failed`;
-      if (failed > 0) this.logger.warn(message);
+      const message = `Repaired ${String(repaired)} duplicate groups with unpublished roots, ${String(failed)} group repairs and ${String(queryFailures)} queries failed`;
+      if (failed > 0 || queryFailures > 0) this.logger.warn(message);
       else if (repaired > 0) this.logger.log(message);
       if (signal.aborted) return;
-      if (failed === 0) {
+      if (failed === 0 && queryFailures === 0) {
         this.repairDone = true;
         return;
       }
-      if (!transientOnly) {
-        this.recordRepairAttempt();
-      }
+      this.recordRepairAttempt();
     } catch (error) {
       this.logger.warn(`Could not repair duplicate groups: ${messageOf(error)}`);
       if (!signal.aborted) {

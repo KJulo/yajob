@@ -496,12 +496,12 @@ describe('JobOfferStore', () => {
       expect(await store.repairUnpublishedRoots()).toEqual({
         repaired: 1,
         failed: 0,
-        transientOnly: false,
+        queryFailures: 0,
       });
       expect(await store.repairUnpublishedRoots()).toEqual({
         repaired: 0,
         failed: 0,
-        transientOnly: false,
+        queryFailures: 0,
       });
       const rows = await database.prisma.jobOffer.findMany({
         where: {
@@ -527,14 +527,14 @@ describe('JobOfferStore', () => {
       expect(await store.repairUnpublishedRoots()).toEqual({
         repaired: 1,
         failed: 0,
-        transientOnly: false,
+        queryFailures: 0,
       });
       const rows = await database.prisma.jobOffer.findMany({ orderBy: { firstSeenAt: 'asc' } });
       expect(rows.map((row) => row.duplicateOfId)).toEqual([null, null, live.jobOffer.id]);
       expect(await store.repairUnpublishedRoots()).toEqual({
         repaired: 0,
         failed: 0,
-        transientOnly: false,
+        queryFailures: 0,
       });
     });
 
@@ -555,13 +555,13 @@ describe('JobOfferStore', () => {
       expect(await store.repairUnpublishedRoots()).toEqual({
         repaired: 1,
         failed: 1,
-        transientOnly: true,
+        queryFailures: 0,
       });
       expect(spy).toHaveBeenCalledTimes(2);
       expect(await store.repairUnpublishedRoots()).toEqual({
         repaired: 1,
         failed: 0,
-        transientOnly: false,
+        queryFailures: 0,
       });
       spy.mockRestore();
     });
@@ -585,7 +585,7 @@ describe('JobOfferStore', () => {
       expect(await store.repairUnpublishedRoots()).toEqual({
         repaired: 501,
         failed: 0,
-        transientOnly: false,
+        queryFailures: 0,
       });
       expect(findFirst).not.toHaveBeenCalled();
       expect(groupBy).toHaveBeenCalledTimes(2);
@@ -653,7 +653,7 @@ describe('JobOfferStore', () => {
       expect(await store.repairUnpublishedRoots(undefined, 2)).toEqual({
         repaired: totalGroups,
         failed: 0,
-        transientOnly: false,
+        queryFailures: 0,
       });
       expect(findFirst).not.toHaveBeenCalled();
       expect(groupBy).toHaveBeenCalledTimes(3);
@@ -690,14 +690,14 @@ describe('JobOfferStore', () => {
 
       expect(await store.repairUnpublishedRoots()).toEqual({
         repaired: 2,
-        failed: 1,
-        transientOnly: true,
+        failed: 0,
+        queryFailures: 1,
       });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('SQLITE_BUSY'));
       reconcile.mockRestore();
     });
 
-    it('preserves partial counts and counts the whole chunk when a live-group query fails', async () => {
+    it('preserves partial counts and counts a failed live-group query once', async () => {
       const page1 = Array.from({ length: 500 }, (_, i) => ({
         fingerprint: String(i).padStart(4, '0'),
       }));
@@ -714,8 +714,8 @@ describe('JobOfferStore', () => {
 
       expect(await store.repairUnpublishedRoots()).toEqual({
         repaired: 1,
-        failed: 500,
-        transientOnly: true,
+        failed: 0,
+        queryFailures: 1,
       });
       expect(reconcile).toHaveBeenCalledTimes(1);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('SQLITE_BUSY'));
@@ -736,19 +736,19 @@ describe('JobOfferStore', () => {
       const find = vi
         .spyOn(prisma.jobOffer, 'findMany')
         .mockRejectedValueOnce(new Error('SQLITE_BUSY'))
-        .mockRejectedValueOnce(new Error('SQLITE_IOERR'))
+        .mockRejectedValueOnce(new Error('SQLITE_LOCKED'))
         .mockRejectedValueOnce({ code: 'P2028' });
       const warn = vi.spyOn(Logger.prototype, 'warn');
 
       expect(await store.repairUnpublishedRoots()).toEqual({
         repaired: 0,
-        failed: 1500,
-        transientOnly: true,
+        failed: 0,
+        queryFailures: 3,
       });
       expect(groupBy).toHaveBeenCalledTimes(3);
       expect(find).toHaveBeenCalledTimes(3);
       expect(warn).toHaveBeenLastCalledWith(
-        expect.stringContaining('3 database failures without a successful repair in between'),
+        expect.stringContaining('3 consecutive retryable database failures'),
       );
     });
 
@@ -777,11 +777,11 @@ describe('JobOfferStore', () => {
       expect(await store.repairUnpublishedRoots(undefined, 2)).toEqual({
         repaired: 0,
         failed: 3,
-        transientOnly: true,
+        queryFailures: 0,
       });
       expect(reconcile).toHaveBeenCalledTimes(3);
       expect(warn).toHaveBeenLastCalledWith(
-        expect.stringContaining('3 database failures without a successful repair in between'),
+        expect.stringContaining('3 consecutive retryable database failures'),
       );
       reconcile.mockRestore();
     });
@@ -796,27 +796,27 @@ describe('JobOfferStore', () => {
         .mockRejectedValueOnce(new Error('SQLITE_BUSY'))
         .mockResolvedValueOnce()
         .mockRejectedValueOnce({
-          meta: { driverAdapterError: { cause: { kind: 'sqlite', extendedCode: 10 } } },
+          meta: { driverAdapterError: { cause: { kind: 'sqlite', extendedCode: 5 } } },
         })
         .mockRejectedValueOnce({
-          meta: { driverAdapterError: { cause: { originalCode: 'SQLITE_READONLY' } } },
+          meta: { driverAdapterError: { cause: { originalCode: 'SQLITE_BUSY' } } },
         })
         .mockRejectedValue({ code: 'P2028' });
       const warn = vi.spyOn(Logger.prototype, 'warn');
       expect(await store.repairUnpublishedRoots()).toEqual({
         repaired: 1,
         failed: 4,
-        transientOnly: true,
+        queryFailures: 0,
       });
       expect(reconcile).toHaveBeenCalledTimes(5);
       expect(warn).toHaveBeenCalledTimes(5);
       expect(warn).toHaveBeenLastCalledWith(
-        expect.stringContaining('3 database failures without a successful repair in between'),
+        expect.stringContaining('3 consecutive retryable database failures'),
       );
       reconcile.mockRestore();
     });
 
-    it('does not reset the database-failure streak on unclassified errors', async () => {
+    it('resets the database-failure streak on unclassified and fatal errors', async () => {
       const fingerprints = Array.from({ length: 6 }, (_, i) => ({ fingerprint: String(i) }));
       const prisma = moduleRef.get(PrismaService);
       vi.spyOn(prisma.jobOffer, 'groupBy').mockResolvedValueOnce(fingerprints as never);
@@ -832,14 +832,12 @@ describe('JobOfferStore', () => {
       const warn = vi.spyOn(Logger.prototype, 'warn');
 
       expect(await store.repairUnpublishedRoots()).toEqual({
-        repaired: 0,
+        repaired: 1,
         failed: 5,
-        transientOnly: true,
+        queryFailures: 0,
       });
-      expect(reconcile).toHaveBeenCalledTimes(5);
-      expect(warn).toHaveBeenLastCalledWith(
-        expect.stringContaining('3 database failures without a successful repair in between'),
-      );
+      expect(reconcile).toHaveBeenCalledTimes(6);
+      expect(warn).toHaveBeenCalledTimes(5);
       reconcile.mockRestore();
     });
 
@@ -858,7 +856,7 @@ describe('JobOfferStore', () => {
       expect(await store.repairUnpublishedRoots()).toEqual({
         repaired: 2,
         failed: 3,
-        transientOnly: false,
+        queryFailures: 0,
       });
       expect(reconcile).toHaveBeenCalledTimes(5);
       expect(warn).toHaveBeenCalledTimes(3);
@@ -881,7 +879,7 @@ describe('JobOfferStore', () => {
       expect(await store.repairUnpublishedRoots(controller.signal)).toEqual({
         repaired: 0,
         failed: 1,
-        transientOnly: false,
+        queryFailures: 0,
       });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining(String(root.jobOffer.fingerprint)));
       reconcile.mockRestore();
@@ -905,14 +903,14 @@ describe('JobOfferStore', () => {
       expect(await store.repairUnpublishedRoots(controller.signal)).toEqual({
         repaired: 1,
         failed: 0,
-        transientOnly: false,
+        queryFailures: 0,
       });
       expect(spy).toHaveBeenCalledTimes(1);
       spy.mockRestore();
       expect(await store.repairUnpublishedRoots()).toEqual({
         repaired: 1,
         failed: 0,
-        transientOnly: false,
+        queryFailures: 0,
       });
     });
 
