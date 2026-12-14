@@ -114,6 +114,10 @@ describe('ApplicationsService', () => {
         InvalidApplicationInputError,
       );
       await expect(applications.create({ url: ' \t' })).rejects.toBeInstanceOf(RangeError);
+      // Form feed and vertical tab are ASCII whitespace too.
+      await expect(
+        applications.create({ url: String.fromCharCode(0x0b, 0x0c, 0x0d, 0x0a) }),
+      ).rejects.toBeInstanceOf(InvalidApplicationInputError);
       await expect(applications.create({ url: 'https://example.com/a', note: '' })).rejects.toThrow(
         InvalidApplicationInputError,
       );
@@ -312,7 +316,11 @@ describe('ApplicationsService', () => {
       for (const jobOfferId of ['offer-2', 'offer-1']) {
         const attempt = applications.linkJobOffer(id, { jobOfferId });
         await expect(attempt).rejects.toBeInstanceOf(ApplicationJobOfferConflictError);
-        await expect(attempt).rejects.toMatchObject({ reason: 'already-linked' });
+        await expect(attempt).rejects.toMatchObject({
+          reason: 'already-linked',
+          jobOfferId: 'offer-1',
+          requestedJobOfferId: jobOfferId,
+        });
       }
       expect((await applications.get(id)).jobOfferId).toBe('offer-1');
       expect(await db.prisma.applicationEvent.count({ where: { applicationId: id } })).toBe(1);
@@ -410,11 +418,48 @@ describe('ApplicationsService', () => {
       expect(await applications.list({ statuses: ['offer'] })).toEqual([]);
     });
 
-    it('orders events with the same timestamp by id', async () => {
+    it('writes the note of a create one millisecond after the created event', async () => {
       const { id } = await applications.create({ url: 'https://example.com/a', note: 'first' });
-      const events = await applications.history(id);
-      expect(events[0]?.createdAt).toEqual(events[1]?.createdAt);
-      expect(events.map((event) => event.type)).toEqual(['created', 'note']);
+      const stored = await applications.get(id);
+      expect(stored.events.map((event) => event.type)).toEqual(['created', 'note']);
+      const [created, note] = stored.events.map((event) => event.createdAt.getTime());
+      expect(note).toBe((created ?? 0) + 1);
+      expect(stored.updatedAt.getTime()).toBe(note);
+    });
+
+    it('orders events in commit order when the clock does not move', async () => {
+      await seedOffer('offer-1');
+      // Only `Date` is faked, and only in this test: every write sees the same clock value.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(new Date('2026-12-14T12:00:00.000Z'));
+        const { id } = await applications.create({ url: 'https://example.com/a', note: 'n1' });
+        await applications.changeStatus(id, 'applied');
+        await applications.linkJobOffer(id, { jobOfferId: 'offer-1' });
+        await applications.addNote(id, 'n2');
+        await applications.changeStatus(id, 'interviewing');
+        await applications.changeStatus(id, 'rejected');
+        await applications.addContact(id, { name: 'Ana' });
+
+        const stored = await applications.get(id);
+        expect(stored.events.map((event) => [event.type, event.toStatus])).toEqual([
+          ['created', 'saved'],
+          ['note', null],
+          ['status_changed', 'applied'],
+          ['job_offer_linked', null],
+          ['note', null],
+          ['status_changed', 'interviewing'],
+          ['status_changed', 'rejected'],
+        ]);
+        const times = stored.events.map((event) => event.createdAt.getTime());
+        expect(new Set(times).size).toBe(times.length);
+        expect(times).toEqual([...times].sort((x, y) => x - y));
+        expect(stored.updatedAt.getTime()).toBeGreaterThan(times.at(-1) ?? 0);
+        expect(replayStatus(stored.events)).toBe(stored.status);
+        expect(stored.status).toBe('rejected');
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

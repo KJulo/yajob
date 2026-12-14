@@ -22,8 +22,9 @@ export class InvalidStatusTransitionError extends Error {
 }
 
 /**
- * The job offer link is refused: the application is already linked to an offer (`already-linked`),
- * or the offer belongs to another application (`offer-taken`).
+ * The job offer link is refused. `already-linked`: the application is already linked, to
+ * `jobOfferId`, and `requestedJobOfferId` is the offer the caller asked for. `offer-taken`: the
+ * offer `jobOfferId` belongs to another application.
  */
 export class ApplicationJobOfferConflictError extends Error {
   override readonly name = 'ApplicationJobOfferConflictError';
@@ -32,10 +33,11 @@ export class ApplicationJobOfferConflictError extends Error {
     readonly reason: 'already-linked' | 'offer-taken',
     readonly jobOfferId: string,
     readonly applicationId?: string,
+    readonly requestedJobOfferId?: string,
   ) {
     super(
       reason === 'already-linked'
-        ? `Application "${applicationId ?? ''}" is already linked to a job offer.`
+        ? `Application "${applicationId ?? ''}" is already linked to job offer "${jobOfferId}".`
         : `Job offer "${jobOfferId}" is already linked to another application.`,
     );
   }

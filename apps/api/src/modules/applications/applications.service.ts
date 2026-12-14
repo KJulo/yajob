@@ -75,13 +75,24 @@ const INITIAL_STATUSES: readonly ApplicationStatus[] = [
 // statement may wait for, so a transaction queued behind a scrape is not cut short by Prisma.
 const TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 15_000 } as const;
 
+/** Newest event first: the reverse of `EVENT_ORDER`. */
+const EVENT_ORDER_DESC = [
+  { createdAt: 'desc' },
+  { id: 'desc' },
+] satisfies Prisma.ApplicationEventOrderByWithRelationInput[];
+
+/** Oldest event first. `createdAt` follows commit order (see `nextEventTime`); id breaks ties. */
 const EVENT_ORDER = [
   { createdAt: 'asc' },
   { id: 'asc' },
 ] satisfies Prisma.ApplicationEventOrderByWithRelationInput[];
 
-/** Only ASCII whitespace counts as blank; other code points are left to the CLI's sanitizing. */
-const BLANK = /^[ \t\r\n]*$/;
+/**
+ * Only ASCII whitespace (tab, line feed, vertical tab, form feed, carriage return, space) counts as
+ * blank; other code points are left to the CLI's sanitizing.
+ */
+// eslint-disable-next-line no-control-regex -- the ASCII whitespace range, tab to carriage return.
+const BLANK = /^[\x09-\x0d\x20]*$/;
 
 /** Rejects a missing, empty or blank required text. */
 function requireText(field: string, value: string): string {
@@ -178,7 +189,10 @@ export class ApplicationsService {
       input.note === undefined || input.note === null ? null : requireText('note', input.note);
     // An insert is a write from the first statement, so `create` follows the write-first rule.
     return this.prisma.$transaction(async (tx) => {
+      // A new application has no events yet, so the clock alone orders them.
       const now = new Date();
+      // The note event, when there is one, comes one millisecond after the `created` event.
+      const noteAt = new Date(now.getTime() + 1);
       let application: Application;
       try {
         application = await tx.application.create({
@@ -192,7 +206,7 @@ export class ApplicationsService {
             status,
             appliedAt: status === ApplicationStatus.applied ? now : null,
             createdAt: now,
-            updatedAt: now,
+            updatedAt: note === null ? now : noteAt,
           },
         });
       } catch (error) {
@@ -214,7 +228,7 @@ export class ApplicationsService {
             applicationId: application.id,
             type: ApplicationEventType.note,
             note,
-            createdAt: now,
+            createdAt: noteAt,
           },
         });
       }
@@ -240,7 +254,7 @@ export class ApplicationsService {
       const current = await this.lock(tx, id);
       const from = current.status;
       if (!canTransition(from, to)) throw new InvalidStatusTransitionError(from, to);
-      const now = new Date();
+      const now = await this.nextEventTime(tx, id);
       const updated = await tx.application.update({
         where: { id },
         data: {
@@ -271,7 +285,7 @@ export class ApplicationsService {
     const note = requireText('note', text);
     return this.prisma.$transaction(async (tx) => {
       await this.lock(tx, id);
-      const now = new Date();
+      const now = await this.nextEventTime(tx, id);
       await tx.application.update({ where: { id }, data: { updatedAt: now } });
       return tx.applicationEvent.create({
         data: { applicationId: id, type: ApplicationEventType.note, note, createdAt: now },
@@ -289,9 +303,14 @@ export class ApplicationsService {
     return this.prisma.$transaction(async (tx) => {
       const current = await this.lock(tx, id);
       if (current.jobOfferId !== null) {
-        throw new ApplicationJobOfferConflictError('already-linked', jobOfferId, id);
+        throw new ApplicationJobOfferConflictError(
+          'already-linked',
+          current.jobOfferId,
+          id,
+          jobOfferId,
+        );
       }
-      const now = new Date();
+      const now = await this.nextEventTime(tx, id);
       let updated: Application;
       try {
         updated = await tx.application.update({
@@ -324,7 +343,7 @@ export class ApplicationsService {
     const name = requireText('contact name', input.name);
     return this.prisma.$transaction(async (tx) => {
       await this.lock(tx, id);
-      const now = new Date();
+      const now = await this.nextEventTime(tx, id);
       await tx.application.update({ where: { id }, data: { updatedAt: now } });
       return tx.contact.create({
         data: {
@@ -341,13 +360,18 @@ export class ApplicationsService {
 
   /** The application with its events (chronological, ties by id) and contacts (oldest first). */
   async get(id: string): Promise<ApplicationWithHistory> {
-    const application = await this.prisma.application.findUnique({
-      where: { id },
-      include: {
-        events: { orderBy: EVENT_ORDER },
-        contacts: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
-      },
-    });
+    // One transaction, so the application, its events and its contacts come from one snapshot.
+    const application = await this.prisma.$transaction(
+      (tx) =>
+        tx.application.findUnique({
+          where: { id },
+          include: {
+            events: { orderBy: EVENT_ORDER },
+            contacts: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+          },
+        }),
+      TRANSACTION_OPTIONS,
+    );
     if (application === null) throw new ApplicationNotFoundError(id);
     return application;
   }
@@ -370,6 +394,25 @@ export class ApplicationsService {
       where,
       orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
     });
+  }
+
+  /**
+   * The timestamp for the next write on an application, called with the write lock held: the
+   * current time, or one millisecond after the application's latest event when the clock has not
+   * moved past it (same millisecond, another process's clock behind). Events then sort in commit
+   * order by `createdAt` alone, and `updatedAt` never moves backwards.
+   */
+  private async nextEventTime(tx: Prisma.TransactionClient, id: string): Promise<Date> {
+    const latest = await tx.applicationEvent.findFirst({
+      where: { applicationId: id },
+      orderBy: EVENT_ORDER_DESC,
+      select: { createdAt: true },
+    });
+    const now = new Date();
+    if (latest !== null && now.getTime() <= latest.createdAt.getTime()) {
+      return new Date(latest.createdAt.getTime() + 1);
+    }
+    return now;
   }
 
   /**

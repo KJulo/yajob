@@ -202,12 +202,17 @@ timestamps it stores, taken after that write, follow commit order.
 same transaction: `created` (with `toStatus`, the initial status, and the `jobOfferId` it was
 created with), `status_changed` (`fromStatus`,
 `toStatus` and an optional `note`), `note` and `job_offer_linked`. Events are read chronologically,
-ties broken by id. Replaying them (the `created` event's `toStatus`, then each `status_changed`
+and `createdAt` follows commit order even across processes: with the write lock held, a write takes
+the current time or, when the clock has not moved past the application's latest event (same
+millisecond, or another process's clock behind), one millisecond after it; the `note` event of a
+`create` comes one millisecond after its `created` event. Ties are still broken by id, but no
+longer happen within one application. Replaying them (the `created` event's `toStatus`, then each `status_changed`
 event's `toStatus`, see `replayStatus`) gives the stored `status`; the column is kept as well so
 lists can filter and index on it without reading the history.
 
-**`updatedAt` is the last activity.** Every event write, and adding a contact, bumps
-`Application.updatedAt` in the same transaction. Lists sort by it (`updatedAt` desc, then id) and
+**`updatedAt` is the last activity.** Every event write bumps `Application.updatedAt` in the same
+transaction, set to the latest event's timestamp. Adding a contact also bumps `updatedAt`, but writes
+no event: contacts are not part of the status history. Lists sort by it (`updatedAt` desc, then id) and
 filter on it ("active since").
 
 **Job offer link and snapshots.** `jobOfferId` is optional and unique: an application is for at
