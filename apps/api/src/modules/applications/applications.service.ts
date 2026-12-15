@@ -1,4 +1,7 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+
+import type { Env } from '../../config/env.js';
 
 import {
   type Application,
@@ -14,11 +17,16 @@ import {
 import {
   ApplicationJobOfferConflictError,
   ApplicationNotFoundError,
+  FollowUpOnFinalApplicationError,
   InvalidApplicationInputError,
   InvalidStatusTransitionError,
   JobOfferNotFoundError,
 } from './application.errors.js';
-import { canTransition } from './transitions.js';
+import { ALLOWED_TRANSITIONS, canTransition } from './transitions.js';
+
+const FINAL_STATUSES = Object.values(ApplicationStatus).filter(
+  (status) => ALLOWED_TRANSITIONS[status].length === 0,
+);
 
 /** Statuses a new application may start in. */
 export type InitialApplicationStatus =
@@ -172,7 +180,25 @@ export function replayStatus(events: readonly ApplicationEvent[]): ApplicationSt
  */
 @Injectable()
 export class ApplicationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly followUpDays: number;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    config: ConfigService<Env, true>,
+  ) {
+    this.followUpDays = config.get('FOLLOW_UP_DAYS', { infer: true });
+  }
+
+  private followUpFor(
+    status: ApplicationStatus,
+    now: Date,
+    current?: Date | null,
+    preserveCleared = false,
+  ): Date | null {
+    if (FINAL_STATUSES.includes(status) || (preserveCleared && current === null)) return null;
+    const next = new Date(now.getTime() + this.followUpDays * 86_400_000);
+    return current != null && current > next ? current : next;
+  }
 
   /** Creates an application with its `created` event, plus a `note` event when `note` is given. */
   async create(input: CreateApplicationInput): Promise<Application> {
@@ -211,6 +237,7 @@ export class ApplicationsService {
               appliedAt: status === ApplicationStatus.applied ? now : null,
               createdAt: now,
               updatedAt: note === null ? now : noteAt,
+              followUpAt: this.followUpFor(status, note === null ? now : noteAt),
             },
           });
         } catch (error) {
@@ -266,6 +293,7 @@ export class ApplicationsService {
           data: {
             status: to,
             updatedAt: now,
+            followUpAt: this.followUpFor(to, now, current.followUpAt),
             // The first time it is applied for; a later move keeps the original date.
             ...(to === ApplicationStatus.applied && current.appliedAt === null
               ? { appliedAt: now }
@@ -292,9 +320,15 @@ export class ApplicationsService {
     return this.busyAware(async () => {
       const note = requireText('note', text);
       return this.prisma.$transaction(async (tx) => {
-        await this.lock(tx, id);
+        const current = await this.lock(tx, id);
         const now = await this.nextEventTime(tx, id);
-        await tx.application.update({ where: { id }, data: { updatedAt: now } });
+        await tx.application.update({
+          where: { id },
+          data: {
+            updatedAt: now,
+            followUpAt: this.followUpFor(current.status, now, current.followUpAt, true),
+          },
+        });
         return tx.applicationEvent.create({
           data: { applicationId: id, type: ApplicationEventType.note, note, createdAt: now },
         });
@@ -331,6 +365,7 @@ export class ApplicationsService {
               company: current.company ?? optionalText(input.company),
               source: current.source ?? optionalText(input.source),
               updatedAt: now,
+              followUpAt: this.followUpFor(current.status, now, current.followUpAt, true),
             },
           });
         } catch (error) {
@@ -354,9 +389,15 @@ export class ApplicationsService {
     return this.busyAware(async () => {
       const name = requireText('contact name', input.name);
       return this.prisma.$transaction(async (tx) => {
-        await this.lock(tx, id);
+        const current = await this.lock(tx, id);
         const now = await this.nextEventTime(tx, id);
-        await tx.application.update({ where: { id }, data: { updatedAt: now } });
+        await tx.application.update({
+          where: { id },
+          data: {
+            updatedAt: now,
+            followUpAt: this.followUpFor(current.status, now, current.followUpAt, true),
+          },
+        });
         return tx.contact.create({
           data: {
             applicationId: id,
@@ -369,6 +410,41 @@ export class ApplicationsService {
         });
       }, TRANSACTION_OPTIONS);
     });
+  }
+
+  /** Set or clear a reminder, recording activity without an event. */
+  async setFollowUp(id: string, delayMs: number | null): Promise<Application> {
+    return this.busyAware(async () => {
+      if (delayMs !== null && (!Number.isSafeInteger(delayMs) || delayMs <= 0)) {
+        throw new InvalidApplicationInputError(
+          'delayMs',
+          'The delay must be a positive safe integer.',
+        );
+      }
+      return this.prisma.$transaction(async (tx) => {
+        const current = await this.lock(tx, id);
+        if (FINAL_STATUSES.includes(current.status))
+          throw new FollowUpOnFinalApplicationError(id, current.status);
+        const now = await this.nextEventTime(tx, id);
+        return tx.application.update({
+          where: { id },
+          data: {
+            updatedAt: now,
+            followUpAt: delayMs === null ? null : new Date(now.getTime() + delayMs),
+          },
+        });
+      }, TRANSACTION_OPTIONS);
+    });
+  }
+
+  /** Due reminders, earliest first. */
+  async dueFollowUps(now: Date = new Date()): Promise<Application[]> {
+    return this.busyAware(() =>
+      this.prisma.application.findMany({
+        where: { status: { notIn: FINAL_STATUSES }, followUpAt: { lte: now } },
+        orderBy: [{ followUpAt: 'asc' }, { id: 'asc' }],
+      }),
+    );
   }
 
   /** The application with its events (chronological, ties by id) and contacts (oldest first). */
@@ -420,6 +496,7 @@ export class ApplicationsService {
       if (
         error instanceof DatabaseBusyError ||
         error instanceof ApplicationNotFoundError ||
+        error instanceof FollowUpOnFinalApplicationError ||
         error instanceof InvalidStatusTransitionError ||
         error instanceof ApplicationJobOfferConflictError ||
         error instanceof JobOfferNotFoundError ||

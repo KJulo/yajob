@@ -1,3 +1,5 @@
+import { ConfigService } from '@nestjs/config';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestDatabase, type TestDatabase } from '../../../test/database.js';
@@ -5,11 +7,15 @@ import { ApplicationStatus, DatabaseBusyError, type PrismaService } from '../../
 import {
   ApplicationJobOfferConflictError,
   ApplicationNotFoundError,
+  FollowUpOnFinalApplicationError,
   InvalidApplicationInputError,
   InvalidStatusTransitionError,
   JobOfferNotFoundError,
 } from './application.errors.js';
+import type { Env } from '../../config/env.js';
 import { ApplicationsService, replayStatus } from './applications.service.js';
+
+const config = { get: () => 7 } as unknown as ConfigService<Env, true>;
 
 describe('ApplicationsService', () => {
   let db: TestDatabase;
@@ -17,7 +23,7 @@ describe('ApplicationsService', () => {
 
   beforeEach(async () => {
     db = await createTestDatabase();
-    applications = new ApplicationsService(db.prisma as unknown as PrismaService);
+    applications = new ApplicationsService(db.prisma as unknown as PrismaService, config);
   });
 
   afterEach(async () => {
@@ -42,6 +48,111 @@ describe('ApplicationsService', () => {
   async function tick(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
+
+  it('updates reminders with activity and clears them for final statuses', async () => {
+    const check = (application: { updatedAt: Date; followUpAt: Date | null }) => {
+      expect(application.followUpAt?.getTime()).toBe(
+        application.updatedAt.getTime() + 7 * 86_400_000,
+      );
+    };
+    const created = await applications.create({ url: 'https://example.com', note: 'note' });
+    check(created);
+    check((await applications.changeStatus(created.id, ApplicationStatus.applied)).application);
+    await applications.addNote(created.id, 'note');
+    check(await applications.get(created.id));
+    await seedOffer('reminder-offer');
+    check(await applications.linkJobOffer(created.id, { jobOfferId: 'reminder-offer' }));
+    await applications.addContact(created.id, { name: 'Contact' });
+    check(await applications.get(created.id));
+    check(
+      (await applications.changeStatus(created.id, ApplicationStatus.interviewing)).application,
+    );
+    check((await applications.changeStatus(created.id, ApplicationStatus.offer)).application);
+    expect(
+      (await applications.changeStatus(created.id, ApplicationStatus.withdrawn)).application
+        .followUpAt,
+    ).toBeNull();
+    const rejected = await applications.create({
+      url: 'https://example.com/rejected',
+      status: 'applied',
+    });
+    expect(
+      (await applications.changeStatus(rejected.id, ApplicationStatus.rejected)).application
+        .followUpAt,
+    ).toBeNull();
+    await applications.addNote(rejected.id, 'final note');
+    expect((await applications.get(rejected.id)).followUpAt).toBeNull();
+  });
+
+  it('sets and clears reminders as activity without events and refuses final applications', async () => {
+    const created = await applications.create({ url: 'https://example.com', status: 'applied' });
+    const before = await applications.history(created.id);
+    const updated = await applications.setFollowUp(created.id, 12345);
+    expect(updated.followUpAt?.getTime()).toBe(updated.updatedAt.getTime() + 12345);
+    expect(updated.updatedAt.getTime()).toBeGreaterThan(created.updatedAt.getTime());
+    expect(await applications.history(created.id)).toEqual(before);
+    expect((await applications.setFollowUp(created.id, null)).followUpAt).toBeNull();
+    for (const invalid of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(applications.setFollowUp(created.id, invalid)).rejects.toBeInstanceOf(
+        InvalidApplicationInputError,
+      );
+    }
+    await applications.changeStatus(created.id, ApplicationStatus.rejected);
+    const final = await applications.get(created.id);
+    await expect(applications.setFollowUp(created.id, 1000)).rejects.toBeInstanceOf(
+      FollowUpOnFinalApplicationError,
+    );
+    expect(await applications.get(created.id)).toEqual(final);
+  });
+
+  it('preserves a later manual reminder through status changes, notes, contacts and links', async () => {
+    const app = await applications.create({ url: 'https://example.com' });
+    const reminder = await applications.setFollowUp(app.id, 30 * 86_400_000);
+    const expected = reminder.followUpAt;
+    expect(
+      (await applications.changeStatus(app.id, ApplicationStatus.applied)).application.followUpAt,
+    ).toEqual(expected);
+    await applications.addNote(app.id, 'note');
+    expect((await applications.get(app.id)).followUpAt).toEqual(expected);
+    await applications.addContact(app.id, { name: 'contact' });
+    expect((await applications.get(app.id)).followUpAt).toEqual(expected);
+    await seedOffer('later-reminder');
+    expect(
+      (await applications.linkJobOffer(app.id, { jobOfferId: 'later-reminder' })).followUpAt,
+    ).toEqual(expected);
+  });
+
+  it('keeps cleared reminders through notes, contacts and links until a status change', async () => {
+    const app = await applications.create({ url: 'https://example.com' });
+    await applications.setFollowUp(app.id, null);
+    await applications.addNote(app.id, 'note');
+    expect((await applications.get(app.id)).followUpAt).toBeNull();
+    await applications.addContact(app.id, { name: 'contact' });
+    expect((await applications.get(app.id)).followUpAt).toBeNull();
+    await seedOffer('cleared-reminder');
+    expect(
+      (await applications.linkJobOffer(app.id, { jobOfferId: 'cleared-reminder' })).followUpAt,
+    ).toBeNull();
+    const moved = (await applications.changeStatus(app.id, ApplicationStatus.applied)).application;
+    expect(moved.followUpAt?.getTime()).toBe(moved.updatedAt.getTime() + 7 * 86_400_000);
+  });
+
+  it('returns only due non-final reminders ordered by date and id', async () => {
+    const now = new Date('2026-01-10T00:00:00Z');
+    for (const [id, date, status] of [
+      ['b', '2026-01-08', 'saved'],
+      ['a', '2026-01-08', 'saved'],
+      ['c', '2026-01-09', 'applied'],
+      ['future', '2026-01-11', 'saved'],
+      ['final', '2026-01-01', 'rejected'],
+    ] as const) {
+      await db.prisma.application.create({
+        data: { id, url: 'https://example.com', status, followUpAt: new Date(date) },
+      });
+    }
+    await db.prisma.application.create({ data: { id: 'null', url: 'https://example.com' } });
+    expect((await applications.dueFollowUps(now)).map(({ id }) => id)).toEqual(['a', 'b', 'c']);
+  });
 
   describe('create', () => {
     it('creates a saved application with a created event', async () => {
@@ -587,6 +698,8 @@ describe('database failures', () => {
     ['get', (service: ApplicationsService) => service.get('id')],
     ['history', (service: ApplicationsService) => service.history('id')],
     ['list', (service: ApplicationsService) => service.list()],
+    ['setFollowUp', (service: ApplicationsService) => service.setFollowUp('id', 1000)],
+    ['dueFollowUps', (service: ApplicationsService) => service.dueFollowUps()],
   ] as const;
 
   it.each(calls)('wraps transient failures from %s once with their cause', async (_name, call) => {
@@ -599,7 +712,7 @@ describe('database failures', () => {
         $transaction: reject,
         application: { findMany: reject },
       } as unknown as PrismaService;
-      const error: unknown = await call(new ApplicationsService(prisma)).catch(
+      const error: unknown = await call(new ApplicationsService(prisma, config)).catch(
         (failure: unknown) => failure,
       );
       expect(error).toBeInstanceOf(DatabaseBusyError);
@@ -616,6 +729,8 @@ describe('database failures', () => {
     const prisma = {
       $transaction: vi.fn().mockRejectedValue(original),
     } as unknown as PrismaService;
-    await expect(new ApplicationsService(prisma).addNote('id', 'note')).rejects.toBe(original);
+    await expect(new ApplicationsService(prisma, config).addNote('id', 'note')).rejects.toBe(
+      original,
+    );
   });
 });

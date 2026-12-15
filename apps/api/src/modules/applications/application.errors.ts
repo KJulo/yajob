@@ -63,3 +63,15 @@ export class InvalidApplicationInputError extends RangeError {
     super(message);
   }
 }
+
+/** A final application cannot have a follow-up reminder. */
+export class FollowUpOnFinalApplicationError extends Error {
+  override readonly name = 'FollowUpOnFinalApplicationError';
+
+  constructor(
+    readonly applicationId: string,
+    readonly status: ApplicationStatus,
+  ) {
+    super(`Application ${applicationId} is ${status}; final applications have no follow-up.`);
+  }
+}

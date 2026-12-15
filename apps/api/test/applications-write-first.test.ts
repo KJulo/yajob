@@ -1,5 +1,8 @@
+import { ConfigService } from '@nestjs/config';
+
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import type { Env } from '../src/config/env.js';
 import type { PrismaService } from '../src/database/index.js';
 import { createSqliteAdapter } from '../src/database/sqlite-adapter.js';
 import { PrismaClient } from '../src/generated/prisma/client.js';
@@ -25,7 +28,10 @@ describe('ApplicationsService write-first transactions', () => {
     client.$on('query', (event) => {
       statements.push(event.query);
     });
-    applications = new ApplicationsService(client as unknown as PrismaService);
+    applications = new ApplicationsService(
+      client as unknown as PrismaService,
+      { get: () => 7 } as unknown as ConfigService<Env, true>,
+    );
   });
 
   afterEach(async () => {

@@ -13,6 +13,7 @@ export {
 export {
   ApplicationJobOfferConflictError,
   ApplicationNotFoundError,
+  FollowUpOnFinalApplicationError,
   InvalidApplicationInputError,
   InvalidStatusTransitionError,
   JobOfferNotFoundError,
