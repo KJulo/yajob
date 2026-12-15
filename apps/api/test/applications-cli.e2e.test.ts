@@ -42,7 +42,8 @@ describe('application CLI', () => {
       expect(await yajob('apply', 'offer')).toEqual({
         exitCode: 1,
         stdout: '',
-        stderr: 'yajob: The database is busy (a scrape may be writing). Try again in a moment.\n',
+        stderr:
+          'yajob: The database is busy (a scrape may be writing). Try again in a moment. (query failed)\n',
       });
       expect(findById).toHaveBeenCalledOnce();
     } finally {

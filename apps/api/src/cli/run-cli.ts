@@ -168,8 +168,19 @@ function reportFailure(error: unknown, streams: CliStreams): number {
     return Number.isInteger(error.exitCode) && error.exitCode > 0 ? error.exitCode : 1;
   }
   if (error instanceof DatabaseBusyError || classifyDatabaseFailure(error) === 'retryable') {
+    const original = error instanceof DatabaseBusyError ? error.cause : error;
+    const message =
+      original instanceof Error
+        ? original.message
+        : !(error instanceof DatabaseBusyError) &&
+            typeof original === 'object' &&
+            original !== null &&
+            'message' in original &&
+            typeof original.message === 'string'
+          ? original.message
+          : String(original);
     streams.err(
-      `${CLI_NAME}: The database is busy (a scrape may be writing). Try again in a moment.\n`,
+      `${CLI_NAME}: The database is busy (a scrape may be writing). Try again in a moment. (${message.replace(/\s*\n\s*/g, ' ')})\n`,
     );
     return 1;
   }
