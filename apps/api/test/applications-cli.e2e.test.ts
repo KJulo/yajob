@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { runCli } from '../src/cli/run-cli.js';
+import { JobOfferQueryService } from '../src/modules/discovery/index.js';
 import { createTestDatabase, type TestDatabase } from './database.js';
 
 async function yajob(...args: string[]) {
@@ -31,6 +32,23 @@ describe('application CLI', () => {
     if (previous === undefined) delete process.env.DATABASE_URL;
     else process.env.DATABASE_URL = previous;
     await db.cleanup();
+  });
+
+  it('explains a busy database when an offer lookup fails', async () => {
+    const findById = vi
+      .spyOn(JobOfferQueryService.prototype, 'findById')
+      .mockRejectedValue(new Error('query failed', { cause: { code: 'SQLITE_BUSY' } }));
+    try {
+      expect(await yajob('apply', 'offer')).toEqual({
+        exitCode: 1,
+        stdout: '',
+        stderr:
+          'yajob: The database is busy (a scrape may be writing). Try again in a moment. (query failed)\n',
+      });
+      expect(findById).toHaveBeenCalledOnce();
+    } finally {
+      findById.mockRestore();
+    }
   });
 
   it('creates offer snapshots safely and rejects duplicate and unknown offers', async () => {

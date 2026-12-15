@@ -8,6 +8,7 @@ import { CliOutput, type CliStreams } from '../src/cli/cli-output.js';
 import { CLI_COMMAND_MODULES } from '../src/cli/commands/index.js';
 import { runCli, type RunCliOptions } from '../src/cli/run-cli.js';
 import * as version from '../src/config/version.js';
+import { DatabaseBusyError } from '../src/database/index.js';
 import { PrismaService } from '../src/database/prisma.service.js';
 import { DiscoveryModule, JobProviderRegistry } from '../src/modules/discovery/index.js';
 
@@ -121,6 +122,23 @@ describe('yajob', () => {
     });
     const result = await yajob(['--help']);
     expect(result).toEqual({ exitCode: 1, stdout: '', stderr: 'yajob: invalid manifest\n' });
+  });
+
+  it.each([
+    new DatabaseBusyError(new Error('busy\n  original')),
+    new DatabaseBusyError('busy\n  original'),
+    { code: 'P2028', message: 'busy\n  original' },
+  ])('explains a busy database: %o', async (failure) => {
+    vi.spyOn(version, 'readApiVersion').mockImplementation(() => {
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise non-Error database failures.
+      throw failure;
+    });
+    expect(await yajob(['--help'])).toEqual({
+      exitCode: 1,
+      stdout: '',
+      stderr:
+        'yajob: The database is busy (a scrape may be writing). Try again in a moment. (busy original)\n',
+    });
   });
 
   it('restores the caller’s Nest logger after running', async () => {

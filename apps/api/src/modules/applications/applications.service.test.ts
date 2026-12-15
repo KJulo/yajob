@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestDatabase, type TestDatabase } from '../../../test/database.js';
-import { ApplicationStatus, type PrismaService } from '../../database/index.js';
+import { ApplicationStatus, DatabaseBusyError, type PrismaService } from '../../database/index.js';
 import {
   ApplicationJobOfferConflictError,
   ApplicationNotFoundError,
@@ -568,5 +568,54 @@ describe('ApplicationsService', () => {
         jobOfferId: 'offer-1',
       });
     });
+  });
+});
+
+describe('database failures', () => {
+  const calls = [
+    ['create', (service: ApplicationsService) => service.create({ url: 'https://example.com' })],
+    [
+      'changeStatus',
+      (service: ApplicationsService) => service.changeStatus('id', ApplicationStatus.applied),
+    ],
+    ['addNote', (service: ApplicationsService) => service.addNote('id', 'note')],
+    [
+      'linkJobOffer',
+      (service: ApplicationsService) => service.linkJobOffer('id', { jobOfferId: 'offer' }),
+    ],
+    ['addContact', (service: ApplicationsService) => service.addContact('id', { name: 'name' })],
+    ['get', (service: ApplicationsService) => service.get('id')],
+    ['history', (service: ApplicationsService) => service.history('id')],
+    ['list', (service: ApplicationsService) => service.list()],
+  ] as const;
+
+  it.each(calls)('wraps transient failures from %s once with their cause', async (_name, call) => {
+    for (const original of [
+      { code: 'P2028' },
+      { cause: { meta: { driverAdapterError: { code: 'SQLITE_BUSY' } } } },
+    ]) {
+      const reject = vi.fn().mockRejectedValue(original);
+      const prisma = {
+        $transaction: reject,
+        application: { findMany: reject },
+      } as unknown as PrismaService;
+      const error: unknown = await call(new ApplicationsService(prisma)).catch(
+        (failure: unknown) => failure,
+      );
+      expect(error).toBeInstanceOf(DatabaseBusyError);
+      expect((error as DatabaseBusyError).cause).toBe(original);
+      expect(reject).toHaveBeenCalledOnce();
+    }
+  });
+
+  it.each([
+    new ApplicationNotFoundError('id'),
+    { code: 'SQLITE_CORRUPT' },
+    new DatabaseBusyError(new Error('original')),
+  ])('preserves domain, fatal and already wrapped errors: %o', async (original) => {
+    const prisma = {
+      $transaction: vi.fn().mockRejectedValue(original),
+    } as unknown as PrismaService;
+    await expect(new ApplicationsService(prisma).addNote('id', 'note')).rejects.toBe(original);
   });
 });

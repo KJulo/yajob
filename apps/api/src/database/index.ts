@@ -1,5 +1,6 @@
-// Shared database infrastructure: the Prisma client as a Nest provider, plus the generated model
-// types and enums. Import them from here rather than from `src/generated/prisma`.
+// Shared database infrastructure: the Prisma client as a Nest provider, database-failure helpers,
+// and generated model types and enums. Import them here rather than from `src/generated/prisma`.
+export { classifyDatabaseFailure, DatabaseBusyError } from './database-failure.js';
 export { DatabaseModule } from './database.module.js';
 export { PrismaService } from './prisma.service.js';
 export {

@@ -5,6 +5,7 @@ import { CommandRunner, CommandRunnerModule, CommandRunnerService } from 'nest-c
 import { Logger } from 'nestjs-pino';
 
 import { readApiVersion } from '../config/version.js';
+import { classifyDatabaseFailure, DatabaseBusyError } from '../database/index.js';
 import { CliError } from './cli-error.js';
 import { type CliStreams, PROCESS_STREAMS } from './cli-output.js';
 import { CLI_NAME, CliProgram } from './cli-program.js';
@@ -165,6 +166,23 @@ function reportFailure(error: unknown, streams: CliStreams): number {
   if (error instanceof CliError) {
     streams.err(`${CLI_NAME}: ${error.message}\n`);
     return Number.isInteger(error.exitCode) && error.exitCode > 0 ? error.exitCode : 1;
+  }
+  if (error instanceof DatabaseBusyError || classifyDatabaseFailure(error) === 'retryable') {
+    const original = error instanceof DatabaseBusyError ? error.cause : error;
+    const message =
+      original instanceof Error
+        ? original.message
+        : !(error instanceof DatabaseBusyError) &&
+            typeof original === 'object' &&
+            original !== null &&
+            'message' in original &&
+            typeof original.message === 'string'
+          ? original.message
+          : String(original);
+    streams.err(
+      `${CLI_NAME}: The database is busy (a scrape may be writing). Try again in a moment. (${message.replace(/\s*\n\s*/g, ' ')})\n`,
+    );
+    return 1;
   }
   const message = error instanceof Error ? error.message : String(error);
   streams.err(`${CLI_NAME}: ${message.replace(/\s*\n\s*/g, ' ')}\n`);
