@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { formatLocalDateTime } from '../src/cli/format-local-date.js';
 import { runCli } from '../src/cli/run-cli.js';
 import { JobOfferQueryService } from '../src/modules/discovery/index.js';
 import { createTestDatabase, type TestDatabase } from './database.js';
@@ -55,15 +56,23 @@ describe('application CLI', () => {
     expect((await yajob('reminders')).stdout).toContain('No follow-ups due.');
     await yajob('apply', 'https://example.com', '--status', 'applied');
     const app = await db.prisma.application.findFirstOrThrow();
-    expect((await yajob('remind', app.id, '--in', '2d')).stdout).toContain(
-      `Follow-up for application ${app.id} set to`,
+    const remind = await yajob('remind', app.id, '--in', '2d');
+    const updated = await db.prisma.application.findUniqueOrThrow({ where: { id: app.id } });
+    expect(updated.followUpAt).not.toBeNull();
+    if (updated.followUpAt === null) throw new Error('Expected followUpAt to be set.');
+    expect(remind.stdout).toBe(
+      `Follow-up for application ${app.id} set to ${formatLocalDateTime(updated.followUpAt)}.\n`,
     );
     expect((await yajob('reminders')).stdout).toContain('No follow-ups due.');
+    const dueAt = new Date(2020, 0, 5, 9, 5, 30);
     await db.prisma.application.update({
       where: { id: app.id },
-      data: { followUpAt: new Date('2020-01-01') },
+      data: { followUpAt: dueAt },
     });
-    expect((await yajob('reminders')).stdout).toContain(app.id);
+    const dueOutput = (await yajob('reminders')).stdout;
+    expect(dueOutput).toContain(app.id);
+    expect(dueOutput).toContain(formatLocalDateTime(dueAt));
+    expect(dueOutput).toContain('2020-01-05 09:05');
     expect((await yajob('remind', app.id, '--clear')).stdout).toContain(
       `Follow-up for application ${app.id} cleared.`,
     );

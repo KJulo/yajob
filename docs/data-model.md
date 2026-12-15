@@ -215,15 +215,18 @@ which is enough and keeps it in the same row the write-first lock already takes.
 to activity time plus `FOLLOW_UP_DAYS`. A move to a non-final status sets it to the later of its
 existing value and activity time plus `FOLLOW_UP_DAYS`, re-arming a cleared reminder; a final status
 clears it in the same transaction. Notes, contacts and links move an existing reminder to at least
-activity time plus `FOLLOW_UP_DAYS`, but leave a cleared reminder alone. `remind` sets or clears it
-and counts as activity without writing an event, so history stays about the application.
-Applications predating the migration have no reminder until a status change or `remind` sets one.
-Due reminders show only in `reminders`.
+activity time plus `FOLLOW_UP_DAYS`, but leave a cleared reminder alone. Because of this max rule,
+a reminder set with `remind` shorter than `FOLLOW_UP_DAYS` is moved later by the next note,
+contact or link. `remind` sets or clears it and counts as activity without writing an event, so
+history stays about the application. A backfill migration set `followUpAt` to `updatedAt` plus 7
+days on non-final applications untouched since the reminders migration; those touched in between
+keep no reminder until a status change or `remind` sets one. Due reminders show only in
+`reminders`.
 
 **`updatedAt` is the last activity.** Every event write bumps `Application.updatedAt` in the same
-transaction, set to the latest event's timestamp. Adding a contact also bumps `updatedAt`, but writes
-no event: contacts are not part of the status history. Lists sort by it (`updatedAt` desc, then id) and
-filter on it ("active since").
+transaction, set to the latest event's timestamp. Adding a contact or running `remind` (set or
+clear) also bumps `updatedAt` without writing an event: contacts and reminders are not part of the
+status history. Lists sort by it (`updatedAt` desc, then id) and filter on it ("active since").
 
 **Job offer link and snapshots.** `jobOfferId` is optional and unique: an application is for at
 most one stored posting and a posting has at most one application. `url` is required and copied
