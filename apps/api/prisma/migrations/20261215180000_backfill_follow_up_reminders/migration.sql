@@ -4,18 +4,20 @@
 --     (e.g. '2026-12-10T12:34:56.789+00:00').
 --   * `_prisma_migrations.finished_at`: INTEGER, Unix epoch milliseconds
 --     (e.g. 1797356986488).
--- Both sides are compared as Unix seconds (sub-second precision); if the migration row is
--- absent or `finished_at` is NULL, the subquery returns NULL and no rows are updated.
+-- The 7-day offset is the `FOLLOW_UP_DAYS` default, fixed here because SQL cannot read the env.
+-- Both sides are compared with `julianday()` (supported on every SQLite 3.x); if the migration
+-- row is absent or `finished_at` is NULL, the subquery returns NULL and no rows are updated.
 UPDATE "Application"
-SET "followUpAt" = strftime('%Y-%m-%dT%H:%M:%f+00:00', "updatedAt", '+7 days')
+SET "followUpAt" = strftime('%Y-%m-%dT%H:%M:%f', "updatedAt", '+7 days') || '+00:00'
 WHERE "followUpAt" IS NULL
   AND "status" NOT IN ('rejected', 'withdrawn')
-  AND unixepoch("updatedAt", 'subsec') < (
+  AND typeof("updatedAt") = 'text'
+  AND julianday("updatedAt") < (
     SELECT MIN(
       CASE typeof("finished_at")
-        WHEN 'integer' THEN "finished_at" / 1000.0
-        WHEN 'real' THEN "finished_at" / 1000.0
-        ELSE unixepoch("finished_at", 'subsec')
+        WHEN 'integer' THEN julianday("finished_at" / 1000.0, 'unixepoch')
+        WHEN 'real' THEN julianday("finished_at" / 1000.0, 'unixepoch')
+        ELSE julianday("finished_at")
       END
     )
     FROM "_prisma_migrations"

@@ -38,6 +38,7 @@ describe('follow-up reminders backfill migration', () => {
     expect(meta).toEqual([{ fin_type: 'integer' }]);
 
     const preUpdatedAt = new Date('2026-12-10T12:34:56.789Z');
+    const nonZeroMsUpdatedAt = new Date('2026-12-09T07:08:09.456Z');
     const oneMsBefore = new Date(migrationAt.getTime() - 1);
     const postUpdatedAt = new Date(migrationAt.getTime() + 1);
     const existingFollowUp = new Date('2026-12-30T08:00:00.000Z');
@@ -107,6 +108,28 @@ describe('follow-up reminders backfill migration', () => {
       },
     });
 
+    // Dedicated row with non-zero milliseconds to verify exact ms preservation through Prisma.
+    await db.prisma.application.create({
+      data: {
+        id: 'pre-nonzero-ms',
+        url: 'https://example.com/pre-nonzero-ms',
+        status: ApplicationStatus.applied,
+        createdAt: nonZeroMsUpdatedAt,
+        updatedAt: nonZeroMsUpdatedAt,
+        followUpAt: null,
+      },
+    });
+
+    // Non-text updatedAt (e.g. raw integer epoch ms) is skipped by `typeof("updatedAt") = 'text'`.
+    await db.prisma.$executeRawUnsafe(
+      `INSERT INTO "Application" ("id", "url", "status", "createdAt", "updatedAt", "followUpAt") VALUES (?, ?, ?, ?, ?, NULL)`,
+      'pre-integer-updated-at',
+      'https://example.com/pre-integer-updated-at',
+      ApplicationStatus.applied,
+      preUpdatedAt.getTime(),
+      preUpdatedAt.getTime(),
+    );
+
     // Final statuses with NULL and updatedAt < T: stay NULL.
     for (const status of [ApplicationStatus.rejected, ApplicationStatus.withdrawn]) {
       await db.prisma.application.create({
@@ -135,10 +158,29 @@ describe('follow-up reminders backfill migration', () => {
     }
 
     // Check raw SQLite storage format matches what the better-sqlite3 Prisma adapter writes.
-    const raw = await db.prisma.$queryRawUnsafe<{ value: string; type: string }[]>(
-      `SELECT CAST("followUpAt" AS TEXT) AS value, typeof("followUpAt") AS type FROM "Application" WHERE "id" = 'pre-applied'`,
+    const raw = await db.prisma.$queryRawUnsafe<
+      { updated_val: string; updated_type: string; follow_val: string; follow_type: string }[]
+    >(
+      `SELECT CAST("updatedAt" AS TEXT) AS updated_val, typeof("updatedAt") AS updated_type, CAST("followUpAt" AS TEXT) AS follow_val, typeof("followUpAt") AS follow_type FROM "Application" WHERE "id" = 'pre-applied'`,
     );
-    expect(raw).toEqual([{ value: '2026-12-17T12:34:56.789+00:00', type: 'text' }]);
+    expect(raw).toEqual([
+      {
+        updated_val: '2026-12-10T12:34:56.789+00:00',
+        updated_type: 'text',
+        follow_val: '2026-12-17T12:34:56.789+00:00',
+        follow_type: 'text',
+      },
+    ]);
+
+    const nonZeroMsRow = await db.prisma.application.findUniqueOrThrow({
+      where: { id: 'pre-nonzero-ms' },
+    });
+    expect(nonZeroMsRow.followUpAt).toEqual(new Date(nonZeroMsUpdatedAt.getTime() + SEVEN_DAYS_MS));
+
+    const integerUpdatedRow = await db.prisma.$queryRawUnsafe<{ follow_up: unknown }[]>(
+      `SELECT "followUpAt" AS follow_up FROM "Application" WHERE "id" = 'pre-integer-updated-at'`,
+    );
+    expect(integerUpdatedRow).toEqual([{ follow_up: null }]);
 
     const oneMsRow = await db.prisma.application.findUniqueOrThrow({
       where: { id: 'pre-one-ms-before' },
