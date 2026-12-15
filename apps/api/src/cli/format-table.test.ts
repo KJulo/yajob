@@ -379,6 +379,71 @@ describe('formatTable', () => {
     ).toEqual(names);
   });
 
+  it('keeps visible variation sequences in profile names', () => {
+    const names = [
+      '1\uFE0F\u20E3',
+      '#\uFE0F\u20E3',
+      '*\uFE0F\u20E3',
+      '\u00A9\uFE0F',
+      '\u00AE\uFE0F',
+      '\u2764\uFE0F',
+      '\u2764\uFE0F\u200D\u{1F525}',
+      '\u{1F3F3}\uFE0F\u200D\u{1F308}',
+      '\u{1F441}\uFE0F\u200D\u{1F5E8}\uFE0F',
+      '\u231A\uFE0E',
+      '\u2B50\uFE0E',
+      '\u845B\u{E0100}',
+      '\u8C48\uFE00',
+      '\u1820\u180B',
+      '\u1820\u180F',
+      '\u1820\u0301\u180B',
+    ];
+    expect(
+      formatTable(
+        names.map((name) => [name]),
+        { preserveWhitespaceColumns: [0] },
+      ),
+    ).toEqual(names);
+  });
+
+  it('escapes unsupported or redundant variation selectors in profile names', () => {
+    const cases: [string, string][] = [
+      ['Team1\uFE0F', 'Team1\\ufe0f'],
+      ['Ops#\uFE0F', 'Ops#\\ufe0f'],
+      ['*\uFE0F', '*\\ufe0f'],
+      ['1\uFE0Fx', '1\\ufe0fx'],
+      ['\u{1F600}\uFE0F', '\u{1F600}\\ufe0f'],
+      ['\u231A\uFE0F', '\u231A\\ufe0f'],
+      ['\u{1F600}\uFE00', '\u{1F600}\\ufe00'],
+      ['\u00A9\uFE0E', '\u00A9\\ufe0e'],
+      ['1\uFE0E', '1\\ufe0e'],
+      ['\u845B\uFE0F', '\u845B\\ufe0f'],
+      ['\u845B\uFE03', '\u845B\\ufe03'],
+      ['\u2269\uFE00', '\u2269\\ufe00'],
+      ['Acme\uFE0F', 'Acme\\ufe0f'],
+      ['q\u0303\uFE0F', 'q\u0303\\ufe0f'],
+      ['\u845B\u0301\u{E0100}', '\u845B\u0301\\u{e0100}'],
+      ['Team\u180B', 'Team\\u180b'],
+      ['Team\u180F', 'Team\\u180f'],
+    ];
+    expect(
+      formatTable(
+        cases.map(([name]) => [name]),
+        { preserveWhitespaceColumns: [0] },
+      ),
+    ).toEqual(cases.map(([, expected]) => expected));
+  });
+
+  it('distinguishes names with redundant selectors from their visible bases', () => {
+    const names = ['Team1', 'Team1\uFE0F', 'Ops#', 'Ops#\uFE0F'];
+    const rows = formatTable(
+      names.map((name) => [name]),
+      { preserveWhitespaceColumns: [0] },
+    );
+    expect(rows).toEqual(['Team1', 'Team1\\ufe0f', 'Ops#', 'Ops#\\ufe0f']);
+    expect(new Set(rows).size).toBe(names.length);
+  });
+
   it('keeps ASCII edge spaces and marks on a final visible character in profile names', () => {
     expect(
       formatTable(
