@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { canonicalJobUrl } from '../../../http/index.js';
 
 import {
   Prisma,
@@ -167,12 +168,49 @@ export class JobOfferQueryService {
     });
   }
 
-  async findByUrl(urls: readonly string[]): Promise<JobOfferSnapshot | null> {
-    return this.prisma.jobOffer.findFirst({
-      where: { url: { in: [...urls] } },
-      select: { id: true, url: true, title: true, company: true, source: true },
-      orderBy: [{ firstSeenAt: 'asc' }, { id: 'asc' }],
+  async findByUrl(url: string): Promise<JobOfferSnapshot | null> {
+    // eslint-disable-next-line no-control-regex -- Only the specified ASCII whitespace is trimmed.
+    const trimmed = url.replace(/^[\x09\x0a\x0d\x20]+|[\x09\x0a\x0d\x20]+$/g, '');
+    const key = canonicalJobUrl(trimmed);
+    let href = trimmed;
+    let origin: string | undefined;
+    try {
+      const parsed = new URL(trimmed);
+      href = parsed.href;
+      if (key !== null) origin = parsed.origin;
+    } catch {
+      /* Exact matching remains available. */
+    }
+    const rows = await this.prisma.jobOffer.findMany({
+      where: {
+        OR: [
+          { url: { in: [trimmed, href] } },
+          ...(origin ? [{ url: { startsWith: origin } }] : []),
+        ],
+      },
+      select: { id: true, url: true, title: true, company: true, source: true, firstSeenAt: true },
     });
+    const match = rows
+      .filter(
+        (row) =>
+          row.url === trimmed ||
+          row.url === href ||
+          (key !== null && canonicalJobUrl(row.url) === key),
+      )
+      .sort(
+        (a, b) =>
+          a.firstSeenAt.getTime() - b.firstSeenAt.getTime() ||
+          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      )[0];
+    return match
+      ? {
+          id: match.id,
+          url: match.url,
+          title: match.title,
+          company: match.company,
+          source: match.source,
+        }
+      : null;
   }
 
   async query(filter: JobOfferQueryFilter = {}): Promise<JobOfferQueryResult> {

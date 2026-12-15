@@ -152,13 +152,17 @@ describe('application CLI', () => {
 
   it('deduplicates canonical URLs while retaining distinct paths', async () => {
     expect((await yajob('apply', 'https://a.example/x')).exitCode).toBe(0);
-    for (const url of ['https://a.example/x', 'https://A.EXAMPLE/x']) {
+    for (const url of [
+      'https://a.example/x',
+      'https://A.EXAMPLE/x',
+      'https://a.example/x/?utm_source=test#top',
+    ]) {
       const duplicate = await yajob('apply', url);
       expect(duplicate.exitCode).toBe(1);
       expect(duplicate.stderr).toContain('already exists for this URL');
     }
     expect(await db.prisma.application.count()).toBe(1);
-    expect((await yajob('apply', 'https://a.example/x/')).exitCode).toBe(0);
+    expect((await yajob('apply', 'https://a.example/y')).exitCode).toBe(0);
     expect(await db.prisma.application.count()).toBe(2);
   });
 

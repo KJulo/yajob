@@ -88,15 +88,16 @@ describe('JobOfferQueryService', () => {
     await seedOffer({ id: 'later', url, firstSeenAt: T2 });
     await seedOffer({ id: 'b', url, firstSeenAt: T1 });
     const oldest = await seedOffer({ id: 'a', url, firstSeenAt: T1, unpublishedAt: T3 });
-    expect(await service.findByUrl(['https://example.com/other', url])).toEqual({
-      id: oldest.id,
-      url: oldest.url,
-      title: oldest.title,
-      company: oldest.company,
-      source: oldest.source,
-    });
-    expect(await service.findByUrl([])).toBeNull();
-    expect(await service.findByUrl(['https://example.com/shared/'])).toBeNull();
+    expect(await service.findByUrl('https://example.com/shared/?utm_source=test#fragment')).toEqual(
+      {
+        id: oldest.id,
+        url: oldest.url,
+        title: oldest.title,
+        company: oldest.company,
+        source: oldest.source,
+      },
+    );
+    expect(await service.findByUrl('https://example.com/other')).toBeNull();
   });
 
   it('hides cross-source duplicates and unpublished offers by default and includes them with includeAll', async () => {

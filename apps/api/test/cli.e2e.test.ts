@@ -1,4 +1,5 @@
 import { Injectable, Logger as NestLogger, Module } from '@nestjs/common';
+import { MODULE_METADATA } from '@nestjs/common/constants';
 import { Command, CommandRunner, Option } from 'nest-commander';
 import { Logger as PinoLogger } from 'nestjs-pino';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -84,6 +85,53 @@ describe('yajob --help', () => {
   it('lists every registered command module', async () => {
     const { stdout } = await yajob(['--help']);
     const commandNames = [...stdout.matchAll(/^ {2}([a-z][\w-]*)\b/gm)].map((match) => match[1]);
+
+    const seen = new Set<unknown>();
+    const names = new Set<string>(['help']);
+    function visit(value: unknown): void {
+      if (!value || seen.has(value)) return;
+      seen.add(value);
+      if (
+        typeof value === 'object' &&
+        'forwardRef' in value &&
+        typeof value.forwardRef === 'function'
+      ) {
+        visit((value.forwardRef as () => unknown)());
+        return;
+      }
+      const dynamic =
+        typeof value === 'object' && 'module' in value
+          ? (value as { module: unknown; providers?: unknown[]; imports?: unknown[] })
+          : undefined;
+      const module = dynamic?.module ?? value;
+      if (typeof module !== 'function') return;
+      const providers: unknown = Reflect.getMetadata(MODULE_METADATA.PROVIDERS, module);
+      const imports: unknown = Reflect.getMetadata(MODULE_METADATA.IMPORTS, module);
+      for (const provider of [
+        ...(Array.isArray(providers) ? (providers as unknown[]) : []),
+        ...(dynamic?.providers ?? []),
+      ]) {
+        const candidate =
+          typeof provider === 'object' && provider !== null && 'useClass' in provider
+            ? provider.useClass
+            : provider;
+        if (
+          typeof candidate === 'function' &&
+          (candidate as unknown as { prototype: unknown }).prototype instanceof CommandRunner
+        ) {
+          const metadata = Reflect.getMetadata('CommandBuilder:Command:Meta', candidate) as
+            { name?: string } | undefined;
+          if (metadata?.name) names.add(metadata.name);
+        }
+      }
+      for (const imported of [
+        ...(Array.isArray(imports) ? (imports as unknown[]) : []),
+        ...(dynamic?.imports ?? []),
+      ])
+        visit(imported);
+    }
+    CLI_COMMAND_MODULES.forEach(visit);
+    expect(commandNames).toEqual([...names].sort());
 
     expect(commandNames).toEqual([
       'applications',

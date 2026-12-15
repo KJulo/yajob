@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { canonicalJobUrl } from '../../http/index.js';
+
 import type { Env } from '../../config/env.js';
 
 import {
@@ -16,6 +18,7 @@ import {
   PrismaService,
 } from '../../database/index.js';
 import {
+  DuplicateApplicationError,
   ApplicationJobOfferConflictError,
   ApplicationNotFoundError,
   FollowUpOnFinalApplicationError,
@@ -48,6 +51,25 @@ export interface CreateApplicationInput {
   /** Written as a `note` event after the `created` event. */
   readonly note?: string | null;
 }
+
+export interface ApplyInput {
+  readonly url: string;
+  readonly offer?: LinkJobOfferInput;
+  readonly status: InitialApplicationStatus;
+  readonly note?: string | null;
+}
+export type ApplyResult =
+  | {
+      kind: 'created';
+      application: Application;
+      offerOwner?: { id: string; status: ApplicationStatus };
+    }
+  | {
+      kind: 'linked';
+      application: Application;
+      statusChange?: { from: ApplicationStatus; to: ApplicationStatus };
+      statusKept?: ApplicationStatus;
+    };
 
 export interface LinkJobOfferInput {
   readonly jobOfferId: string;
@@ -201,6 +223,78 @@ export class ApplicationsService {
     return current != null && current > next ? current : next;
   }
 
+  async apply(input: ApplyInput): Promise<ApplyResult> {
+    return this.busyAware(async () => {
+      const url = requireText('url', input.url);
+      const status = input.status;
+      if (!INITIAL_STATUSES.includes(status))
+        throw new InvalidApplicationInputError(
+          'status',
+          `A new application starts as "saved" or "applied", not "${status}".`,
+        );
+      const offer = input.offer;
+      if (offer) requireText('job offer id', offer.jobOfferId);
+      return this.prisma.$transaction(async (tx) => {
+        await tx.application.updateMany({ where: { id: '' }, data: { updatedAt: new Date(0) } });
+        const key = canonicalJobUrl(url);
+        const owner = offer
+          ? await tx.application.findFirst({ where: { jobOfferId: offer.jobOfferId } })
+          : null;
+        if (owner && !FINAL_STATUSES.includes(owner.status))
+          throw new DuplicateApplicationError('offer', owner.id, offer?.jobOfferId);
+        const candidates = await tx.application.findMany({
+          where: { status: { notIn: FINAL_STATUSES } },
+          select: { id: true, url: true, jobOfferId: true, status: true, createdAt: true },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        });
+        const sameUrl = candidates.filter((row) =>
+          key === null ? row.url === url : canonicalJobUrl(row.url) === key,
+        );
+        const unlinked =
+          offer && !owner ? sameUrl.find((row) => row.jobOfferId === null) : undefined;
+        if (offer && unlinked) {
+          let application = await this.linkJobOfferInTx(tx, unlinked.id, offer, offer.jobOfferId);
+          let statusChange: { from: ApplicationStatus; to: ApplicationStatus } | undefined;
+          let statusKept: ApplicationStatus | undefined;
+          if (application.status !== status) {
+            if (canTransition(application.status, status)) {
+              const changed = await this.changeStatusInTx(tx, application.id, status, null);
+              application = changed.application;
+              statusChange = { from: changed.previousStatus, to: status };
+            } else statusKept = application.status;
+          }
+          if (input.note !== undefined && input.note !== null) {
+            await this.addNoteInTx(tx, application.id, requireText('note', input.note));
+            application = await tx.application.findUniqueOrThrow({ where: { id: application.id } });
+          }
+          return {
+            kind: 'linked',
+            application,
+            ...(statusChange && { statusChange }),
+            ...(statusKept && { statusKept }),
+          };
+        }
+        if (sameUrl[0]) throw new DuplicateApplicationError('url', sameUrl[0].id);
+        const note =
+          input.note === undefined || input.note === null ? null : requireText('note', input.note);
+        const jobOfferId = offer && !owner ? offer.jobOfferId : null;
+        const application = await this.createInTx(
+          tx,
+          { ...input, ...offer },
+          url,
+          status,
+          jobOfferId,
+          note,
+        );
+        return {
+          kind: 'created',
+          application,
+          ...(owner && { offerOwner: { id: owner.id, status: owner.status } }),
+        };
+      }, TRANSACTION_OPTIONS);
+    });
+  }
+
   /** Creates an application with its `created` event, plus a `note` event when `note` is given. */
   async create(input: CreateApplicationInput): Promise<Application> {
     return this.busyAware(async () => {
@@ -219,53 +313,10 @@ export class ApplicationsService {
       const note =
         input.note === undefined || input.note === null ? null : requireText('note', input.note);
       // An insert is a write from the first statement, so `create` follows the write-first rule.
-      return this.prisma.$transaction(async (tx) => {
-        // A new application has no events yet, so the clock alone orders them.
-        const now = new Date();
-        // The note event, when there is one, comes one millisecond after the `created` event.
-        const noteAt = new Date(now.getTime() + 1);
-        let application: Application;
-        try {
-          application = await tx.application.create({
-            data: {
-              url,
-              jobOfferId,
-              title: optionalText(input.title),
-              company: optionalText(input.company),
-              source: optionalText(input.source),
-              salaryExpectation: optionalText(input.salaryExpectation),
-              status,
-              appliedAt: status === ApplicationStatus.applied ? now : null,
-              createdAt: now,
-              updatedAt: note === null ? now : noteAt,
-              followUpAt: this.followUpFor(status, note === null ? now : noteAt),
-            },
-          });
-        } catch (error) {
-          throw jobOfferId === null ? error : jobOfferError(error, jobOfferId);
-        }
-        await tx.applicationEvent.create({
-          data: {
-            applicationId: application.id,
-            type: ApplicationEventType.created,
-            toStatus: status,
-            // Kept in the history even after the offer row is deleted (SetNull clears the column).
-            jobOfferId,
-            createdAt: now,
-          },
-        });
-        if (note !== null) {
-          await tx.applicationEvent.create({
-            data: {
-              applicationId: application.id,
-              type: ApplicationEventType.note,
-              note,
-              createdAt: noteAt,
-            },
-          });
-        }
-        return application;
-      }, TRANSACTION_OPTIONS);
+      return this.prisma.$transaction(
+        (tx) => this.createInTx(tx, input, url, status, jobOfferId, note),
+        TRANSACTION_OPTIONS,
+      );
     });
   }
 
@@ -284,35 +335,10 @@ export class ApplicationsService {
         options.note === undefined || options.note === null
           ? null
           : requireText('note', options.note);
-      return this.prisma.$transaction(async (tx) => {
-        const current = await this.lock(tx, id);
-        const from = current.status;
-        if (!canTransition(from, to)) throw new InvalidStatusTransitionError(from, to);
-        const now = await this.nextEventTime(tx, id);
-        const updated = await tx.application.update({
-          where: { id },
-          data: {
-            status: to,
-            updatedAt: now,
-            followUpAt: this.followUpFor(to, now, current.followUpAt),
-            // The first time it is applied for; a later move keeps the original date.
-            ...(to === ApplicationStatus.applied && current.appliedAt === null
-              ? { appliedAt: now }
-              : {}),
-          },
-        });
-        await tx.applicationEvent.create({
-          data: {
-            applicationId: id,
-            type: ApplicationEventType.status_changed,
-            fromStatus: from,
-            toStatus: to,
-            note,
-            createdAt: now,
-          },
-        });
-        return { application: updated, previousStatus: from };
-      }, TRANSACTION_OPTIONS);
+      return this.prisma.$transaction(
+        (tx) => this.changeStatusInTx(tx, id, to, note),
+        TRANSACTION_OPTIONS,
+      );
     });
   }
 
@@ -320,20 +346,7 @@ export class ApplicationsService {
   async addNote(id: string, text: string): Promise<ApplicationEvent> {
     return this.busyAware(async () => {
       const note = requireText('note', text);
-      return this.prisma.$transaction(async (tx) => {
-        const current = await this.lock(tx, id);
-        const now = await this.nextEventTime(tx, id);
-        await tx.application.update({
-          where: { id },
-          data: {
-            updatedAt: now,
-            followUpAt: this.followUpFor(current.status, now, current.followUpAt, true),
-          },
-        });
-        return tx.applicationEvent.create({
-          data: { applicationId: id, type: ApplicationEventType.note, note, createdAt: now },
-        });
-      }, TRANSACTION_OPTIONS);
+      return this.prisma.$transaction((tx) => this.addNoteInTx(tx, id, note), TRANSACTION_OPTIONS);
     });
   }
 
@@ -345,43 +358,10 @@ export class ApplicationsService {
   async linkJobOffer(id: string, input: LinkJobOfferInput): Promise<Application> {
     return this.busyAware(async () => {
       const jobOfferId = requireText('job offer id', input.jobOfferId);
-      return this.prisma.$transaction(async (tx) => {
-        const current = await this.lock(tx, id);
-        if (current.jobOfferId !== null) {
-          throw new ApplicationJobOfferConflictError(
-            'already-linked',
-            current.jobOfferId,
-            id,
-            jobOfferId,
-          );
-        }
-        const now = await this.nextEventTime(tx, id);
-        let updated: Application;
-        try {
-          updated = await tx.application.update({
-            where: { id },
-            data: {
-              jobOfferId,
-              title: current.title ?? optionalText(input.title),
-              company: current.company ?? optionalText(input.company),
-              source: current.source ?? optionalText(input.source),
-              updatedAt: now,
-              followUpAt: this.followUpFor(current.status, now, current.followUpAt, true),
-            },
-          });
-        } catch (error) {
-          throw jobOfferError(error, jobOfferId);
-        }
-        await tx.applicationEvent.create({
-          data: {
-            applicationId: id,
-            type: ApplicationEventType.job_offer_linked,
-            jobOfferId,
-            createdAt: now,
-          },
-        });
-        return updated;
-      }, TRANSACTION_OPTIONS);
+      return this.prisma.$transaction(
+        (tx) => this.linkJobOfferInTx(tx, id, input, jobOfferId),
+        TRANSACTION_OPTIONS,
+      );
     });
   }
 
@@ -488,6 +468,154 @@ export class ApplicationsService {
         orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
       });
     });
+  }
+
+  private async createInTx(
+    tx: Prisma.TransactionClient,
+    input: CreateApplicationInput,
+    url: string,
+    status: InitialApplicationStatus,
+    jobOfferId: string | null,
+    note: string | null,
+  ) {
+    // A new application has no events yet, so the clock alone orders them.
+    const now = new Date();
+    // The note event, when there is one, comes one millisecond after the `created` event.
+    const noteAt = new Date(now.getTime() + 1);
+    let application: Application;
+    try {
+      application = await tx.application.create({
+        data: {
+          url,
+          jobOfferId,
+          title: optionalText(input.title),
+          company: optionalText(input.company),
+          source: optionalText(input.source),
+          salaryExpectation: optionalText(input.salaryExpectation),
+          status,
+          appliedAt: status === ApplicationStatus.applied ? now : null,
+          createdAt: now,
+          updatedAt: note === null ? now : noteAt,
+          followUpAt: this.followUpFor(status, note === null ? now : noteAt),
+        },
+      });
+    } catch (error) {
+      throw jobOfferId === null ? error : jobOfferError(error, jobOfferId);
+    }
+    await tx.applicationEvent.create({
+      data: {
+        applicationId: application.id,
+        type: ApplicationEventType.created,
+        toStatus: status,
+        // Kept in the history even after the offer row is deleted (SetNull clears the column).
+        jobOfferId,
+        createdAt: now,
+      },
+    });
+    if (note !== null) {
+      await tx.applicationEvent.create({
+        data: {
+          applicationId: application.id,
+          type: ApplicationEventType.note,
+          note,
+          createdAt: noteAt,
+        },
+      });
+    }
+    return application;
+  }
+
+  private async changeStatusInTx(
+    tx: Prisma.TransactionClient,
+    id: string,
+    to: ApplicationStatus,
+    note: string | null,
+  ) {
+    const current = await this.lock(tx, id);
+    const from = current.status;
+    if (!canTransition(from, to)) throw new InvalidStatusTransitionError(from, to);
+    const now = await this.nextEventTime(tx, id);
+    const updated = await tx.application.update({
+      where: { id },
+      data: {
+        status: to,
+        updatedAt: now,
+        followUpAt: this.followUpFor(to, now, current.followUpAt),
+        // The first time it is applied for; a later move keeps the original date.
+        ...(to === ApplicationStatus.applied && current.appliedAt === null
+          ? { appliedAt: now }
+          : {}),
+      },
+    });
+    await tx.applicationEvent.create({
+      data: {
+        applicationId: id,
+        type: ApplicationEventType.status_changed,
+        fromStatus: from,
+        toStatus: to,
+        note,
+        createdAt: now,
+      },
+    });
+    return { application: updated, previousStatus: from };
+  }
+
+  private async addNoteInTx(tx: Prisma.TransactionClient, id: string, note: string) {
+    const current = await this.lock(tx, id);
+    const now = await this.nextEventTime(tx, id);
+    await tx.application.update({
+      where: { id },
+      data: {
+        updatedAt: now,
+        followUpAt: this.followUpFor(current.status, now, current.followUpAt, true),
+      },
+    });
+    return tx.applicationEvent.create({
+      data: { applicationId: id, type: ApplicationEventType.note, note, createdAt: now },
+    });
+  }
+
+  private async linkJobOfferInTx(
+    tx: Prisma.TransactionClient,
+    id: string,
+    input: LinkJobOfferInput,
+    jobOfferId: string,
+  ) {
+    const current = await this.lock(tx, id);
+    if (current.jobOfferId !== null) {
+      throw new ApplicationJobOfferConflictError(
+        'already-linked',
+        current.jobOfferId,
+        id,
+        jobOfferId,
+      );
+    }
+    const now = await this.nextEventTime(tx, id);
+    let updated: Application;
+    try {
+      updated = await tx.application.update({
+        where: { id },
+        data: {
+          jobOfferId,
+          title: current.title ?? optionalText(input.title),
+          company: current.company ?? optionalText(input.company),
+          source: current.source ?? optionalText(input.source),
+          updatedAt: now,
+          followUpAt: this.followUpFor(current.status, now, current.followUpAt, true),
+        },
+      });
+    } catch (error) {
+      throw jobOfferError(error, jobOfferId);
+    }
+    await tx.applicationEvent.create({
+      data: {
+        applicationId: id,
+        type: ApplicationEventType.job_offer_linked,
+        jobOfferId,
+        createdAt: now,
+      },
+    });
+    return updated;
   }
 
   private async busyAware<T>(work: () => Promise<T>): Promise<T> {

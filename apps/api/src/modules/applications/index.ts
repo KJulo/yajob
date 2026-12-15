@@ -2,6 +2,8 @@
 export { ApplicationsModule } from './applications.module.js';
 export {
   type AddContactInput,
+  type ApplyInput,
+  type ApplyResult,
   type ApplicationListFilter,
   ApplicationsService,
   type ApplicationWithHistory,
@@ -11,6 +13,7 @@ export {
   replayStatus,
 } from './applications.service.js';
 export {
+  DuplicateApplicationError,
   ApplicationJobOfferConflictError,
   ApplicationNotFoundError,
   FollowUpOnFinalApplicationError,

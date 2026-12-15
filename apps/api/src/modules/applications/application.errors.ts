@@ -1,5 +1,16 @@
 import type { ApplicationStatus } from '../../database/index.js';
 
+export class DuplicateApplicationError extends Error {
+  override readonly name = 'DuplicateApplicationError';
+  constructor(
+    readonly reason: 'offer' | 'url',
+    readonly applicationId: string,
+    readonly jobOfferId?: string,
+  ) {
+    super(`Duplicate application ${applicationId} for ${reason}.`);
+  }
+}
+
 /** No application has this id. */
 export class ApplicationNotFoundError extends Error {
   override readonly name = 'ApplicationNotFoundError';

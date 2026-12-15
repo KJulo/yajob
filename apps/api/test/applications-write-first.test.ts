@@ -77,4 +77,12 @@ describe('ApplicationsService write-first transactions', () => {
     );
     expect(first).toMatch(/^INSERT INTO `main`\.`Application`/);
   });
+
+  it('starts apply with a single UPDATE before reading', async () => {
+    const statements = await statementsOf(() =>
+      applications.apply({ url: 'https://example.com/a', status: 'applied' }),
+    );
+    expect(statements[0]).toMatch(/^UPDATE `main`\.`Application` SET /);
+    expect(statements[1]).toMatch(/^SELECT /);
+  });
 });
