@@ -132,6 +132,8 @@ pnpm yajob export --format csv|json [--out file] [--source a,b] [--since 7d] [--
 pnpm yajob apply <jobId|url> [--note "text"] [--status saved|applied]
 pnpm yajob status <applicationId> <status> [--note "text"]
 pnpm yajob note <applicationId> "text"
+pnpm yajob remind <applicationId> --in <duration>|--clear
+pnpm yajob reminders
 pnpm yajob applications [--status saved,applied] [--since 7d]
 ```
 

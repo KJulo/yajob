@@ -189,10 +189,15 @@ export class ApplicationsService {
     this.followUpDays = config.get('FOLLOW_UP_DAYS', { infer: true });
   }
 
-  private followUpFor(status: ApplicationStatus, now: Date): Date | null {
-    return FINAL_STATUSES.includes(status)
-      ? null
-      : new Date(now.getTime() + this.followUpDays * 86_400_000);
+  private followUpFor(
+    status: ApplicationStatus,
+    now: Date,
+    current?: Date | null,
+    preserveCleared = false,
+  ): Date | null {
+    if (FINAL_STATUSES.includes(status) || (preserveCleared && current === null)) return null;
+    const next = new Date(now.getTime() + this.followUpDays * 86_400_000);
+    return current != null && current > next ? current : next;
   }
 
   /** Creates an application with its `created` event, plus a `note` event when `note` is given. */
@@ -288,7 +293,7 @@ export class ApplicationsService {
           data: {
             status: to,
             updatedAt: now,
-            followUpAt: this.followUpFor(to, now),
+            followUpAt: this.followUpFor(to, now, current.followUpAt),
             // The first time it is applied for; a later move keeps the original date.
             ...(to === ApplicationStatus.applied && current.appliedAt === null
               ? { appliedAt: now }
@@ -319,7 +324,10 @@ export class ApplicationsService {
         const now = await this.nextEventTime(tx, id);
         await tx.application.update({
           where: { id },
-          data: { updatedAt: now, followUpAt: this.followUpFor(current.status, now) },
+          data: {
+            updatedAt: now,
+            followUpAt: this.followUpFor(current.status, now, current.followUpAt, true),
+          },
         });
         return tx.applicationEvent.create({
           data: { applicationId: id, type: ApplicationEventType.note, note, createdAt: now },
@@ -357,7 +365,7 @@ export class ApplicationsService {
               company: current.company ?? optionalText(input.company),
               source: current.source ?? optionalText(input.source),
               updatedAt: now,
-              followUpAt: this.followUpFor(current.status, now),
+              followUpAt: this.followUpFor(current.status, now, current.followUpAt, true),
             },
           });
         } catch (error) {
@@ -385,7 +393,10 @@ export class ApplicationsService {
         const now = await this.nextEventTime(tx, id);
         await tx.application.update({
           where: { id },
-          data: { updatedAt: now, followUpAt: this.followUpFor(current.status, now) },
+          data: {
+            updatedAt: now,
+            followUpAt: this.followUpFor(current.status, now, current.followUpAt, true),
+          },
         });
         return tx.contact.create({
           data: {
@@ -436,6 +447,7 @@ export class ApplicationsService {
     );
   }
 
+  /** The application with its events (chronological, ties by id) and contacts (oldest first). */
   async get(id: string): Promise<ApplicationWithHistory> {
     return this.busyAware(async () => {
       // One transaction, so the application, its events and its contacts come from one snapshot.

@@ -105,6 +105,38 @@ describe('ApplicationsService', () => {
     expect(await applications.get(created.id)).toEqual(final);
   });
 
+  it('preserves a later manual reminder through status changes, notes, contacts and links', async () => {
+    const app = await applications.create({ url: 'https://example.com' });
+    const reminder = await applications.setFollowUp(app.id, 30 * 86_400_000);
+    const expected = reminder.followUpAt;
+    expect(
+      (await applications.changeStatus(app.id, ApplicationStatus.applied)).application.followUpAt,
+    ).toEqual(expected);
+    await applications.addNote(app.id, 'note');
+    expect((await applications.get(app.id)).followUpAt).toEqual(expected);
+    await applications.addContact(app.id, { name: 'contact' });
+    expect((await applications.get(app.id)).followUpAt).toEqual(expected);
+    await seedOffer('later-reminder');
+    expect(
+      (await applications.linkJobOffer(app.id, { jobOfferId: 'later-reminder' })).followUpAt,
+    ).toEqual(expected);
+  });
+
+  it('keeps cleared reminders through notes, contacts and links until a status change', async () => {
+    const app = await applications.create({ url: 'https://example.com' });
+    await applications.setFollowUp(app.id, null);
+    await applications.addNote(app.id, 'note');
+    expect((await applications.get(app.id)).followUpAt).toBeNull();
+    await applications.addContact(app.id, { name: 'contact' });
+    expect((await applications.get(app.id)).followUpAt).toBeNull();
+    await seedOffer('cleared-reminder');
+    expect(
+      (await applications.linkJobOffer(app.id, { jobOfferId: 'cleared-reminder' })).followUpAt,
+    ).toBeNull();
+    const moved = (await applications.changeStatus(app.id, ApplicationStatus.applied)).application;
+    expect(moved.followUpAt?.getTime()).toBe(moved.updatedAt.getTime() + 7 * 86_400_000);
+  });
+
   it('returns only due non-final reminders ordered by date and id', async () => {
     const now = new Date('2026-01-10T00:00:00Z');
     for (const [id, date, status] of [
