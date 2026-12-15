@@ -1,3 +1,4 @@
+import { Prisma } from '../src/database/index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { runCli } from '../src/cli/run-cli.js';
@@ -35,9 +36,12 @@ describe('application CLI', () => {
   });
 
   it('explains a busy database when an offer lookup fails', async () => {
-    const findById = vi
-      .spyOn(JobOfferQueryService.prototype, 'findById')
-      .mockRejectedValue(new Error('query failed', { cause: { code: 'SQLITE_BUSY' } }));
+    const findById = vi.spyOn(JobOfferQueryService.prototype, 'findById').mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('query failed', {
+        code: 'P2034',
+        clientVersion: '7.10.1',
+      }),
+    );
     try {
       expect(await yajob('apply', 'offer')).toEqual({
         exitCode: 1,

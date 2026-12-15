@@ -3,7 +3,12 @@ import { ConfigService } from '@nestjs/config';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestDatabase, type TestDatabase } from '../../../test/database.js';
-import { ApplicationStatus, DatabaseBusyError, type PrismaService } from '../../database/index.js';
+import {
+  ApplicationStatus,
+  DatabaseBusyError,
+  Prisma,
+  type PrismaService,
+} from '../../database/index.js';
 import {
   ApplicationJobOfferConflictError,
   ApplicationNotFoundError,
@@ -704,8 +709,15 @@ describe('database failures', () => {
 
   it.each(calls)('wraps transient failures from %s once with their cause', async (_name, call) => {
     for (const original of [
-      { code: 'P2028' },
-      { cause: { meta: { driverAdapterError: { code: 'SQLITE_BUSY' } } } },
+      new Prisma.PrismaClientKnownRequestError('Unable to start a transaction in the given time', {
+        code: 'P2028',
+        clientVersion: '7.10.1',
+      }),
+      new Prisma.PrismaClientKnownRequestError('busy', {
+        code: 'P1008',
+        clientVersion: '7.10.1',
+        meta: { driverAdapterError: { cause: { originalCode: 'SQLITE_BUSY' } } },
+      }),
     ]) {
       const reject = vi.fn().mockRejectedValue(original);
       const prisma = {
@@ -723,6 +735,13 @@ describe('database failures', () => {
 
   it.each([
     new ApplicationNotFoundError('id'),
+    Object.assign(new ApplicationNotFoundError('id'), { cause: { code: 'SQLITE_BUSY' } }),
+    new Prisma.PrismaClientKnownRequestError('Transaction already closed: ...', {
+      code: 'P2028',
+      clientVersion: '7.10.1',
+    }),
+    { code: 'SQLITE_BUSY' },
+    Object.assign(new Error('busy'), { code: 'SQLITE_BUSY' }),
     { code: 'SQLITE_CORRUPT' },
     new DatabaseBusyError(new Error('original')),
   ])('preserves domain, fatal and already wrapped errors: %o', async (original) => {

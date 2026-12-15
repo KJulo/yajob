@@ -9,7 +9,8 @@ import {
   ApplicationEventType,
   ApplicationStatus,
   type Contact,
-  classifyDatabaseFailure,
+  isDatabaseContention,
+  isPrismaOrDriverError,
   DatabaseBusyError,
   Prisma,
   PrismaService,
@@ -493,17 +494,9 @@ export class ApplicationsService {
     try {
       return await work();
     } catch (error) {
-      if (
-        error instanceof DatabaseBusyError ||
-        error instanceof ApplicationNotFoundError ||
-        error instanceof FollowUpOnFinalApplicationError ||
-        error instanceof InvalidStatusTransitionError ||
-        error instanceof ApplicationJobOfferConflictError ||
-        error instanceof JobOfferNotFoundError ||
-        error instanceof InvalidApplicationInputError
-      )
-        throw error;
-      if (classifyDatabaseFailure(error) === 'retryable') throw new DatabaseBusyError(error);
+      if (error instanceof DatabaseBusyError) throw error;
+      if (isPrismaOrDriverError(error) && isDatabaseContention(error))
+        throw new DatabaseBusyError(error);
       throw error;
     }
   }

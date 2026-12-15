@@ -5,7 +5,11 @@ import { CommandRunner, CommandRunnerModule, CommandRunnerService } from 'nest-c
 import { Logger } from 'nestjs-pino';
 
 import { readApiVersion } from '../config/version.js';
-import { classifyDatabaseFailure, DatabaseBusyError } from '../database/index.js';
+import {
+  DatabaseBusyError,
+  isDatabaseContention,
+  isPrismaOrDriverError,
+} from '../database/index.js';
 import { CliError } from './cli-error.js';
 import { type CliStreams, PROCESS_STREAMS } from './cli-output.js';
 import { CLI_NAME, CliProgram } from './cli-program.js';
@@ -155,11 +159,11 @@ async function runCliOnce(
     NestLogger.overrideLogger(previousLogger ?? false);
   }
   if (failure === REAL_COMMAND_REQUIRED) return runCliOnce(args, options, false);
-  return failure === undefined ? 0 : reportFailure(failure, streams);
+  return failure === undefined ? 0 : reportFailure(failure, streams, args);
 }
 
 /** Prints a failure (unless commander already did) and returns its exit code. */
-function reportFailure(error: unknown, streams: CliStreams): number {
+function reportFailure(error: unknown, streams: CliStreams, args: readonly string[]): number {
   // commander has already printed its own errors (an unknown command, a missing argument) and the
   // help or version output, and tells which exit code to use.
   if (isCommanderExit(error)) return error.exitCode;
@@ -167,7 +171,10 @@ function reportFailure(error: unknown, streams: CliStreams): number {
     streams.err(`${CLI_NAME}: ${error.message}\n`);
     return Number.isInteger(error.exitCode) && error.exitCode > 0 ? error.exitCode : 1;
   }
-  if (error instanceof DatabaseBusyError || classifyDatabaseFailure(error) === 'retryable') {
+  if (
+    error instanceof DatabaseBusyError ||
+    (isPrismaOrDriverError(error) && isDatabaseContention(error))
+  ) {
     const original = error instanceof DatabaseBusyError ? error.cause : error;
     const message =
       original instanceof Error
@@ -179,8 +186,12 @@ function reportFailure(error: unknown, streams: CliStreams): number {
             typeof original.message === 'string'
           ? original.message
           : String(original);
+    const hint =
+      args.find((arg) => !arg.startsWith('-')) === 'scrape'
+        ? 'another process is writing'
+        : 'a scrape may be writing';
     streams.err(
-      `${CLI_NAME}: The database is busy (a scrape may be writing). Try again in a moment. (${message.replace(/\s*\n\s*/g, ' ')})\n`,
+      `${CLI_NAME}: The database is busy (${hint}). Try again in a moment. (${message.replace(/\s*\n\s*/g, ' ')})\n`,
     );
     return 1;
   }
