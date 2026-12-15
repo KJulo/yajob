@@ -1,7 +1,27 @@
 import { describe, expect, it } from 'vitest';
 
 import { escapeTerminalText } from '../modules/discovery/index.js';
-import { formatTable, sanitizeTerminalCell, sanitizeTerminalUrl } from './format-table.js';
+import {
+  EMOJI_DEFAULT_VARIATION_BASES,
+  formatTable,
+  sanitizeTerminalCell,
+  sanitizeTerminalUrl,
+} from './format-table.js';
+
+describe('emoji default variation bases', () => {
+  it('contains only emoji-presentation bases without an RGI U+FE0F sequence', () => {
+    const bases: string[] = [];
+    for (let code = 0; code <= 0x10ffff; code += 1) {
+      const char = String.fromCodePoint(code);
+      if (EMOJI_DEFAULT_VARIATION_BASES.test(char)) bases.push(char);
+    }
+    expect(bases).toHaveLength(152);
+    for (const base of bases) {
+      expect(/^\p{Emoji_Presentation}$/u.test(base)).toBe(true);
+      expect(/^\p{RGI_Emoji}$/v.test(`${base}\uFE0F`)).toBe(false);
+    }
+  });
+});
 
 describe('sanitizeTerminalCell', () => {
   it('keeps family emoji ZWJ sequences and variation selectors intact', () => {
@@ -392,11 +412,13 @@ describe('formatTable', () => {
       '\u{1F441}\uFE0F\u200D\u{1F5E8}\uFE0F',
       '\u231A\uFE0E',
       '\u2B50\uFE0E',
+      '\u231A\uFE0F',
+      '\u26A1\uFE0F',
+      '\u2B50\uFE0F',
       '\u845B\u{E0100}',
       '\u8C48\uFE00',
       '\u1820\u180B',
       '\u1820\u180F',
-      '\u1820\u0301\u180B',
     ];
     expect(
       formatTable(
@@ -413,7 +435,6 @@ describe('formatTable', () => {
       ['*\uFE0F', '*\\ufe0f'],
       ['1\uFE0Fx', '1\\ufe0fx'],
       ['\u{1F600}\uFE0F', '\u{1F600}\\ufe0f'],
-      ['\u231A\uFE0F', '\u231A\\ufe0f'],
       ['\u{1F600}\uFE00', '\u{1F600}\\ufe00'],
       ['\u00A9\uFE0E', '\u00A9\\ufe0e'],
       ['1\uFE0E', '1\\ufe0e'],
@@ -425,6 +446,9 @@ describe('formatTable', () => {
       ['\u845B\u0301\u{E0100}', '\u845B\u0301\\u{e0100}'],
       ['Team\u180B', 'Team\\u180b'],
       ['Team\u180F', 'Team\\u180f'],
+      ['\u1820\u180B\u180B', '\u1820\u180B\\u180b'],
+      ['\u1810\u180B', '\u1810\\u180b'],
+      ['\u1820\u0301\u180B', '\u1820\u0301\\u180b'],
     ];
     expect(
       formatTable(

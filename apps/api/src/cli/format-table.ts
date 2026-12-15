@@ -46,13 +46,13 @@ const UNSAFE_TERMINAL_CHARS = /[[\p{Cc}\p{Cf}\p{Cs}]--[\u200C\u200D]]/gv;
 const SINGLE_WHITESPACE = /^\p{White_Space}$/u;
 const VARIATION_SELECTOR = /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]$/u;
 const MONGOLIAN_FVS = /^[\u180B-\u180D\u180F]$/u;
-const MONGOLIAN = /^\p{Script=Mongolian}$/u;
+const MONGOLIAN_LETTER = /^[[\p{Script=Mongolian}]&&\p{L}]$/v;
 const IDEOGRAPHIC = /^\p{Ideographic}$/u;
 const RGI_EMOJI = /^\p{RGI_Emoji}$/v;
 const KEYCAP_BASE = /^[0-9#*]$/u;
 /**
  * Emoji-presentation bases with text sequences in Unicode 16.0.0's
- * emoji-variation-sequences.txt. RGI_Emoji (as also used by display-width.ts) supplies the
+ * emoji-variation-sequences.txt, checked against Node 24. RGI_Emoji (as also used by display-width.ts) supplies the
  * text-default bases with emoji sequences, following Node's Unicode version; keycaps need their
  * enclosing mark. Emoji-default bases with text sequences have no corresponding property.
  * StandardizedVariants.txt and the Ideographic Variation Database are too large to embed for
@@ -60,7 +60,7 @@ const KEYCAP_BASE = /^[0-9#*]$/u;
  * including unregistered combinations. Non-ideographic standardized variants are escaped because
  * terminals rarely display their glyph variants.
  */
-const EMOJI_DEFAULT_TEXT_VARIATION_BASES =
+export const EMOJI_DEFAULT_VARIATION_BASES =
   /^[\u231A-\u231B\u23E9-\u23EC\u23F0\u23F3\u25FD-\u25FE\u2614-\u2615\u2648-\u2653\u267F\u2693\u26A1\u26AA-\u26AB\u26BD-\u26BE\u26C4-\u26C5\u26CE\u26D4\u26EA\u26F2-\u26F3\u26F5\u26FA\u26FD\u2705\u270A-\u270B\u2728\u274C\u274E\u2753-\u2755\u2757\u2795-\u2797\u27B0\u27BF\u2B1B-\u2B1C\u2B50\u2B55\u{1F004}\u{1F21A}\u{1F22F}\u{1F30D}-\u{1F30F}\u{1F315}\u{1F31C}\u{1F378}\u{1F393}\u{1F3A7}\u{1F3AC}-\u{1F3AE}\u{1F3C2}\u{1F3C4}\u{1F3C6}\u{1F3CA}\u{1F3E0}\u{1F3ED}\u{1F408}\u{1F415}\u{1F41F}\u{1F426}\u{1F442}\u{1F446}-\u{1F449}\u{1F44D}-\u{1F44E}\u{1F453}\u{1F46A}\u{1F47D}\u{1F4A3}\u{1F4B0}\u{1F4B3}\u{1F4BB}\u{1F4BF}\u{1F4CB}\u{1F4DA}\u{1F4DF}\u{1F4E4}-\u{1F4E6}\u{1F4EA}-\u{1F4ED}\u{1F4F7}\u{1F4F9}-\u{1F4FB}\u{1F508}\u{1F50D}\u{1F512}-\u{1F513}\u{1F550}-\u{1F567}\u{1F610}\u{1F687}\u{1F68D}\u{1F691}\u{1F694}\u{1F698}\u{1F6AD}\u{1F6B2}\u{1F6B9}-\u{1F6BA}\u{1F6BC}]$/u;
 const PRINTABLE_ASCII = /^[\u0020-\u007E]$/u;
 const LATIN = /^\p{Script=Latin}$/u;
@@ -176,7 +176,7 @@ export function sanitizeTerminalCell(text: string): string {
  * when its nearest preceding or following non-zero-width code point is printable ASCII or Latin;
  * joiners between Greek or Cyrillic letters remain a known limit. Variation selectors are escaped
  * unless directly following their base in a recognized emoji, keycap, or ideographic sequence.
- * Mongolian free variation selectors are kept after a Mongolian base. Any zero-width run
+ * Mongolian free variation selectors are kept directly after a Mongolian letter. Any zero-width run
  * following an escaped code point is also escaped. These joiner and selector escapes are display-only
  * and cannot be typed back into `profile show` as the original name, though their escape format is
  * the same as `profile show`/`remove`. Other combining marks remain intact unless they follow an
@@ -225,15 +225,16 @@ function sanitizeTerminalCellPreservingWhitespace(text: string): string {
             chars[index - 1] === base &&
             ((char === '\uFE0F' &&
               (RGI_EMOJI.test(base + char) ||
+                EMOJI_DEFAULT_VARIATION_BASES.test(base) ||
                 (KEYCAP_BASE.test(base) && chars[index + 1] === '\u20E3'))) ||
-              (char === '\uFE0E' && EMOJI_DEFAULT_TEXT_VARIATION_BASES.test(base)) ||
+              (char === '\uFE0E' && EMOJI_DEFAULT_VARIATION_BASES.test(base)) ||
               ((char === '\uFE00' ||
                 char === '\uFE01' ||
                 char === '\uFE02' ||
                 (char.codePointAt(0) ?? 0) >= 0xe0100) &&
                 IDEOGRAPHIC.test(base)))
           )) ||
-        (MONGOLIAN_FVS.test(char) && !MONGOLIAN.test(base));
+        (MONGOLIAN_FVS.test(char) && !(chars[index - 1] === base && MONGOLIAN_LETTER.test(base)));
       escapingZeroWidthRun = escape;
       if (!zeroWidth) base = char;
       return escape ? escapeProfileNameChar(char) : char;
