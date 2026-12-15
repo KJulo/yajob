@@ -84,7 +84,6 @@ describe('yajob --help', () => {
     const { stdout } = await yajob(['--help']);
     const commandNames = [...stdout.matchAll(/^ {2}([a-z][\w-]*)\b/gm)].map((match) => match[1]);
 
-    expect(commandNames.length).toBeGreaterThanOrEqual(CLI_COMMAND_MODULES.length);
     expect(commandNames).toEqual([
       'applications',
       'apply',

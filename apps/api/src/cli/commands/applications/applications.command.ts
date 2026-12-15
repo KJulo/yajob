@@ -6,6 +6,7 @@ import {
   ApplicationNotFoundError,
   ApplicationsService,
   ApplicationStatus,
+  canTransition,
   InvalidStatusTransitionError,
   JobOfferNotFoundError,
 } from '../../../modules/applications/index.js';
@@ -31,6 +32,37 @@ function parseNote(value: string): string {
   rejectUnsafeTextChars(note, 'The note');
   if (!note) throw new CliError('The note cannot be empty.');
   return note;
+}
+function quoteNote(note: string): string {
+  return escapeTerminalText("'" + note.replaceAll("'", "'\\''") + "'");
+}
+function isFinal(status: ApplicationStatus): boolean {
+  return Object.hasOwn(ALLOWED_TRANSITIONS, status) && ALLOWED_TRANSITIONS[status].length === 0;
+}
+function hrefOf(text: string): string {
+  const value = trimAsciiWhitespace(text);
+  try {
+    return new URL(value).href;
+  } catch {
+    return value;
+  }
+}
+function applicationTarget(application: {
+  jobOfferId: string | null;
+  url: string;
+  title: string | null;
+  company: string | null;
+}): string {
+  if (application.jobOfferId === null) return sanitizeTerminalUrl(application.url);
+  const title =
+    application.title && trimAsciiWhitespace(application.title)
+      ? escapeTerminalText(application.title)
+      : sanitizeTerminalUrl(application.url);
+  const company =
+    application.company && trimAsciiWhitespace(application.company)
+      ? ` at ${escapeTerminalText(application.company)}`
+      : '';
+  return `${title}${company}`;
 }
 function missingApplication(id: string): CliError {
   return new CliError(`No application with id "${escapeTerminalText(id)}".`);
@@ -65,6 +97,7 @@ export class ApplyCommand extends CommandRunner {
       company?: string;
       source?: string;
     };
+    let targetHref: string;
     if (value.includes('://')) {
       rejectUnsafeTextChars(value, 'The URL');
       try {
@@ -72,6 +105,7 @@ export class ApplyCommand extends CommandRunner {
         if (url.protocol !== 'http:' && url.protocol !== 'https:')
           throw new Error('Invalid protocol');
         input = { url: url.href };
+        targetHref = url.href;
       } catch {
         throw new CliError('Invalid URL. Expected an HTTP or HTTPS URL.');
       }
@@ -84,20 +118,109 @@ export class ApplyCommand extends CommandRunner {
           `${missingOffer(value).message} To apply to a URL, include http:// or https://.`,
         );
       input = { ...offer, jobOfferId: offer.id };
+      targetHref = hrefOf(offer.url);
     }
     try {
+      const all = await this.applications.list();
+      const sameUrl = all
+        .filter((app) => !isFinal(app.status) && hrefOf(app.url) === targetHref)
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+      const existing =
+        input.jobOfferId === undefined
+          ? undefined
+          : all.find((app) => app.jobOfferId === input.jobOfferId);
+      if (input.jobOfferId !== undefined) {
+        if (existing && !isFinal(existing.status))
+          throw new CliError(
+            `Job offer "${escapeTerminalText(input.jobOfferId)}" already has application ${escapeTerminalText(existing.id)}.`,
+          );
+        const unlinked = existing ? undefined : sameUrl.find((app) => app.jobOfferId === null);
+        if (unlinked) {
+          const offerId = input.jobOfferId;
+          let application;
+          try {
+            application = await this.applications.linkJobOffer(unlinked.id, {
+              jobOfferId: offerId,
+              title: input.title ?? null,
+              company: input.company ?? null,
+              source: input.source ?? null,
+            });
+          } catch (error) {
+            if (error instanceof ApplicationNotFoundError) throw missingApplication(unlinked.id);
+            if (error instanceof ApplicationJobOfferConflictError) {
+              if (error.reason === 'already-linked')
+                throw new CliError(
+                  `Application ${escapeTerminalText(unlinked.id)} was linked to another job offer meanwhile; try again.`,
+                );
+              throw new CliError(
+                `Job offer "${escapeTerminalText(offerId)}" already has an application.`,
+              );
+            }
+            throw error;
+          }
+          const id = escapeTerminalText(application.id);
+          const escapedOfferId = escapeTerminalText(offerId);
+          this.output.line(
+            `Linked existing application ${id} to job offer ${escapedOfferId}: ${applicationTarget(application)}`,
+          );
+          if (status !== application.status) {
+            if (canTransition(application.status, status)) {
+              try {
+                const updated = await this.applications.changeStatus(application.id, status);
+                this.output.line(
+                  `Application ${id}: ${updated.previousStatus} → ${updated.application.status}`,
+                );
+              } catch (error) {
+                if (error instanceof ApplicationNotFoundError)
+                  throw missingApplication(application.id);
+                const message = escapeTerminalText(
+                  error instanceof Error ? error.message : String(error),
+                );
+                throw new CliError(
+                  `Linked application ${id} to job offer ${escapedOfferId}, but changing the status failed: ${message}. Finish with: yajob status ${id} ${status}${note === undefined ? '' : ` && yajob note ${id} -- ${quoteNote(note)}`}`,
+                );
+              }
+            } else {
+              this.output.line(
+                `Application ${id} stays ${application.status}; it cannot move to ${status}.`,
+              );
+            }
+          }
+          if (note !== undefined) {
+            try {
+              await this.applications.addNote(application.id, note);
+            } catch (error) {
+              if (error instanceof ApplicationNotFoundError)
+                throw missingApplication(application.id);
+              const message = escapeTerminalText(
+                error instanceof Error ? error.message : String(error),
+              );
+              throw new CliError(
+                `Linked application ${id} to job offer ${escapedOfferId}, but adding the note failed: ${message}. Finish with: yajob note ${id} -- ${quoteNote(note)}`,
+              );
+            }
+          }
+          return;
+        }
+      }
+      if (sameUrl[0])
+        throw new CliError(
+          `Application ${escapeTerminalText(sameUrl[0].id)} already exists for this URL.`,
+        );
+      const { jobOfferId, ...snapshot } = input;
       const application = await this.applications.create({
-        ...input,
+        ...snapshot,
+        ...(!existing && jobOfferId !== undefined && { jobOfferId }),
         status,
         ...(note !== undefined && { note }),
       });
-      const target =
-        application.jobOfferId === null
-          ? sanitizeTerminalUrl(application.url)
-          : `${escapeTerminalText(application.title ?? '')} at ${escapeTerminalText(application.company ?? '')}`;
       this.output.line(
-        `Created application ${escapeTerminalText(application.id)} (${application.status}): ${target}`,
+        `Created application ${escapeTerminalText(application.id)} (${application.status}): ${applicationTarget(application)}`,
       );
+      if (existing && jobOfferId !== undefined)
+        this.output.line(
+          `Not linked: job offer ${escapeTerminalText(jobOfferId)} belongs to the earlier application ${escapeTerminalText(existing.id)} (${existing.status}).`,
+        );
     } catch (error) {
       if (error instanceof ApplicationJobOfferConflictError)
         throw new CliError(
@@ -107,7 +230,7 @@ export class ApplyCommand extends CommandRunner {
       throw error;
     }
   }
-  @Option({ flags: '--note <text>', description: 'Add a note to the application' }) parseNote(
+  @Option({ flags: '--note <text>', description: 'Add a note to the application' }) parseNoteOption(
     value: string,
   ): string {
     return value;
@@ -116,7 +239,7 @@ export class ApplyCommand extends CommandRunner {
     flags: '--status <status>',
     description: 'Initial status: saved or applied (default: applied)',
   })
-  parseStatus(value: string): string {
+  parseStatusOption(value: string): string {
     return value;
   }
 }
@@ -147,7 +270,9 @@ export class StatusCommand extends CommandRunner {
     } catch (error) {
       if (error instanceof ApplicationNotFoundError) throw missingApplication(id);
       if (error instanceof InvalidStatusTransitionError) {
-        const allowed = ALLOWED_TRANSITIONS[error.from];
+        const allowed = Object.hasOwn(ALLOWED_TRANSITIONS, error.from)
+          ? ALLOWED_TRANSITIONS[error.from]
+          : [];
         throw new CliError(
           `Cannot move application ${escapeTerminalText(id)} from ${error.from} to ${error.to}. Allowed next: ${allowed.join(', ') || 'none (final status)'}.`,
         );
@@ -155,9 +280,8 @@ export class StatusCommand extends CommandRunner {
       throw error;
     }
   }
-  @Option({ flags: '--note <text>', description: 'Add a note to the status change' }) parseNote(
-    value: string,
-  ): string {
+  @Option({ flags: '--note <text>', description: 'Add a note to the status change' })
+  parseNoteOption(value: string): string {
     return value;
   }
 }
@@ -165,7 +289,7 @@ export class StatusCommand extends CommandRunner {
 @Command({
   name: 'note',
   arguments: '<applicationId> <text...>',
-  description: 'Add a note to an application',
+  description: 'Add a note to an application. Use -- before a note that starts with "-".',
 })
 export class NoteCommand extends CommandRunner {
   constructor(
@@ -226,7 +350,7 @@ export class ApplicationsCommand extends CommandRunner {
     flags: '--status <statuses>',
     description: 'Filter by status (comma-separated or repeatable)',
   })
-  parseStatus(value: string, previous?: string[]): string[] {
+  parseStatusOption(value: string, previous?: string[]): string[] {
     return collectList(value, previous);
   }
   @Option({
