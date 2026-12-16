@@ -3,6 +3,8 @@ export { ApplicationsModule } from './applications.module.js';
 export {
   type AddContactInput,
   type ApplyInput,
+  type LinkByUrlOffer,
+  type LinkByUrlResult,
   type ApplyResult,
   type ApplicationListFilter,
   ApplicationsService,

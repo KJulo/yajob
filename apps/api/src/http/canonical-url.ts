@@ -161,3 +161,31 @@ export function canonicalJobUrlKey(text: string): string | null {
   const canonical = canonicalJobUrl(text);
   return canonical === null ? null : `${CANONICAL_URL_VERSION}:${canonical}`;
 }
+
+/**
+ * `url LIKE prefix%` patterns that cover every stored URL whose canonical key may equal the key of
+ * `text`, for rows whose stored key is missing or from an older version. Each path (as parsed and
+ * as canonicalized) is cut before its first `%` or `~`, where escaped and unescaped spellings of
+ * the same path diverge, and is listed with and without the scheme's default port. Callers must
+ * still compare canonical keys: the prefixes over-match.
+ */
+export function staleJobUrlPrefixes(text: string): string[] {
+  const canonical = canonicalJobUrl(text);
+  if (canonical === null) return [];
+  let parsed: URL;
+  try {
+    parsed = new URL(trimAsciiWhitespace(text));
+  } catch {
+    return [];
+  }
+  const prefixes = new Set<string>();
+  for (const pathname of [parsed.pathname, new URL(canonical).pathname]) {
+    const cut = pathname.search(/[%~]/);
+    let path = cut === -1 ? pathname : pathname.slice(0, cut);
+    if (path.length > 1 && path.endsWith('/') && cut === -1) path = path.slice(0, -1);
+    prefixes.add(`${parsed.origin}${path}`);
+    if (!parsed.port)
+      prefixes.add(`${parsed.origin}:${parsed.protocol === 'https:' ? '443' : '80'}${path}`);
+  }
+  return [...prefixes];
+}

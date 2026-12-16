@@ -71,6 +71,38 @@ describe('JobOfferQueryService', () => {
     });
   }
 
+  it('looks up multiple indexed keys in a single query', async () => {
+    const one = 'https://example.com/jobs/one';
+    const two = 'https://example.com/jobs/two';
+    await seedOffer({ id: 'one', url: one, canonicalUrl: `v1:${one}` });
+    await seedOffer({ id: 'two', url: two, canonicalUrl: `v1:${two}` });
+    const find = vi.spyOn(moduleRef.get(PrismaService).jobOffer, 'findMany');
+    const result = await service.findByCanonicalUrls([`v1:${one}`, `v1:${two}`]);
+    expect(result.size).toBe(2);
+    expect(find).toHaveBeenCalledOnce();
+  });
+
+  it('chooses the same oldest offer by canonical key, including stale rows and ties', async () => {
+    const url = 'https://example.com/jobs/shared';
+    await seedOffer({ id: 'z', url, canonicalUrl: `v1:${url}`, firstSeenAt: T2 });
+    await seedOffer({ id: 'b', url: `${url}?utm_source=x`, canonicalUrl: null, firstSeenAt: T1 });
+    await seedOffer({ id: 'a', url, canonicalUrl: `v1:${url}`, firstSeenAt: T1 });
+    const result = await service.findByCanonicalUrls([`v1:${url}`]);
+    expect(result.get(`v1:${url}`)).toEqual(await service.findAllByUrl(url));
+    expect(result.get(`v1:${url}`)).toMatchObject([{ id: 'a' }, { id: 'b' }, { id: 'z' }]);
+  });
+
+  it.each([
+    ['https://x.com/jobs/%7Edev', 'https://x.com/jobs/~dev'],
+    ['https://x.com/jobs/~dev', 'https://x.com/jobs/%7edev/'],
+  ])('finds the stale offer %s for %s by key and by URL', async (stored, wanted) => {
+    await seedOffer({ id: 'tilde', url: stored, canonicalUrl: null });
+    const key = `v1:https://x.com/jobs/~dev`;
+    const byKey = await service.findByCanonicalUrls([key]);
+    expect(byKey.get(key)).toMatchObject([{ id: 'tilde' }]);
+    expect(await service.findAllByUrl(wanted)).toEqual(byKey.get(key));
+  });
+
   it('finds an unpublished offer by id and returns only snapshot fields', async () => {
     const offer = await seedOffer({ id: 'hidden', unpublishedAt: T3 });
     expect(await service.findById(offer.id)).toEqual({
