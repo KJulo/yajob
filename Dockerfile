@@ -1,0 +1,31 @@
+FROM node:24-slim AS build
+WORKDIR /workspace
+RUN npm install --global pnpm@12.25.1
+COPY . .
+RUN pnpm install --frozen-lockfile
+RUN pnpm --filter @yajob/shared --filter @yajob/api build
+# Legacy deployment supports workspaces without inject-workspace-packages.
+RUN pnpm --filter @yajob/api deploy --prod --legacy --ignore-scripts /deploy \
+    && cp -a apps/api/dist /deploy/dist \
+    && cp -a packages/shared/dist /deploy/node_modules/@yajob/shared/dist \
+    && mkdir -p /deploy/src/config \
+    && cp apps/api/src/config/database-url.ts /deploy/src/config/database-url.ts
+
+# Deploy skips lifecycle scripts, so retain the native addon built during install.
+RUN cp -a node_modules/.pnpm/better-sqlite3@*/node_modules/better-sqlite3/build /deploy/node_modules/.pnpm/better-sqlite3@*/node_modules/better-sqlite3/
+
+FROM node:24-slim AS runtime
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=3001 DATABASE_URL=file:/data/yajob.db
+WORKDIR /app
+COPY --from=build --chown=node:node /deploy/node_modules ./node_modules
+COPY --from=build --chown=node:node /deploy/dist ./dist
+COPY --from=build --chown=node:node /deploy/prisma ./prisma
+COPY --from=build --chown=node:node /deploy/prisma.config.ts /deploy/package.json ./
+COPY --from=build --chown=node:node /deploy/src/config/database-url.ts ./src/config/database-url.ts
+COPY docker/entrypoint.sh /usr/local/bin/entrypoint
+COPY docker/yajob /usr/local/bin/yajob
+RUN mkdir -p /data && chown node:node /data
+VOLUME /data
+USER node
+EXPOSE 3001
+ENTRYPOINT ["entrypoint"]

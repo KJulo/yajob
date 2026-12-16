@@ -58,7 +58,19 @@ pnpm build
 | `pnpm format`    | Format the repository with Prettier |
 | `pnpm yajob`     | Run the `yajob` CLI (after a build) |
 
-A one-command setup (`docker compose up`) is planned for the self-hosting milestone.
+## Run with Docker
+
+With Docker and Compose installed, start the API and use the CLI:
+
+```sh
+docker compose up -d
+docker compose run --rm api yajob profile list
+```
+
+SQLite is stored in the `yajob-data` Docker volume at `/data/yajob.db`. Back up your data by
+copying `yajob.db` from the volume while the application is stopped. The API binds to localhost by
+default; it has no authentication yet, so exposing it to a network gives others access to your data.
+A full self-hosting guide is planned in YAJ-35.
 
 ## Roadmap
 
