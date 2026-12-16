@@ -130,6 +130,22 @@ describe('JobOfferQueryService', () => {
     });
   });
 
+  it('omits the stale fallback when all offers have current keys', async () => {
+    await seedOffer({
+      id: 'indexed',
+      url: 'https://example.test/jobs/1?utm_x=y',
+      canonicalUrl: 'v1:https://example.test/jobs/1',
+    });
+    const delegate = moduleRef.get(PrismaService).jobOffer;
+    const spy = vi.spyOn(delegate, 'findMany');
+    expect(await service.findByUrl('https://example.test/jobs/1')).toMatchObject({ id: 'indexed' });
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy.mock.calls.map(([args]) => args?.where)).toEqual([
+      { canonicalUrl: 'v1:https://example.test/jobs/1' },
+      { url: { in: ['https://example.test/jobs/1', 'https://example.test/jobs/1'] } },
+    ]);
+  });
+
   it('finds stale URLs with unreserved escapes in the raw path', async () => {
     await seedOffer({ id: 'escaped', url: 'https://x.test/jobs/%7Eabc?utm_source=x' });
     expect(await service.findByUrl('https://x.test/jobs/%7Eabc')).toMatchObject({ id: 'escaped' });

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   canonicalJobUrl,
+  canonicalJobUrlKey,
   CANONICAL_URL_VERSION,
   trimAsciiWhitespace,
 } from '../../../http/index.js';
@@ -175,7 +176,7 @@ export class JobOfferQueryService {
   async findByUrl(url: string): Promise<JobOfferSnapshot | null> {
     const trimmed = trimAsciiWhitespace(url);
     const canonical = canonicalJobUrl(trimmed);
-    const key = canonical === null ? null : `${CANONICAL_URL_VERSION}:${canonical}`;
+    const key = canonicalJobUrlKey(trimmed);
     let href = trimmed;
     const prefixes: string[] = [];
     try {
@@ -196,38 +197,62 @@ export class JobOfferQueryService {
     } catch {
       /* Exact matching remains available. */
     }
-    const rows = await this.prisma.jobOffer.findMany({
-      where: {
-        OR: [
-          { url: { in: [trimmed, href] } },
-          ...(key === null ? [] : [{ canonicalUrl: key }]),
-          ...(prefixes.length === 0
-            ? []
-            : [
-                {
-                  AND: [
+    const stale =
+      key === null
+        ? null
+        : await this.prisma.jobOffer.findFirst({
+            where: {
+              OR: [
+                { canonicalUrl: null },
+                { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
+              ],
+            },
+            select: { id: true },
+          });
+    const select = {
+      id: true,
+      url: true,
+      canonicalUrl: true,
+      title: true,
+      company: true,
+      source: true,
+      firstSeenAt: true,
+    } satisfies Prisma.JobOfferSelect;
+    // Keep exact URL matches separate on the repaired path: an unindexed URL OR branch would
+    // otherwise prevent SQLite from using the canonicalUrl index.
+    const where: Prisma.JobOfferWhereInput =
+      key !== null && stale === null
+        ? { canonicalUrl: key }
+        : {
+            OR: [
+              { url: { in: [trimmed, href] } },
+              ...(key === null ? [] : [{ canonicalUrl: key }]),
+              ...(stale === null || prefixes.length === 0
+                ? []
+                : [
                     {
-                      OR: [
-                        { canonicalUrl: null },
-                        { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
+                      AND: [
+                        {
+                          OR: [
+                            { canonicalUrl: null },
+                            { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
+                          ],
+                        },
+                        { OR: prefixes.map((prefix) => ({ url: { startsWith: prefix } })) },
                       ],
                     },
-                    { OR: prefixes.map((prefix) => ({ url: { startsWith: prefix } })) },
-                  ],
-                },
-              ]),
-        ],
-      },
-      select: {
-        id: true,
-        url: true,
-        canonicalUrl: true,
-        title: true,
-        company: true,
-        source: true,
-        firstSeenAt: true,
-      },
-    });
+                  ]),
+            ],
+          };
+    const rows = await this.prisma.jobOffer.findMany({ where, select });
+    if (key !== null && stale === null) {
+      rows.push(
+        ...(await this.prisma.jobOffer.findMany({
+          where: { url: { in: [trimmed, href] } },
+          select,
+        })),
+      );
+    }
     const match = rows
       .filter(
         (row) =>

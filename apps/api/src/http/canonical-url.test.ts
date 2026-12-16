@@ -68,6 +68,16 @@ describe('listing anchors and URL normalization', () => {
       'https://co.test/careers#Backend',
     );
   });
+  it('normalizes fragment escapes and drops additional navigation anchors', () => {
+    expect(canonicalJobUrl('https://co.test/#/job/%31')).toBe(
+      canonicalJobUrl('https://co.test/#/job/1'),
+    );
+    expect(canonicalJobUrl('https://co.test/careers#back%2Dend')).toBe(
+      canonicalJobUrl('https://co.test/careers#back-end'),
+    );
+    expect(canonicalJobUrl('https://acme.com/#about')).toBe('https://acme.com/');
+    expect(canonicalJobUrl('https://acme.com/careers#team')).toBe('https://acme.com/careers');
+  });
   it('normalizes odd forms and versions keys', () => {
     expect(canonicalJobUrl('https://x.test:443/a')).toBe(canonicalJobUrl('https://x.test/a'));
     expect(canonicalJobUrl('https://user:pw@x.test/a')).toBe(canonicalJobUrl('https://x.test/a'));

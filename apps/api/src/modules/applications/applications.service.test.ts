@@ -116,6 +116,28 @@ describe('ApplicationsService', () => {
     expect(await db.prisma.application.count({ where: { canonicalUrl: null } })).toBe(1);
   });
 
+  it('uses only the indexed key for deduplication when no applications are stale', async () => {
+    const existing = await applications.create({ url: 'https://example.test/jobs/indexed' });
+    const queries: Prisma.ApplicationFindManyArgs[] = [];
+    const extended = db.prisma.$extends({
+      query: {
+        application: {
+          findMany({ args, query }) {
+            queries.push(args);
+            return query(args);
+          },
+        },
+      },
+    });
+    const service = new ApplicationsService(extended as unknown as PrismaService, config);
+    await expect(
+      service.apply({ url: 'https://example.test/jobs/indexed#apply', status: 'saved' }),
+    ).rejects.toMatchObject({ applicationId: existing.id });
+    const dedup = queries.find((args) => args.where?.status !== undefined);
+    expect(dedup?.where).toMatchObject({ canonicalUrl: 'v1:https://example.test/jobs/indexed' });
+    expect(dedup?.where).not.toHaveProperty('OR');
+  });
+
   it('creates separate applications for distinct route fragments', async () => {
     const first = await applications.apply({
       url: 'https://board.test/#/job/1',

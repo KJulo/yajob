@@ -48,6 +48,14 @@ export const LISTING_NOISE_ANCHORS = [
   'footer',
   'nav',
   'skip',
+  'about',
+  'contact',
+  'contacto',
+  'pricing',
+  'team',
+  'equipo',
+  'blog',
+  'nosotros',
 ] as const;
 
 function decodedLowercase(value: string): string {
@@ -68,6 +76,8 @@ function normalizeEscapes(value: string): string {
 /**
  * Canonical comparison URL; stored URLs remain unchanged. Listing anchors identify a job only
  * when no identifying query parameters remain and the fragment is not a navigation anchor.
+ * Any non-ignored query parameter drops the anchor, so different jobs on that listing share a key
+ * and a second application can be reported as a duplicate.
  */
 export function canonicalJobUrl(text: string): string | null {
   let url: URL;
@@ -90,7 +100,7 @@ export function canonicalJobUrl(text: string): string | null {
   url.pathname = normalizeEscapes(url.pathname);
   if (url.pathname.length > 1 && url.pathname.endsWith('/'))
     url.pathname = url.pathname.slice(0, -1);
-  const fragment = url.hash.slice(1).split(':~:', 1)[0] ?? '';
+  const fragment = normalizeEscapes(url.hash.slice(1).split(':~:', 1)[0] ?? '');
   if (fragment.startsWith('/') || fragment.startsWith('!')) {
     url.hash = fragment;
   } else {

@@ -247,17 +247,32 @@ export class ApplicationsService {
           : null;
         if (owner && !FINAL_STATUSES.includes(owner.status))
           throw new DuplicateApplicationError('offer', owner.id, offer?.jobOfferId);
+        const stale =
+          key === null
+            ? null
+            : await tx.application.findFirst({
+                where: {
+                  status: { notIn: FINAL_STATUSES },
+                  OR: [
+                    { canonicalUrl: null },
+                    { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
+                  ],
+                },
+                select: { id: true },
+              });
         const candidates = await tx.application.findMany({
           where: {
             ...(key === null
               ? { url }
-              : {
-                  OR: [
-                    { canonicalUrl: key },
-                    { canonicalUrl: null },
-                    { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
-                  ],
-                }),
+              : stale === null
+                ? { canonicalUrl: key }
+                : {
+                    OR: [
+                      { canonicalUrl: key },
+                      { canonicalUrl: null },
+                      { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
+                    ],
+                  }),
             status: { notIn: FINAL_STATUSES },
           },
           select: {
