@@ -231,14 +231,18 @@ export class JobOfferQueryService {
   }
 
   /** Batch indexed canonical-URL lookups after repairing any stale offer keys. */
-  async findByCanonicalUrls(keys: readonly string[]): Promise<Map<string, JobOfferSnapshot[]>> {
+  async findByCanonicalUrls(
+    keys: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<Map<string, JobOfferSnapshot[]>> {
     try {
       const wanted = [...new Set(keys)].filter(
         (key) => key.startsWith(`${CANONICAL_URL_VERSION}:`) && key !== CANONICAL_URL_NO_KEY,
       );
       const result = new Map<string, JobOfferSnapshot[]>();
-      if (!wanted.length) return result;
-      await this.store.repairCanonicalUrls();
+      if (!wanted.length || signal?.aborted) return result;
+      await this.store.repairCanonicalUrls(signal);
+      if (signal?.aborted) return result;
       const matches: {
         key: string;
         id: string;

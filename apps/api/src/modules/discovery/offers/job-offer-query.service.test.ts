@@ -383,6 +383,48 @@ describe('JobOfferQueryService', () => {
     );
   });
 
+  describe('abort signal handling in findByCanonicalUrls', () => {
+    it('does not repair or query when given an already-aborted signal', async () => {
+      const url = 'https://example.com/jobs/aborted';
+      await seedOffer({ id: 'stale', url, canonicalUrl: null });
+      const prisma = moduleRef.get(PrismaService);
+      const transactionSpy = vi.spyOn(prisma, '$transaction');
+      const findManySpy = vi.spyOn(prisma.jobOffer, 'findMany');
+      const controller = new AbortController();
+      controller.abort();
+
+      const result = await service.findByCanonicalUrls([`v1:${url}`], controller.signal);
+
+      expect(result).toEqual(new Map());
+      expect(transactionSpy).not.toHaveBeenCalled();
+      expect(findManySpy).not.toHaveBeenCalled();
+      expect(
+        (await database.prisma.jobOffer.findUniqueOrThrow({ where: { id: 'stale' } })).canonicalUrl,
+      ).toBeNull();
+    });
+
+    it('passes the signal to repairCanonicalUrls and skips querying when aborted during repair', async () => {
+      const url = 'https://example.com/jobs/aborted-mid-repair';
+      const key = `v1:${url}`;
+      await seedOffer({ id: 'keyed', url, canonicalUrl: key });
+      const store = moduleRef.get(JobOfferStore);
+      const prisma = moduleRef.get(PrismaService);
+      const controller = new AbortController();
+      const repairSpy = vi.spyOn(store, 'repairCanonicalUrls').mockImplementation(() => {
+        controller.abort();
+        return Promise.resolve();
+      });
+      const findManySpy = vi.spyOn(prisma.jobOffer, 'findMany');
+
+      const result = await service.findByCanonicalUrls([key], controller.signal);
+
+      expect(repairSpy).toHaveBeenCalledOnce();
+      expect(repairSpy).toHaveBeenCalledWith(controller.signal);
+      expect(result).toEqual(new Map());
+      expect(findManySpy).not.toHaveBeenCalled();
+    });
+  });
+
   it('finds stale URLs with unreserved escapes in the raw path', async () => {
     await seedOffer({ id: 'escaped', url: 'https://x.test/jobs/%7Eabc?utm_source=x' });
     expect(await service.findByUrl('https://x.test/jobs/%7Eabc')).toMatchObject({ id: 'escaped' });

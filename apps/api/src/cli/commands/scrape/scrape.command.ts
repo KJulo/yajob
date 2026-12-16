@@ -234,7 +234,8 @@ export class ScrapeCommand extends CommandRunner {
           this.output.warn(`${run.source}: ${run.note}${hint}`);
         }
       }
-      if (!controller.signal.aborted) await this.linkApplications(() => controller.signal.aborted);
+      if (!controller.signal.aborted)
+        await this.linkApplications(() => controller.signal.aborted, controller.signal);
       if (controller.signal.aborted)
         throw new CliError('Interrupted: scrape cancelled.', interruptCode);
       if (runs.length === 0 || runs.some((run) => run.status === 'failed'))
@@ -248,13 +249,15 @@ export class ScrapeCommand extends CommandRunner {
    * Links unlinked URL applications to stored offers with the same canonical key. Best effort:
    * failures are warnings.
    */
-  private async linkApplications(isAborted: () => boolean): Promise<void> {
+  private async linkApplications(isAborted: () => boolean, signal: AbortSignal): Promise<void> {
     try {
       const applications = await this.applications.unlinkedUrlKeys();
       if (isAborted()) return;
       const offers = await this.offers.findByCanonicalUrls(
         applications.map((row) => row.canonicalUrl),
+        signal,
       );
+      if (isAborted()) return;
       const candidates = applications.flatMap((row) => {
         const matches = offers.get(row.canonicalUrl);
         return matches?.length ? [{ applicationId: row.id, offers: matches }] : [];
