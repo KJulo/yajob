@@ -92,6 +92,17 @@ describe('JobOfferQueryService', () => {
     expect(result.get(`v1:${url}`)).toMatchObject([{ id: 'a' }, { id: 'b' }, { id: 'z' }]);
   });
 
+  it.each([
+    ['https://x.com/jobs/%7Edev', 'https://x.com/jobs/~dev'],
+    ['https://x.com/jobs/~dev', 'https://x.com/jobs/%7edev/'],
+  ])('finds the stale offer %s for %s by key and by URL', async (stored, wanted) => {
+    await seedOffer({ id: 'tilde', url: stored, canonicalUrl: null });
+    const key = `v1:https://x.com/jobs/~dev`;
+    const byKey = await service.findByCanonicalUrls([key]);
+    expect(byKey.get(key)).toMatchObject([{ id: 'tilde' }]);
+    expect(await service.findAllByUrl(wanted)).toEqual(byKey.get(key));
+  });
+
   it('finds an unpublished offer by id and returns only snapshot fields', async () => {
     const offer = await seedOffer({ id: 'hidden', unpublishedAt: T3 });
     expect(await service.findById(offer.id)).toEqual({

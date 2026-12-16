@@ -1,10 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import {
-  canonicalJobUrl,
   canonicalJobUrlKey,
   CANONICAL_URL_NO_KEY,
   CANONICAL_URL_VERSION,
   staleCanonicalUrlConditions,
+  staleJobUrlPrefixes,
   trimAsciiWhitespace,
 } from '../../../http/index.js';
 
@@ -184,28 +184,14 @@ export class JobOfferQueryService {
 
   async findAllByUrl(url: string): Promise<JobOfferSnapshot[]> {
     const trimmed = trimAsciiWhitespace(url);
-    const canonical = canonicalJobUrl(trimmed);
     const key = canonicalJobUrlKey(trimmed);
     let href = trimmed;
-    const prefixes: string[] = [];
     try {
-      const parsed = new URL(trimmed);
-      href = parsed.href;
-      if (canonical !== null) {
-        const rawPath =
-          parsed.pathname.length > 1 && parsed.pathname.endsWith('/')
-            ? parsed.pathname.slice(0, -1)
-            : parsed.pathname;
-        const paths = new Set([rawPath, new URL(canonical).pathname]);
-        const defaultPort = parsed.protocol === 'https:' ? '443' : '80';
-        for (const path of paths) {
-          prefixes.push(`${parsed.origin}${path}`);
-          if (!parsed.port) prefixes.push(`${parsed.origin}:${defaultPort}${path}`);
-        }
-      }
+      href = new URL(trimmed).href;
     } catch {
       /* Exact matching remains available. */
     }
+    const prefixes = staleJobUrlPrefixes(trimmed);
     const stale =
       key === null
         ? null
@@ -284,12 +270,7 @@ export class JobOfferQueryService {
       const result = new Map<string, JobOfferSnapshot[]>();
       if (!wanted.length) return result;
       const stale = await this.prisma.jobOffer.findFirst({
-        where: {
-          OR: [
-            { canonicalUrl: null },
-            { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
-          ],
-        },
+        where: { OR: staleCanonicalUrlConditions() },
         select: { id: true },
       });
       const matches: {
@@ -304,21 +285,7 @@ export class JobOfferQueryService {
       for (let offset = 0; offset < wanted.length; offset += 200) {
         const chunk = wanted.slice(offset, offset + 200);
         const prefixes = stale
-          ? chunk.flatMap((key) => {
-              try {
-                const url = new URL(key.slice(CANONICAL_URL_VERSION.length + 1));
-                const path =
-                  url.pathname.length > 1 && url.pathname.endsWith('/')
-                    ? url.pathname.slice(0, -1)
-                    : url.pathname;
-                return [
-                  `${url.origin}${path}`,
-                  `${url.origin}:${url.protocol === 'https:' ? '443' : '80'}${path}`,
-                ];
-              } catch {
-                return [];
-              }
-            })
+          ? chunk.flatMap((key) => staleJobUrlPrefixes(key.slice(CANONICAL_URL_VERSION.length + 1)))
           : [];
         const rows = await this.prisma.jobOffer.findMany({
           where:
@@ -328,12 +295,7 @@ export class JobOfferQueryService {
                     { canonicalUrl: { in: chunk } },
                     {
                       AND: [
-                        {
-                          OR: [
-                            { canonicalUrl: null },
-                            { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
-                          ],
-                        },
+                        { OR: staleCanonicalUrlConditions() },
                         { OR: prefixes.map((prefix) => ({ url: { startsWith: prefix } })) },
                       ],
                     },

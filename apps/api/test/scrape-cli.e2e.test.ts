@@ -146,6 +146,122 @@ describe('yajob scrape', () => {
     ).toBeNull();
   });
 
+  it('links an application to a stale offer stored with an escaped path', async () => {
+    await profile();
+    await db.prisma.jobOffer.create({
+      data: {
+        id: 'tilde',
+        url: 'https://x.com/jobs/%7Edev',
+        canonicalUrl: null,
+        source: 'board',
+        externalId: 'tilde',
+        title: 'Dev',
+        company: 'Co',
+      },
+    });
+    const app = await db.prisma.application.create({ data: { url: 'https://x.com/jobs/~dev' } });
+    const result = await cli('scrape', '--source', 'fake-alpha');
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(`Linked application ${app.id} to job offer tilde`);
+  });
+
+  it('links only the oldest of several unlinked applications sharing a key', async () => {
+    await profile();
+    const url = 'https://example.test/shared';
+    for (const id of ['repost-1', 'repost-2']) {
+      await db.prisma.jobOffer.create({
+        data: {
+          id,
+          url,
+          canonicalUrl: `v1:${url}`,
+          source: 'board',
+          externalId: id,
+          title: id,
+          company: 'Co',
+        },
+      });
+    }
+    await db.prisma.application.createMany({
+      data: [
+        { id: 'newer', url, canonicalUrl: `v1:${url}`, createdAt: new Date(1) },
+        { id: 'older', url, canonicalUrl: `v1:${url}`, createdAt: new Date(0) },
+      ],
+    });
+    const result = await cli('scrape', '--source', 'fake-alpha');
+    expect(result.exitCode).toBe(0);
+    const rows = await db.prisma.application.findMany({ orderBy: { id: 'asc' } });
+    expect(rows.map((row) => [row.id, row.jobOfferId])).toEqual([
+      ['newer', null],
+      ['older', 'repost-1'],
+    ]);
+  });
+
+  it('warns about a failing candidate and keeps linking the others', async () => {
+    await profile();
+    for (const [index, id] of ['first', 'broken', 'third'].entries()) {
+      const url = `https://example.test/${id}`;
+      await db.prisma.jobOffer.create({
+        data: {
+          id,
+          url,
+          canonicalUrl: `v1:${url}`,
+          source: 'board',
+          externalId: id,
+          title: id,
+          company: 'Co',
+        },
+      });
+      await db.prisma.application.create({
+        data: { id, url, canonicalUrl: `v1:${url}`, createdAt: new Date(index) },
+      });
+    }
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const original = ApplicationsService.prototype.linkByUrl;
+    vi.spyOn(ApplicationsService.prototype, 'linkByUrl').mockImplementation(async function (
+      this: ApplicationsService,
+      candidates,
+    ) {
+      if (candidates[0]?.applicationId === 'broken')
+        return [{ applicationId: 'broken', outcome: 'error', error: new Error('bad\nrow') }];
+      return original.call(this, candidates);
+    });
+    const result = await cli('scrape', '--source', 'fake-down');
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('Linking application broken failed: bad\\u000arow');
+    expect(result.stdout).toContain('Linked application first to job offer first');
+    expect(result.stdout).toContain('Linked application third to job offer third');
+  });
+
+  it('stops the link pass on a busy candidate', async () => {
+    await profile();
+    for (const [index, id] of ['first', 'second'].entries()) {
+      const url = `https://example.test/${id}`;
+      await db.prisma.jobOffer.create({
+        data: {
+          id,
+          url,
+          canonicalUrl: `v1:${url}`,
+          source: 'board',
+          externalId: id,
+          title: id,
+          company: 'Co',
+        },
+      });
+      await db.prisma.application.create({
+        data: { id, url, canonicalUrl: `v1:${url}`, createdAt: new Date(index) },
+      });
+    }
+    const linking = vi
+      .spyOn(ApplicationsService.prototype, 'linkByUrl')
+      .mockResolvedValue([
+        { applicationId: 'first', outcome: 'error', error: new DatabaseBusyError(new Error('x')) },
+      ]);
+    const result = await cli('scrape', '--source', 'fake-down');
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('Linking applications skipped: the database is busy');
+    expect(linking).toHaveBeenCalledOnce();
+  });
+
   it('scrapes two sources with details and reports cross-source duplicates', async () => {
     await profile();
     const detail = vi.spyOn(FakeJobProvider.prototype, 'fetchDetail');
@@ -459,7 +575,7 @@ describe('yajob scrape', () => {
     expect(result.stderr).toContain('Interrupted:');
     expect(cleanup).toHaveBeenCalledOnce();
   });
-  it('reports an interrupt arriving after the last source finishes', async () => {
+  it('keeps exit 0 when an interrupt arrives after the last source finishes', async () => {
     await profile();
     let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
     const cleanup = vi.fn();
@@ -474,10 +590,46 @@ describe('yajob scrape', () => {
       return { complete: true };
     });
     const result = await cli('scrape', '--source', 'fake-alpha');
-    expect(result.exitCode).toBe(130);
+    expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain('TOTAL');
-    expect(result.stderr).toContain('Interrupted:');
+    expect(result.stderr).not.toContain('Interrupted:');
     expect(cleanup).toHaveBeenCalledOnce();
+  });
+  it('exits 130 when an interrupt after the last source leaves link candidates pending', async () => {
+    await profile();
+    await db.prisma.jobOffer.create({
+      data: {
+        id: 'pending',
+        url: 'https://example.test/pending',
+        canonicalUrl: 'v1:https://example.test/pending',
+        source: 'board',
+        externalId: 'pending',
+        title: 'Pending',
+        company: 'Co',
+      },
+    });
+    const app = await db.prisma.application.create({
+      data: { url: 'https://example.test/pending' },
+    });
+    let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
+    vi.spyOn(ScrapeSignals.prototype, 'listen').mockImplementation((handler) => {
+      interrupt = handler;
+      return () => undefined;
+    });
+    vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(async function* () {
+      await Promise.resolve();
+      yield alpha;
+      interrupt?.('SIGINT');
+      return { complete: true };
+    });
+    const linking = vi.spyOn(ApplicationsService.prototype, 'linkByUrl');
+    const result = await cli('scrape', '--source', 'fake-alpha');
+    expect(result.exitCode).toBe(130);
+    expect(result.stderr).toContain('Interrupted:');
+    expect(linking).not.toHaveBeenCalled();
+    expect(
+      (await db.prisma.application.findUniqueOrThrow({ where: { id: app.id } })).jobOfferId,
+    ).toBeNull();
   });
   it('removes the handler and attempts cleanup on a second interrupt', async () => {
     await profile();

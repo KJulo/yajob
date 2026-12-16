@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import {
   canonicalJobUrlKey,
   CANONICAL_URL_NO_KEY,
+  CANONICAL_URL_VERSION,
   staleCanonicalUrlConditions,
 } from '../../http/index.js';
 
@@ -54,6 +55,22 @@ export interface CreateApplicationInput {
   readonly status?: InitialApplicationStatus;
   /** Written as a `note` event after the `created` event. */
   readonly note?: string | null;
+}
+
+export interface LinkByUrlOffer {
+  readonly id: string;
+  readonly url: string;
+  readonly title: string;
+  readonly company: string;
+  readonly source: string;
+}
+
+export interface LinkByUrlResult {
+  readonly applicationId: string;
+  readonly offer?: LinkByUrlOffer;
+  readonly outcome:
+    'linked' | 'application-changed' | 'offer-taken' | 'offer-missing' | 'no-offer' | 'error';
+  readonly error?: unknown;
 }
 
 export interface ApplyInput {
@@ -356,7 +373,11 @@ export class ApplicationsService {
     }
   }
 
-  /** Compute stale keys in memory, including rows beyond the bounded repair batch, without activity. */
+  /**
+   * Compute stale keys in memory, including rows beyond the bounded repair batch, without activity.
+   * Only the oldest unlinked application (createdAt, then id) per key is returned, so duplicates of
+   * one posting are never linked to different reposts.
+   */
   async unlinkedUrlKeys(): Promise<{ id: string; canonicalUrl: string }[]> {
     return this.busyAware(async () => {
       const rows = await this.prisma.application.findMany({
@@ -364,100 +385,50 @@ export class ApplicationsService {
         select: { id: true, url: true, canonicalUrl: true },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       });
+      const seen = new Set<string>();
       return rows.flatMap((row) => {
         const key = row.canonicalUrl?.startsWith(`${CANONICAL_URL_VERSION}:`)
           ? row.canonicalUrl
           : canonicalJobUrlKey(row.url);
-        return key && key !== CANONICAL_URL_NO_KEY ? [{ id: row.id, canonicalUrl: key }] : [];
+        if (!key || key === CANONICAL_URL_NO_KEY || seen.has(key)) return [];
+        seen.add(key);
+        return [{ id: row.id, canonicalUrl: key }];
       });
     });
   }
 
-  /** Each candidate runs in its own transaction; errors are returned so earlier links remain visible. */
+  /**
+   * Each candidate runs in its own transaction; errors are returned so earlier links remain visible.
+   * The oldest offer of the list not owned by any application is linked; when it is deleted
+   * meanwhile, the next free offer is tried in a new transaction. `offer-missing` means every offer
+   * of the list is gone, `no-offer` that the list was empty.
+   */
   async linkByUrl(
     candidates: readonly {
       applicationId: string;
-      offer?: { id: string; url: string; title: string; company: string; source: string };
-      offers?: readonly {
-        id: string;
-        url: string;
-        title: string;
-        company: string;
-        source: string;
-      }[];
+      offer?: LinkByUrlOffer;
+      offers?: readonly LinkByUrlOffer[];
     }[],
-  ) {
+  ): Promise<LinkByUrlResult[]> {
     return this.busyAware(async () => {
-      const results: {
-        applicationId: string;
-        offer?: { id: string; url: string; title: string; company: string; source: string };
-        outcome: 'linked' | 'application-changed' | 'offer-taken' | 'offer-missing' | 'error';
-        error?: unknown;
-      }[] = [];
+      const results: LinkByUrlResult[] = [];
       for (const candidate of candidates) {
         const offers = candidate.offers ?? (candidate.offer ? [candidate.offer] : []);
+        if (!offers.length) {
+          results.push({ applicationId: candidate.applicationId, outcome: 'no-offer' });
+          continue;
+        }
         try {
-          const owned = await this.prisma.application.findMany({
-            where: { jobOfferId: { in: offers.map((offer) => offer.id) } },
-            select: { jobOfferId: true },
+          results.push({
+            applicationId: candidate.applicationId,
+            ...(await this.linkFirstFreeOffer(candidate.applicationId, offers)),
           });
-          if (offers.every((offer) => owned.some((owner) => owner.jobOfferId === offer.id))) {
-            results.push({ applicationId: candidate.applicationId, outcome: 'offer-taken' });
-            continue;
-          }
-          const result = await this.prisma.$transaction(async (tx) => {
-            await tx.application.updateMany({
-              where: { id: '' },
-              data: { updatedAt: new Date(0) },
-            });
-            const current = await tx.application.findUnique({
-              where: { id: candidate.applicationId },
-            });
-            const key =
-              current &&
-              (current.canonicalUrl?.startsWith(`${CANONICAL_URL_VERSION}:`)
-                ? current.canonicalUrl
-                : canonicalJobUrlKey(current.url));
-            if (
-              !current ||
-              FINAL_STATUSES.includes(current.status) ||
-              current.jobOfferId !== null ||
-              !key ||
-              key === CANONICAL_URL_NO_KEY
-            )
-              return { outcome: 'application-changed' as const };
-            const relevant = offers.filter((offer) => canonicalJobUrlKey(offer.url) === key);
-            if (!relevant.length) return { outcome: 'application-changed' as const };
-            const owners = await tx.application.findMany({
-              where: { jobOfferId: { in: relevant.map((offer) => offer.id) } },
-              select: { jobOfferId: true },
-            });
-            const offer = relevant.find(
-              (item) => !owners.some((owner) => owner.jobOfferId === item.id),
-            );
-            if (!offer) return { outcome: 'offer-taken' as const };
-            await this.linkJobOfferInTx(
-              tx,
-              current.id,
-              { ...offer, jobOfferId: offer.id },
-              offer.id,
-              { preserveFollowUp: true },
-            );
-            return { outcome: 'linked' as const, offer };
-          }, TRANSACTION_OPTIONS);
-          results.push({ applicationId: candidate.applicationId, ...result });
         } catch (error) {
-          if (error instanceof JobOfferNotFoundError || error instanceof ApplicationNotFoundError)
+          if (error instanceof ApplicationNotFoundError)
             results.push({
               applicationId: candidate.applicationId,
-              outcome:
-                error instanceof JobOfferNotFoundError ? 'offer-missing' : 'application-changed',
+              outcome: 'application-changed',
             });
-          else if (
-            error instanceof ApplicationJobOfferConflictError &&
-            error.reason === 'offer-taken'
-          )
-            results.push({ applicationId: candidate.applicationId, outcome: 'offer-taken' });
           else
             results.push({
               applicationId: candidate.applicationId,
@@ -471,6 +442,75 @@ export class ApplicationsService {
       }
       return results;
     });
+  }
+
+  private async linkFirstFreeOffer(
+    applicationId: string,
+    offers: readonly LinkByUrlOffer[],
+  ): Promise<Omit<LinkByUrlResult, 'applicationId'>> {
+    const missing = new Set<string>();
+    const owned = await this.prisma.application.findMany({
+      where: { jobOfferId: { in: offers.map((offer) => offer.id) } },
+      select: { jobOfferId: true },
+    });
+    if (offers.every((offer) => owned.some((owner) => owner.jobOfferId === offer.id)))
+      return { outcome: 'offer-taken' };
+    for (;;) {
+      let attempted: LinkByUrlOffer | undefined;
+      try {
+        return await this.prisma.$transaction(async (tx) => {
+          await tx.application.updateMany({ where: { id: '' }, data: { updatedAt: new Date(0) } });
+          const current = await tx.application.findUnique({ where: { id: applicationId } });
+          const key =
+            current &&
+            (current.canonicalUrl?.startsWith(`${CANONICAL_URL_VERSION}:`)
+              ? current.canonicalUrl
+              : canonicalJobUrlKey(current.url));
+          if (
+            !current ||
+            FINAL_STATUSES.includes(current.status) ||
+            current.jobOfferId !== null ||
+            !key ||
+            key === CANONICAL_URL_NO_KEY
+          )
+            return { outcome: 'application-changed' as const };
+          const relevant = offers.filter((offer) => canonicalJobUrlKey(offer.url) === key);
+          if (!relevant.length) return { outcome: 'application-changed' as const };
+          const owners = await tx.application.findMany({
+            where: { jobOfferId: { in: relevant.map((offer) => offer.id) } },
+            select: { jobOfferId: true },
+          });
+          const offer = relevant.find(
+            (item) =>
+              !missing.has(item.id) && !owners.some((owner) => owner.jobOfferId === item.id),
+          );
+          if (!offer)
+            return {
+              outcome: relevant.every((item) => missing.has(item.id))
+                ? ('offer-missing' as const)
+                : ('offer-taken' as const),
+            };
+          attempted = offer;
+          await this.linkJobOfferInTx(
+            tx,
+            current.id,
+            { ...offer, jobOfferId: offer.id },
+            offer.id,
+            { preserveFollowUp: true },
+          );
+          return { outcome: 'linked' as const, offer };
+        }, TRANSACTION_OPTIONS);
+      } catch (error) {
+        if (error instanceof JobOfferNotFoundError && attempted) {
+          // The failed statement rolled back the whole transaction; retry with the next offer.
+          missing.add(attempted.id);
+          continue;
+        }
+        if (error instanceof ApplicationJobOfferConflictError && error.reason === 'offer-taken')
+          return { outcome: 'offer-taken' };
+        throw error;
+      }
+    }
   }
 
   /** Creates an application with its `created` event, plus a `note` event when `note` is given. */

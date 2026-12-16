@@ -225,45 +225,15 @@ export class ScrapeCommand extends CommandRunner {
           this.output.warn(`${run.source}: ${run.note}${hint}`);
         }
       }
-      const interrupted =
+      // A cancelled source, or candidates the link pass never reached, make the run interrupted;
+      // an abort that left nothing undone keeps the scrape's own exit code.
+      const sourcesCut =
         controller.signal.aborted &&
         (runs.length < sources.length ||
           runs.some((run) => !run.outcome.complete && run.outcome.reason === 'aborted'));
-      const isAborted = () => controller.signal.aborted;
-      const abortedBeforeLink = isAborted();
-      if (!abortedBeforeLink) {
-        try {
-          const applications = await this.applications.unlinkedUrlKeys();
-          const offers = await this.offers.findByCanonicalUrls(
-            applications.map((row) => row.canonicalUrl),
-          );
-          const candidates = applications.flatMap((row) => {
-            const matches = offers.get(row.canonicalUrl);
-            return matches?.length ? [{ applicationId: row.id, offers: matches }] : [];
-          });
-          for (const candidate of candidates) {
-            if (isAborted()) break;
-            const [result] = await this.applications.linkByUrl([candidate]);
-            if (result?.outcome === 'error') throw result.error;
-            if (result?.outcome === 'linked' && result.offer) {
-              const { applicationId, offer } = result;
-              this.output.line(
-                `Linked application ${escapeTerminalText(applicationId)} to job offer ${escapeTerminalText(offer.id)}: ${escapeTerminalText(offer.title)} at ${escapeTerminalText(offer.company)}`,
-              );
-            }
-          }
-        } catch (error) {
-          if (error instanceof DatabaseBusyError)
-            this.output.warn(
-              'Linking applications skipped: the database is busy; the next scrape will retry.',
-            );
-          else
-            this.output.warn(
-              `Linking applications failed: ${escapeTerminalText(error instanceof Error ? error.message : String(error))}`,
-            );
-        }
-      }
-      if (interrupted || controller.signal.aborted)
+      let linksCut = false;
+      if (!sourcesCut) linksCut = await this.linkApplications(() => controller.signal.aborted);
+      if (sourcesCut || linksCut)
         throw new CliError('Interrupted: scrape cancelled.', interruptCode);
       if (runs.length === 0 || runs.some((run) => run.status === 'failed'))
         throw new CliError(runs.length === 0 ? 'No sources ran.' : 'One or more sources failed.');
@@ -271,6 +241,49 @@ export class ScrapeCommand extends CommandRunner {
       removeListener();
     }
   }
+
+  /**
+   * Links unlinked URL applications to stored offers with the same canonical key. Best effort:
+   * failures are warnings. Returns whether an abort left candidates unprocessed.
+   */
+  private async linkApplications(isAborted: () => boolean): Promise<boolean> {
+    try {
+      const applications = await this.applications.unlinkedUrlKeys();
+      const offers = await this.offers.findByCanonicalUrls(
+        applications.map((row) => row.canonicalUrl),
+      );
+      const candidates = applications.flatMap((row) => {
+        const matches = offers.get(row.canonicalUrl);
+        return matches?.length ? [{ applicationId: row.id, offers: matches }] : [];
+      });
+      for (const candidate of candidates) {
+        if (isAborted()) return true;
+        const [result] = await this.applications.linkByUrl([candidate]);
+        if (result?.outcome === 'error') {
+          if (result.error instanceof DatabaseBusyError) throw result.error;
+          this.output.warn(
+            `Linking application ${escapeTerminalText(candidate.applicationId)} failed: ${escapeTerminalText(result.error instanceof Error ? result.error.message : String(result.error))}`,
+          );
+        } else if (result?.outcome === 'linked' && result.offer) {
+          const { applicationId, offer } = result;
+          this.output.line(
+            `Linked application ${escapeTerminalText(applicationId)} to job offer ${escapeTerminalText(offer.id)}: ${escapeTerminalText(offer.title)} at ${escapeTerminalText(offer.company)}`,
+          );
+        }
+      }
+    } catch (error) {
+      if (error instanceof DatabaseBusyError)
+        this.output.warn(
+          'Linking applications skipped: the database is busy; the next scrape will retry.',
+        );
+      else
+        this.output.warn(
+          `Linking applications failed: ${escapeTerminalText(error instanceof Error ? error.message : String(error))}`,
+        );
+    }
+    return false;
+  }
+
   @Option({ flags: '--source <sources>', description: 'Comma-separated sources (repeatable)' })
   source(value: string, previous?: string[]): string[] {
     return collectList(value, previous);
