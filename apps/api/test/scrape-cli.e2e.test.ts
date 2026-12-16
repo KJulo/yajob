@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScrapeCommand, ScrapeSignals } from '../src/cli/commands/scrape/scrape.command.js';
 import { runCli } from '../src/cli/run-cli.js';
-import { DatabaseBusyError } from '../src/database/index.js';
+import { DatabaseBusyError, Prisma } from '../src/database/index.js';
 import { ApplicationsModule, ApplicationsService } from '../src/modules/applications/index.js';
 import { DiscoveryModule, ScrapeRunService } from '../src/modules/discovery/index.js';
 import { createTestDatabase, type TestDatabase } from './database.js';
@@ -282,12 +282,51 @@ describe('yajob scrape', () => {
     }
   }
 
-  it.each([
-    [['first', 'second'], 130],
-    [['only'], 0],
-  ])(
-    'after an abort, a busy candidate among %j reports the interrupt only for unattempted ones',
-    async (ids, code) => {
+  function prismaFatalError(kind: 'readonly' | 'full'): Prisma.PrismaClientKnownRequestError {
+    if (kind === 'readonly')
+      return new Prisma.PrismaClientKnownRequestError(
+        'Database error. Code: `SQLITE_READONLY`. Message: `attempt to write a readonly database`',
+        {
+          code: 'P2039',
+          clientVersion: '7.10.1',
+          meta: {
+            driverAdapterError: {
+              name: 'DriverAdapterError',
+              cause: {
+                originalCode: 'SQLITE_READONLY',
+                originalMessage: 'attempt to write a readonly database',
+                kind: 'sqlite',
+                extendedCode: 1,
+                message: 'attempt to write a readonly database',
+              },
+            },
+          },
+        },
+      );
+    return new Prisma.PrismaClientKnownRequestError(
+      'Database error. Code: `SQLITE_FULL`. Message: `database or disk is full`',
+      {
+        code: 'P2010',
+        clientVersion: '7.10.1',
+        meta: {
+          driverAdapterError: {
+            name: 'DriverAdapterError',
+            cause: {
+              originalCode: 'SQLITE_FULL',
+              originalMessage: 'database or disk is full',
+              kind: 'sqlite',
+              extendedCode: 1,
+              message: 'database or disk is full',
+            },
+          },
+        },
+      },
+    );
+  }
+
+  it.each([[['first', 'second']], [['only']]])(
+    'exits 130 and warns busy when an interrupt arrives during a busy link among %j',
+    async (ids) => {
       await profile();
       await seedCandidates(ids);
       let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
@@ -297,16 +336,21 @@ describe('yajob scrape', () => {
       });
       const linking = vi
         .spyOn(ApplicationsService.prototype, 'linkByUrl')
-        .mockImplementation(() => {
+        .mockImplementation((candidates) => {
           interrupt?.('SIGINT');
-          return Promise.reject(new DatabaseBusyError(new Error('busy')));
+          return Promise.resolve([
+            {
+              applicationId: candidates[0]?.applicationId ?? '',
+              outcome: 'error',
+              error: new DatabaseBusyError(new Error('busy')),
+            },
+          ]);
         });
       const result = await cli('scrape', '--source', 'fake-alpha');
-      expect(result.exitCode).toBe(code);
+      expect(result.exitCode).toBe(130);
       expect(linking).toHaveBeenCalledOnce();
       expect(result.stderr).toContain('Linking applications skipped: the database is busy');
-      if (code === 130) expect(result.stderr).toContain('Interrupted:');
-      else expect(result.stderr).not.toContain('Interrupted:');
+      expect(result.stderr).toContain('Interrupted:');
     },
   );
 
@@ -331,9 +375,9 @@ describe('yajob scrape', () => {
     expect(result.stderr).not.toContain('more failure');
   });
 
-  it('prints a repeated failure once and summarizes the rest', async () => {
+  it('prints a repeated failure once and names up to five repeated applications in the summary', async () => {
     await profile();
-    const ids = ['f1', 'f2', 'f3', 'f4', 'f5'];
+    const ids = ['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8'];
     await seedCandidates(ids);
     const linking = vi
       .spyOn(ApplicationsService.prototype, 'linkByUrl')
@@ -352,8 +396,134 @@ describe('yajob scrape', () => {
     expect(result.stderr.match(/failed: read-only/g)).toHaveLength(1);
     expect(result.stderr).toContain('Linking application f1 failed: read-only\\u000adb');
     expect(result.stderr).toContain(
-      'Linking applications: 4 more failures with the same error: read-only\\u000adb',
+      'Linking applications: 7 more failures with the same error (applications f2, f3, f4, f5, f6 and 2 more): read-only\\u000adb',
     );
+  });
+
+  it('uses singular wording and escapes ids when exactly one repeat occurs', async () => {
+    await profile();
+    await seedCandidates(['first', 'bad\nid']);
+    vi.spyOn(ApplicationsService.prototype, 'linkByUrl').mockImplementation((candidates) =>
+      Promise.resolve([
+        {
+          applicationId: candidates[0]?.applicationId ?? '',
+          outcome: 'error',
+          error: new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+            code: 'P2002',
+            clientVersion: '7.10.1',
+          }),
+        },
+      ]),
+    );
+    const result = await cli('scrape', '--source', 'fake-alpha');
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toContain('Linking application first failed: Unique constraint failed');
+    expect(result.stderr).toContain(
+      'Linking applications: 1 more failure with the same error (application bad\\u000aid): Unique constraint failed',
+    );
+  });
+
+  it('stops the link pass on a fatal readonly database error and names untouched candidates', async () => {
+    await profile();
+    await seedCandidates(['c1', 'c2', 'c3', 'c4', 'c5']);
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const original = ApplicationsService.prototype.linkByUrl;
+    const linking = vi
+      .spyOn(ApplicationsService.prototype, 'linkByUrl')
+      .mockImplementation(async function (this: ApplicationsService, candidates) {
+        if (candidates[0]?.applicationId === 'c2')
+          return [{ applicationId: 'c2', outcome: 'error', error: prismaFatalError('readonly') }];
+        return original.call(this, candidates);
+      });
+    const result = await cli('scrape', '--source', 'fake-alpha');
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Linked application c1 to job offer c1');
+    expect(result.stderr).toContain('Linking application c2 failed:');
+    expect(result.stderr).toContain('SQLITE_READONLY');
+    expect(result.stderr).toContain(
+      'Linking applications stopped: 3 candidates not tried; the next scrape will retry.',
+    );
+    expect(linking.mock.calls.map(([batch]) => batch[0]?.applicationId)).toEqual(['c1', 'c2']);
+  });
+
+  it('omits the stopped line when a fatal disk-full error happens on the last candidate', async () => {
+    await profile();
+    await seedCandidates(['c1', 'c2']);
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const original = ApplicationsService.prototype.linkByUrl;
+    const linking = vi
+      .spyOn(ApplicationsService.prototype, 'linkByUrl')
+      .mockImplementation(async function (this: ApplicationsService, candidates) {
+        if (candidates[0]?.applicationId === 'c2')
+          return [{ applicationId: 'c2', outcome: 'error', error: prismaFatalError('full') }];
+        return original.call(this, candidates);
+      });
+    const result = await cli('scrape', '--source', 'fake-alpha');
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Linked application c1 to job offer c1');
+    expect(result.stderr).toContain('Linking application c2 failed:');
+    expect(result.stderr).toContain('SQLITE_FULL');
+    expect(result.stderr).not.toContain('Linking applications stopped:');
+    expect(linking.mock.calls.map(([batch]) => batch[0]?.applicationId)).toEqual(['c1', 'c2']);
+  });
+
+  it('still prints earlier repeat summaries after a fatal database error stops the pass', async () => {
+    await profile();
+    await seedCandidates(['e1', 'e2', 'f3', 'u4']);
+    const linking = vi
+      .spyOn(ApplicationsService.prototype, 'linkByUrl')
+      .mockImplementation((candidates) => {
+        const id = candidates[0]?.applicationId ?? '';
+        if (id === 'f3')
+          return Promise.resolve([
+            { applicationId: id, outcome: 'error', error: prismaFatalError('readonly') },
+          ]);
+        return Promise.resolve([
+          { applicationId: id, outcome: 'error', error: new Error('transient problem') },
+        ]);
+      });
+    const result = await cli('scrape', '--source', 'fake-alpha');
+    expect(result.exitCode).toBe(0);
+    expect(linking.mock.calls.map(([batch]) => batch[0]?.applicationId)).toEqual([
+      'e1',
+      'e2',
+      'f3',
+    ]);
+    const fatalIdx = result.stderr.indexOf('Linking application f3 failed:');
+    const stoppedIdx = result.stderr.indexOf(
+      'Linking applications stopped: 1 candidate not tried; the next scrape will retry.',
+    );
+    const summaryIdx = result.stderr.indexOf(
+      'Linking applications: 1 more failure with the same error (application e2): transient problem',
+    );
+    expect(fatalIdx).toBeGreaterThan(-1);
+    expect(stoppedIdx).toBeGreaterThan(fatalIdx);
+    expect(summaryIdx).toBeGreaterThan(stoppedIdx);
+  });
+
+  it('prints a fatal error line even when its message matches an earlier non-fatal error without counting it as a repeat', async () => {
+    await profile();
+    const fatal = prismaFatalError('readonly');
+    await seedCandidates(['e1', 'f2', 'u3']);
+    const linking = vi
+      .spyOn(ApplicationsService.prototype, 'linkByUrl')
+      .mockImplementation((candidates) => {
+        const id = candidates[0]?.applicationId ?? '';
+        if (id === 'f2')
+          return Promise.resolve([{ applicationId: id, outcome: 'error', error: fatal }]);
+        return Promise.resolve([
+          { applicationId: id, outcome: 'error', error: new Error(fatal.message) },
+        ]);
+      });
+    const result = await cli('scrape', '--source', 'fake-alpha');
+    expect(result.exitCode).toBe(0);
+    expect(linking.mock.calls.map(([batch]) => batch[0]?.applicationId)).toEqual(['e1', 'f2']);
+    expect(result.stderr).toContain(`Linking application e1 failed: ${fatal.message}`);
+    expect(result.stderr).toContain(`Linking application f2 failed: ${fatal.message}`);
+    expect(result.stderr).toContain(
+      'Linking applications stopped: 1 candidate not tried; the next scrape will retry.',
+    );
+    expect(result.stderr).not.toContain('more failure');
   });
 
   it('scrapes two sources with details and reports cross-source duplicates', async () => {
@@ -669,7 +839,35 @@ describe('yajob scrape', () => {
     expect(result.stderr).toContain('Interrupted:');
     expect(cleanup).toHaveBeenCalledOnce();
   });
-  it('keeps exit 0 when an interrupt arrives after the last source finishes', async () => {
+  it.each([
+    [130, 'SIGINT'],
+    [143, 'SIGTERM'],
+  ] as const)(
+    'exits %i with Interrupted when %s arrives after the last source finishes',
+    async (code, signal) => {
+      await profile();
+      let interrupt: ((sig: 'SIGINT' | 'SIGTERM') => void) | undefined;
+      const cleanup = vi.fn();
+      const linking = vi.spyOn(ApplicationsService.prototype, 'unlinkedUrlKeys');
+      vi.spyOn(ScrapeSignals.prototype, 'listen').mockImplementation((handler) => {
+        interrupt = handler;
+        return cleanup;
+      });
+      vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(async function* () {
+        await Promise.resolve();
+        yield alpha;
+        interrupt?.(signal);
+        return { complete: true };
+      });
+      const result = await cli('scrape', '--source', 'fake-alpha');
+      expect(result.exitCode).toBe(code);
+      expect(result.stdout).toContain('TOTAL');
+      expect(result.stderr).toContain('Interrupted:');
+      expect(cleanup).toHaveBeenCalledOnce();
+      expect(linking).not.toHaveBeenCalled();
+    },
+  );
+  it('exits 130 instead of 1 when a source fails and an interrupt arrives', async () => {
     await profile();
     let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
     const cleanup = vi.fn();
@@ -677,17 +875,42 @@ describe('yajob scrape', () => {
       interrupt = handler;
       return cleanup;
     });
-    vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(async function* () {
-      await Promise.resolve();
-      yield alpha;
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const original = FakeJobProvider.prototype.search;
+    vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(async function* (
+      this: FakeJobProvider,
+      query,
+      context,
+    ) {
       interrupt?.('SIGINT');
-      return { complete: true };
+      return yield* original.call(this, query, context);
+    });
+    const result = await cli('scrape', '--source', 'fake-down');
+    expect(result.exitCode).toBe(130);
+    expect(result.stdout).toContain('failed');
+    expect(result.stderr).toContain('fake-down: Search stopped (error): offline');
+    expect(result.stderr).toContain('Interrupted:');
+    expect(cleanup).toHaveBeenCalledOnce();
+  });
+  it('warns and exits 130 when scraper.scrape throws after an interrupt', async () => {
+    await profile();
+    let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
+    const cleanup = vi.fn();
+    const linking = vi.spyOn(ApplicationsService.prototype, 'unlinkedUrlKeys');
+    vi.spyOn(ScrapeSignals.prototype, 'listen').mockImplementation((handler) => {
+      interrupt = handler;
+      return cleanup;
+    });
+    vi.spyOn(ScrapeRunService.prototype, 'scrape').mockImplementation(() => {
+      interrupt?.('SIGINT');
+      return Promise.reject(new Error('scrape\nexploded'));
     });
     const result = await cli('scrape', '--source', 'fake-alpha');
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain('TOTAL');
-    expect(result.stderr).not.toContain('Interrupted:');
+    expect(result.exitCode).toBe(130);
+    expect(result.stderr).toContain('scrape\\u000aexploded');
+    expect(result.stderr).toContain('Interrupted:');
     expect(cleanup).toHaveBeenCalledOnce();
+    expect(linking).not.toHaveBeenCalled();
   });
   it('exits 130 when an interrupt after the last source leaves link candidates pending', async () => {
     await profile();
