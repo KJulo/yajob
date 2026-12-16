@@ -59,6 +59,7 @@ export interface CreateApplicationInput {
 export interface ApplyInput {
   readonly url: string;
   readonly offer?: LinkJobOfferInput;
+  readonly offers?: readonly LinkJobOfferInput[];
   readonly status: InitialApplicationStatus;
   readonly note?: string | null;
 }
@@ -236,17 +237,23 @@ export class ApplicationsService {
           'status',
           `A new application starts as "saved" or "applied", not "${status}".`,
         );
-      const offer = input.offer;
-      if (offer) requireText('job offer id', offer.jobOfferId);
+      const offers = input.offers ?? (input.offer ? [input.offer] : []);
+      for (const offer of offers) requireText('job offer id', offer.jobOfferId);
       return this.prisma.$transaction(async (tx) => {
         await tx.application.updateMany({ where: { id: '' }, data: { updatedAt: new Date(0) } });
         await this.repairCanonicalUrlsInTx(tx);
         const key = canonicalJobUrlKey(url);
-        const owner = offer
-          ? await tx.application.findFirst({ where: { jobOfferId: offer.jobOfferId } })
-          : null;
-        if (owner && !FINAL_STATUSES.includes(owner.status))
-          throw new DuplicateApplicationError('offer', owner.id, offer?.jobOfferId);
+        const owners = await tx.application.findMany({
+          where: { jobOfferId: { in: offers.map((offer) => offer.jobOfferId) } },
+        });
+        const ownerFor = (id: string) => owners.find((owner) => owner.jobOfferId === id);
+        for (const item of offers) {
+          const owner = ownerFor(item.jobOfferId);
+          if (owner && !FINAL_STATUSES.includes(owner.status))
+            throw new DuplicateApplicationError('offer', owner.id, item.jobOfferId);
+        }
+        const offer = offers.find((item) => !ownerFor(item.jobOfferId));
+        const owner = offer ? undefined : offers[0] ? ownerFor(offers[0].jobOfferId) : undefined;
         const stale =
           key === null
             ? null
@@ -314,7 +321,7 @@ export class ApplicationsService {
         const jobOfferId = offer && !owner ? offer.jobOfferId : null;
         const application = await this.createInTx(
           tx,
-          { ...input, ...offer },
+          { ...input, ...(offer ?? offers[0]) },
           url,
           status,
           jobOfferId,
@@ -366,29 +373,39 @@ export class ApplicationsService {
     });
   }
 
-  /** Each candidate is checked and linked under its own write lock. */
+  /** Each candidate runs in its own transaction; errors are returned so earlier links remain visible. */
   async linkByUrl(
     candidates: readonly {
       applicationId: string;
-      offer: { id: string; url: string; title: string; company: string; source: string };
+      offer?: { id: string; url: string; title: string; company: string; source: string };
+      offers?: readonly {
+        id: string;
+        url: string;
+        title: string;
+        company: string;
+        source: string;
+      }[];
     }[],
   ) {
     return this.busyAware(async () => {
-      const results: ((typeof candidates)[number] & {
-        outcome: 'linked' | 'application-changed' | 'offer-taken' | 'offer-missing';
-      })[] = [];
+      const results: {
+        applicationId: string;
+        offer?: { id: string; url: string; title: string; company: string; source: string };
+        outcome: 'linked' | 'application-changed' | 'offer-taken' | 'offer-missing' | 'error';
+        error?: unknown;
+      }[] = [];
       for (const candidate of candidates) {
+        const offers = candidate.offers ?? (candidate.offer ? [candidate.offer] : []);
         try {
-          if (
-            await this.prisma.application.findFirst({
-              where: { jobOfferId: candidate.offer.id },
-              select: { id: true },
-            })
-          ) {
-            results.push({ ...candidate, outcome: 'offer-taken' });
+          const owned = await this.prisma.application.findMany({
+            where: { jobOfferId: { in: offers.map((offer) => offer.id) } },
+            select: { jobOfferId: true },
+          });
+          if (offers.every((offer) => owned.some((owner) => owner.jobOfferId === offer.id))) {
+            results.push({ applicationId: candidate.applicationId, outcome: 'offer-taken' });
             continue;
           }
-          const success = await this.prisma.$transaction(async (tx) => {
+          const result = await this.prisma.$transaction(async (tx) => {
             await tx.application.updateMany({
               where: { id: '' },
               data: { updatedAt: new Date(0) },
@@ -396,46 +413,60 @@ export class ApplicationsService {
             const current = await tx.application.findUnique({
               where: { id: candidate.applicationId },
             });
-            const key = canonicalJobUrlKey(candidate.offer.url);
+            const key =
+              current &&
+              (current.canonicalUrl?.startsWith(`${CANONICAL_URL_VERSION}:`)
+                ? current.canonicalUrl
+                : canonicalJobUrlKey(current.url));
             if (
               !current ||
               FINAL_STATUSES.includes(current.status) ||
               current.jobOfferId !== null ||
-              key === null ||
-              (current.canonicalUrl?.startsWith(`${CANONICAL_URL_VERSION}:`)
-                ? current.canonicalUrl
-                : canonicalJobUrlKey(current.url)) !== key
+              !key ||
+              key === CANONICAL_URL_NO_KEY
             )
-              return 'application-changed' as const;
-            if (await tx.application.findFirst({ where: { jobOfferId: candidate.offer.id } }))
-              return 'offer-taken' as const;
+              return { outcome: 'application-changed' as const };
+            const relevant = offers.filter((offer) => canonicalJobUrlKey(offer.url) === key);
+            if (!relevant.length) return { outcome: 'application-changed' as const };
+            const owners = await tx.application.findMany({
+              where: { jobOfferId: { in: relevant.map((offer) => offer.id) } },
+              select: { jobOfferId: true },
+            });
+            const offer = relevant.find(
+              (item) => !owners.some((owner) => owner.jobOfferId === item.id),
+            );
+            if (!offer) return { outcome: 'offer-taken' as const };
             await this.linkJobOfferInTx(
               tx,
               current.id,
-              { ...candidate.offer, jobOfferId: candidate.offer.id },
-              candidate.offer.id,
+              { ...offer, jobOfferId: offer.id },
+              offer.id,
               { preserveFollowUp: true },
             );
-            return 'linked' as const;
+            return { outcome: 'linked' as const, offer };
           }, TRANSACTION_OPTIONS);
-          results.push({ ...candidate, outcome: success });
+          results.push({ applicationId: candidate.applicationId, ...result });
         } catch (error) {
-          if (error instanceof JobOfferNotFoundError || error instanceof ApplicationNotFoundError) {
+          if (error instanceof JobOfferNotFoundError || error instanceof ApplicationNotFoundError)
             results.push({
-              ...candidate,
+              applicationId: candidate.applicationId,
               outcome:
                 error instanceof JobOfferNotFoundError ? 'offer-missing' : 'application-changed',
             });
-            continue;
-          }
-          if (
-            (error instanceof ApplicationJobOfferConflictError && error.reason === 'offer-taken') ||
-            (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')
-          ) {
-            results.push({ ...candidate, outcome: 'offer-taken' });
-            continue;
-          }
-          throw error;
+          else if (
+            error instanceof ApplicationJobOfferConflictError &&
+            error.reason === 'offer-taken'
+          )
+            results.push({ applicationId: candidate.applicationId, outcome: 'offer-taken' });
+          else
+            results.push({
+              applicationId: candidate.applicationId,
+              outcome: 'error',
+              error:
+                isPrismaOrDriverError(error) && isDatabaseContention(error)
+                  ? new DatabaseBusyError(error)
+                  : error,
+            });
         }
       }
       return results;

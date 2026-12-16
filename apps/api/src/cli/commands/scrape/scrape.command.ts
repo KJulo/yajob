@@ -238,13 +238,14 @@ export class ScrapeCommand extends CommandRunner {
             applications.map((row) => row.canonicalUrl),
           );
           const candidates = applications.flatMap((row) => {
-            const offer = offers.get(row.canonicalUrl);
-            return offer ? [{ applicationId: row.id, offer }] : [];
+            const matches = offers.get(row.canonicalUrl);
+            return matches?.length ? [{ applicationId: row.id, offers: matches }] : [];
           });
           for (const candidate of candidates) {
             if (isAborted()) break;
             const [result] = await this.applications.linkByUrl([candidate]);
-            if (result?.outcome === 'linked') {
+            if (result?.outcome === 'error') throw result.error;
+            if (result?.outcome === 'linked' && result.offer) {
               const { applicationId, offer } = result;
               this.output.line(
                 `Linked application ${escapeTerminalText(applicationId)} to job offer ${escapeTerminalText(offer.id)}: ${escapeTerminalText(offer.title)} at ${escapeTerminalText(offer.company)}`,
@@ -262,7 +263,7 @@ export class ScrapeCommand extends CommandRunner {
             );
         }
       }
-      if (interrupted || (controller.signal.aborted && !abortedBeforeLink))
+      if (interrupted || controller.signal.aborted)
         throw new CliError('Interrupted: scrape cancelled.', interruptCode);
       if (runs.length === 0 || runs.some((run) => run.status === 'failed'))
         throw new CliError(runs.length === 0 ? 'No sources ran.' : 'One or more sources failed.');

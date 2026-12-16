@@ -179,6 +179,10 @@ export class JobOfferQueryService {
   }
 
   async findByUrl(url: string): Promise<JobOfferSnapshot | null> {
+    return (await this.findAllByUrl(url))[0] ?? null;
+  }
+
+  async findAllByUrl(url: string): Promise<JobOfferSnapshot[]> {
     const trimmed = trimAsciiWhitespace(url);
     const canonical = canonicalJobUrl(trimmed);
     const key = canonicalJobUrlKey(trimmed);
@@ -242,51 +246,100 @@ export class JobOfferQueryService {
             ],
           };
     const rows = await this.prisma.jobOffer.findMany({ where, select });
-    const match = rows
+    const sorted = rows
       .filter(
         (row) =>
           row.url === trimmed ||
           row.url === href ||
-          (key !== null && (row.canonicalUrl === key || canonicalJobUrl(row.url) === canonical)),
+          (key !== null && (row.canonicalUrl === key || canonicalJobUrlKey(row.url) === key)),
       )
       .sort(
         (a, b) =>
           a.firstSeenAt.getTime() - b.firstSeenAt.getTime() ||
           (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-      )[0];
-    return match
-      ? {
-          id: match.id,
-          url: match.url,
-          title: match.title,
-          company: match.company,
-          source: match.source,
-        }
-      : null;
+      );
+    const seen = new Set<string>();
+    return sorted
+      .filter((row) => {
+        if (seen.has(row.id)) return false;
+        seen.add(row.id);
+        return true;
+      })
+      .map(({ id, url: offerUrl, title, company, source }) => ({
+        id,
+        url: offerUrl,
+        title,
+        company,
+        source,
+      }));
   }
 
-  /** Batch indexed keys and include stale rows in the first query for in-memory fallback. */
-  async findByCanonicalUrls(keys: readonly string[]): Promise<Map<string, JobOfferSnapshot>> {
+  /** Batch indexed keys; use the same stale URL-prefix fallback as findAllByUrl. */
+  async findByCanonicalUrls(keys: readonly string[]): Promise<Map<string, JobOfferSnapshot[]>> {
     try {
       const wanted = [...new Set(keys)].filter(
         (key) => key.startsWith(`${CANONICAL_URL_VERSION}:`) && key !== CANONICAL_URL_NO_KEY,
       );
-      const result = new Map<string, JobOfferSnapshot>();
-      const winners = new Map<string, { firstSeenAt: Date; id: string }>();
-      for (let offset = 0; offset < wanted.length; offset += 500) {
-        const chunk = wanted.slice(offset, offset + 500);
+      const wantedSet = new Set(wanted);
+      const result = new Map<string, JobOfferSnapshot[]>();
+      if (!wanted.length) return result;
+      const stale = await this.prisma.jobOffer.findFirst({
+        where: {
+          OR: [
+            { canonicalUrl: null },
+            { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
+          ],
+        },
+        select: { id: true },
+      });
+      const matches: {
+        key: string;
+        id: string;
+        url: string;
+        title: string;
+        company: string;
+        source: string;
+        firstSeenAt: Date;
+      }[] = [];
+      for (let offset = 0; offset < wanted.length; offset += 200) {
+        const chunk = wanted.slice(offset, offset + 200);
+        const prefixes = stale
+          ? chunk.flatMap((key) => {
+              try {
+                const url = new URL(key.slice(CANONICAL_URL_VERSION.length + 1));
+                const path =
+                  url.pathname.length > 1 && url.pathname.endsWith('/')
+                    ? url.pathname.slice(0, -1)
+                    : url.pathname;
+                return [
+                  `${url.origin}${path}`,
+                  `${url.origin}:${url.protocol === 'https:' ? '443' : '80'}${path}`,
+                ];
+              } catch {
+                return [];
+              }
+            })
+          : [];
         const rows = await this.prisma.jobOffer.findMany({
-          where: {
-            OR: [
-              { canonicalUrl: { in: chunk } },
-              ...(offset === 0
-                ? [
-                    { canonicalUrl: null },
-                    { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
-                  ]
-                : []),
-            ],
-          },
+          where:
+            stale && prefixes.length
+              ? {
+                  OR: [
+                    { canonicalUrl: { in: chunk } },
+                    {
+                      AND: [
+                        {
+                          OR: [
+                            { canonicalUrl: null },
+                            { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
+                          ],
+                        },
+                        { OR: prefixes.map((prefix) => ({ url: { startsWith: prefix } })) },
+                      ],
+                    },
+                  ],
+                }
+              : { canonicalUrl: { in: chunk } },
           select: {
             id: true,
             url: true,
@@ -301,24 +354,24 @@ export class JobOfferQueryService {
           const key = row.canonicalUrl?.startsWith(`${CANONICAL_URL_VERSION}:`)
             ? row.canonicalUrl
             : canonicalJobUrlKey(row.url);
-          if (!key || !wanted.includes(key)) continue;
-          const previous = winners.get(key);
-          if (
-            previous &&
-            (previous.firstSeenAt < row.firstSeenAt ||
-              (previous.firstSeenAt.getTime() === row.firstSeenAt.getTime() &&
-                previous.id < row.id))
-          )
-            continue;
-          winners.set(key, row);
-          result.set(key, {
-            id: row.id,
-            url: row.url,
-            title: row.title,
-            company: row.company,
-            source: row.source,
-          });
+          if (key && wantedSet.has(key) && chunk.includes(key)) matches.push({ ...row, key });
         }
+      }
+      matches.sort(
+        (a, b) =>
+          a.firstSeenAt.getTime() - b.firstSeenAt.getTime() ||
+          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      );
+      for (const row of matches) {
+        const values = result.get(row.key) ?? [];
+        values.push({
+          id: row.id,
+          url: row.url,
+          title: row.title,
+          company: row.company,
+          source: row.source,
+        });
+        result.set(row.key, values);
       }
       return result;
     } catch (error) {

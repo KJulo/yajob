@@ -151,7 +151,7 @@ describe('commands', () => {
     const apply = vi.fn().mockRejectedValue(error);
     const command = new ApplyCommand(
       { apply } as unknown as ApplicationsService,
-      { findByUrl: vi.fn().mockResolvedValue(null) } as unknown as JobOfferQueryService,
+      { findAllByUrl: vi.fn().mockResolvedValue([]) } as unknown as JobOfferQueryService,
       {} as CliOutput,
     );
     await expect(command.run(['https://example.com'])).rejects.toThrow(message);

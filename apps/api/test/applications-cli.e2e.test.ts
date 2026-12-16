@@ -243,6 +243,40 @@ describe('application CLI', () => {
     expect(await db.prisma.application.count()).toBe(2);
   });
 
+  it('applies by URL to a free repost after the earlier owner withdraws', async () => {
+    const url = 'https://a.example/reposted';
+    await db.prisma.jobOffer.create({
+      data: {
+        id: 'old',
+        source: 'board',
+        externalId: 'old',
+        url,
+        title: 'Old',
+        company: 'Acme',
+        firstSeenAt: new Date(0),
+      },
+    });
+    await yajob('apply', 'old');
+    const owner = await db.prisma.application.findFirstOrThrow();
+    await yajob('status', owner.id, 'withdrawn');
+    await db.prisma.jobOffer.create({
+      data: {
+        id: 'new',
+        source: 'board',
+        externalId: 'new',
+        url,
+        title: 'New',
+        company: 'Acme',
+        firstSeenAt: new Date(1),
+      },
+    });
+    const result = await yajob('apply', url);
+    expect(result.exitCode).toBe(0);
+    expect(await db.prisma.application.findFirst({ where: { jobOfferId: 'new' } })).toMatchObject({
+      title: 'New',
+    });
+  });
+
   it('creates an unlinked snapshot when the offer belongs to a withdrawn application', async () => {
     const offer = await db.prisma.jobOffer.create({
       data: {

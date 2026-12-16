@@ -88,8 +88,8 @@ describe('JobOfferQueryService', () => {
     await seedOffer({ id: 'b', url: `${url}?utm_source=x`, canonicalUrl: null, firstSeenAt: T1 });
     await seedOffer({ id: 'a', url, canonicalUrl: `v1:${url}`, firstSeenAt: T1 });
     const result = await service.findByCanonicalUrls([`v1:${url}`]);
-    expect(result.get(`v1:${url}`)).toEqual(await service.findByUrl(url));
-    expect(result.get(`v1:${url}`)).toMatchObject({ id: 'a' });
+    expect(result.get(`v1:${url}`)).toEqual(await service.findAllByUrl(url));
+    expect(result.get(`v1:${url}`)).toMatchObject([{ id: 'a' }, { id: 'b' }, { id: 'z' }]);
   });
 
   it('finds an unpublished offer by id and returns only snapshot fields', async () => {

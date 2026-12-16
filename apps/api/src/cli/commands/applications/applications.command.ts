@@ -78,6 +78,8 @@ export class ApplyCommand extends CommandRunner {
     const note = options.note === undefined ? undefined : parseNote(options.note);
     let offer: { id: string; url: string; title: string; company: string; source: string } | null;
     let url: string;
+    let urlOffers:
+      { id: string; url: string; title: string; company: string; source: string }[] | undefined;
     if (value.includes('://')) {
       rejectUnsafeTextChars(value, 'The URL');
       try {
@@ -88,7 +90,8 @@ export class ApplyCommand extends CommandRunner {
       } catch {
         throw new CliError('Invalid URL. Expected an HTTP or HTTPS URL.');
       }
-      offer = await this.offers.findByUrl(value);
+      urlOffers = await this.offers.findAllByUrl(value);
+      offer = urlOffers[0] ?? null;
       if (offer) url = offer.url;
     } else {
       offer = await this.offers.findById(value);
@@ -103,14 +106,23 @@ export class ApplyCommand extends CommandRunner {
         url,
         status,
         ...(note !== undefined && { note }),
-        ...(offer && {
-          offer: {
-            jobOfferId: offer.id,
-            title: offer.title,
-            company: offer.company,
-            source: offer.source,
-          },
-        }),
+        ...(urlOffers
+          ? {
+              offers: urlOffers.map((item) => ({
+                jobOfferId: item.id,
+                title: item.title,
+                company: item.company,
+                source: item.source,
+              })),
+            }
+          : offer && {
+              offer: {
+                jobOfferId: offer.id,
+                title: offer.title,
+                company: offer.company,
+                source: offer.source,
+              },
+            }),
       });
       const { application } = result;
       const id = escapeTerminalText(application.id);
@@ -124,7 +136,7 @@ export class ApplyCommand extends CommandRunner {
           );
       } else {
         this.output.line(
-          `Linked existing application ${id} to job offer ${escapeTerminalText(offer?.id ?? '')}: ${applicationTarget(application)}`,
+          `Linked existing application ${id} to job offer ${escapeTerminalText(application.jobOfferId ?? '')}: ${applicationTarget(application)}`,
         );
         if (result.statusChange)
           this.output.line(

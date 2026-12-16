@@ -459,7 +459,7 @@ describe('yajob scrape', () => {
     expect(result.stderr).toContain('Interrupted:');
     expect(cleanup).toHaveBeenCalledOnce();
   });
-  it('keeps exit 0 when an interrupt arrives after the last source finishes', async () => {
+  it('reports an interrupt arriving after the last source finishes', async () => {
     await profile();
     let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
     const cleanup = vi.fn();
@@ -474,9 +474,9 @@ describe('yajob scrape', () => {
       return { complete: true };
     });
     const result = await cli('scrape', '--source', 'fake-alpha');
-    expect(result.exitCode).toBe(0);
+    expect(result.exitCode).toBe(130);
     expect(result.stdout).toContain('TOTAL');
-    expect(result.stderr).not.toContain('Interrupted:');
+    expect(result.stderr).toContain('Interrupted:');
     expect(cleanup).toHaveBeenCalledOnce();
   });
   it('removes the handler and attempts cleanup on a second interrupt', async () => {
