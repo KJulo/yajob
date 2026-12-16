@@ -100,6 +100,13 @@ describe('JobOfferQueryService', () => {
     expect(await service.findByUrl('https://example.com/other')).toBeNull();
   });
 
+  it('finds distinct offers identified by route fragments', async () => {
+    await seedOffer({ id: 'one', url: 'https://board.test/#/job/1' });
+    await seedOffer({ id: 'two', url: 'https://board.test/#/job/2' });
+    expect(await service.findByUrl('https://board.test/#/job/1')).toMatchObject({ id: 'one' });
+    expect(await service.findByUrl('https://board.test/#/job/2')).toMatchObject({ id: 'two' });
+  });
+
   it('hides cross-source duplicates and unpublished offers by default and includes them with includeAll', async () => {
     const canonical = await seedOffer({ id: 'offer-canonical', firstSeenAt: T1 });
     await seedOffer({

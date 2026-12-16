@@ -55,6 +55,20 @@ describe('ApplicationsService', () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 
+  it('creates separate applications for distinct route fragments', async () => {
+    const first = await applications.apply({
+      url: 'https://board.test/#/job/1',
+      status: 'applied',
+    });
+    const second = await applications.apply({
+      url: 'https://board.test/#/job/2',
+      status: 'applied',
+    });
+    expect(first.kind).toBe('created');
+    expect(second.kind).toBe('created');
+    expect(await db.prisma.application.count()).toBe(2);
+  });
+
   it('links, changes status and adds a note atomically in event order', async () => {
     await seedOffer('atomic');
     const original = await applications.create({

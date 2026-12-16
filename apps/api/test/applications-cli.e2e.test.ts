@@ -150,11 +150,12 @@ describe('application CLI', () => {
     });
   });
 
-  it('deduplicates canonical URLs while retaining distinct paths', async () => {
+  it('deduplicates URL variants and accepts a different path', async () => {
     expect((await yajob('apply', 'https://a.example/x')).exitCode).toBe(0);
     for (const url of [
       'https://a.example/x',
       'https://A.EXAMPLE/x',
+      'https://a.example/x/',
       'https://a.example/x/?utm_source=test#top',
     ]) {
       const duplicate = await yajob('apply', url);
@@ -163,6 +164,12 @@ describe('application CLI', () => {
     }
     expect(await db.prisma.application.count()).toBe(1);
     expect((await yajob('apply', 'https://a.example/y')).exitCode).toBe(0);
+    expect(await db.prisma.application.count()).toBe(2);
+  });
+
+  it('creates separate applications for distinct route fragments', async () => {
+    expect((await yajob('apply', 'https://board.test/#/job/1')).exitCode).toBe(0);
+    expect((await yajob('apply', 'https://board.test/#/job/2')).exitCode).toBe(0);
     expect(await db.prisma.application.count()).toBe(2);
   });
 

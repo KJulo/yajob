@@ -9,7 +9,7 @@ export function canonicalJobUrl(text: string): string | null {
     return null;
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-  url.hash = '';
+  if (!url.hash.startsWith('#/') && !url.hash.startsWith('#!')) url.hash = '';
   const segments = url.search
     .slice(1)
     .split('&')

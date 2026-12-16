@@ -23,7 +23,9 @@ describe('atomic apply across SQLite connections', () => {
     await db.cleanup();
   });
   function start(env: Record<string, string>): ChildProcess {
-    child = fork(new URL('./atomic-worker.mjs', import.meta.url), [], {
+    child = fork(new URL('./atomic-worker.ts', import.meta.url), [], {
+      execPath: process.execPath,
+      execArgv: ['--import', 'tsx'],
       env: { ...process.env, ATOMIC_URL: db.url, ...env },
       stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
     });

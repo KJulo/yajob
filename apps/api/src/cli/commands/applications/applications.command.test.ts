@@ -2,8 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { CliOutput } from '../../cli-output.js';
 import {
   ApplicationsService,
+  ApplicationJobOfferConflictError,
+  ApplicationNotFoundError,
   DuplicateApplicationError,
   InvalidStatusTransitionError,
+  JobOfferNotFoundError,
   type ApplicationStatus,
 } from '../../../modules/applications/index.js';
 import { JobOfferQueryService } from '../../../modules/discovery/index.js';
@@ -59,15 +62,29 @@ describe('commands', () => {
     );
     expect(line).toHaveBeenCalledWith('Application app: saved → applied');
   });
-  it('maps duplicate errors', async () => {
-    const apply = vi.fn().mockRejectedValue(new DuplicateApplicationError('url', 'app'));
+  it.each([
+    [new ApplicationNotFoundError('app'), 'No application with id "app".'],
+    [
+      new ApplicationJobOfferConflictError('already-linked', 'other', 'app', 'offer'),
+      'Application app was linked to another job offer meanwhile; try again.',
+    ],
+    [
+      new ApplicationJobOfferConflictError('offer-taken', 'offer', 'app'),
+      'Job offer "offer" already has an application.',
+    ],
+    [new JobOfferNotFoundError('offer'), 'No job offer with id "offer".'],
+    [new DuplicateApplicationError('url', 'app'), 'Application app already exists for this URL.'],
+    [
+      new DuplicateApplicationError('offer', 'app', 'offer'),
+      'Job offer "offer" already has application app.',
+    ],
+  ])('maps apply errors: %s', async (error, message) => {
+    const apply = vi.fn().mockRejectedValue(error);
     const command = new ApplyCommand(
       { apply } as unknown as ApplicationsService,
       { findByUrl: vi.fn().mockResolvedValue(null) } as unknown as JobOfferQueryService,
       {} as CliOutput,
     );
-    await expect(command.run(['https://example.com'])).rejects.toThrow(
-      'Application app already exists for this URL.',
-    );
+    await expect(command.run(['https://example.com'])).rejects.toThrow(message);
   });
 });

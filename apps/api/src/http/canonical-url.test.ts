@@ -16,4 +16,11 @@ describe('canonicalJobUrl', () => {
     expect(canonicalJobUrl('garbage')).toBeNull();
     expect(canonicalJobUrl('ftp://example.com')).toBeNull();
   });
+  it('preserves route fragments but drops plain anchors', () => {
+    expect(canonicalJobUrl('https://board.test/#/job/1')).not.toBe(
+      canonicalJobUrl('https://board.test/#/job/2'),
+    );
+    expect(canonicalJobUrl('https://board.test/#!/job/1')).toBe('https://board.test/#!/job/1');
+    expect(canonicalJobUrl('https://x.test/a#apply')).toBe(canonicalJobUrl('https://x.test/a'));
+  });
 });
