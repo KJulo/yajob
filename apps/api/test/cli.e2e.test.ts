@@ -8,7 +8,7 @@ import { CliOutput, type CliStreams } from '../src/cli/cli-output.js';
 import { CLI_COMMAND_MODULES } from '../src/cli/commands/index.js';
 import { runCli, type RunCliOptions } from '../src/cli/run-cli.js';
 import * as version from '../src/config/version.js';
-import { DatabaseBusyError } from '../src/database/index.js';
+import { DatabaseBusyError, Prisma } from '../src/database/index.js';
 import { PrismaService } from '../src/database/prisma.service.js';
 import { DiscoveryModule, JobProviderRegistry } from '../src/modules/discovery/index.js';
 
@@ -129,17 +129,53 @@ describe('yajob', () => {
   it.each([
     new DatabaseBusyError(new Error('busy\n  original')),
     new DatabaseBusyError('busy\n  original'),
-    { code: 'P2028', message: 'busy\n  original' },
+    new Prisma.PrismaClientKnownRequestError(
+      'Unable to start a transaction in the given time\n  original',
+      { code: 'P2028', clientVersion: '7.10.1' },
+    ),
   ])('explains a busy database: %o', async (failure) => {
     vi.spyOn(version, 'readApiVersion').mockImplementation(() => {
-      // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise non-Error database failures.
       throw failure;
+    });
+    const message =
+      failure instanceof Prisma.PrismaClientKnownRequestError
+        ? 'Unable to start a transaction in the given time original'
+        : 'busy original';
+    expect(await yajob(['--help'])).toEqual({
+      exitCode: 1,
+      stdout: '',
+      stderr: `yajob: The database is busy (a scrape may be writing). Try again in a moment. (${message})\n`,
+    });
+  });
+
+  it('reports a closed transaction as a generic error', async () => {
+    vi.spyOn(version, 'readApiVersion').mockImplementation(() => {
+      throw new Prisma.PrismaClientKnownRequestError('Transaction already closed: expired', {
+        code: 'P2028',
+        clientVersion: '7.10.1',
+      });
     });
     expect(await yajob(['--help'])).toEqual({
       exitCode: 1,
       stdout: '',
+      stderr: 'yajob: Transaction already closed: expired\n',
+    });
+  });
+
+  it('uses the writing process hint for scrape', async () => {
+    @Command({ name: 'scrape' })
+    class FailingScrape extends CommandRunner {
+      run(): Promise<void> {
+        return Promise.reject(new DatabaseBusyError(new Error('locked')));
+      }
+    }
+    @Module({ providers: [FailingScrape] })
+    class FailingScrapeModule {}
+    expect(await yajob(['scrape'], [FailingScrapeModule])).toEqual({
+      exitCode: 1,
+      stdout: '',
       stderr:
-        'yajob: The database is busy (a scrape may be writing). Try again in a moment. (busy original)\n',
+        'yajob: The database is busy (another process is writing). Try again in a moment. (locked)\n',
     });
   });
 
