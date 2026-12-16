@@ -1,9 +1,9 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ORPCModule } from '@orpc/nest';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CoreModule } from '../src/core.module.js';
-import { DatabaseBusyError } from '../src/database/index.js';
+import { DatabaseBusyError, Prisma, PrismaService } from '../src/database/index.js';
 import { DiscoveryModule, JobOfferQueryService } from '../src/modules/discovery/index.js';
 import { RestModule } from '../src/rest/rest.module.js';
 import { createTestDatabase, type TestDatabase } from './database.js';
@@ -19,7 +19,7 @@ describe('jobs REST', () => {
   let db: TestDatabase;
   let base: string;
   let previous: string | undefined;
-  beforeAll(async () => {
+  beforeEach(async () => {
     db = await createTestDatabase();
     previous = process.env.DATABASE_URL;
     process.env.DATABASE_URL = db.url;
@@ -56,7 +56,7 @@ describe('jobs REST', () => {
     await app.listen(0, '127.0.0.1');
     base = `${await app.getUrl()}/api/v1`;
   });
-  afterAll(async () => {
+  afterEach(async () => {
     await app.close();
     if (previous === undefined) delete process.env.DATABASE_URL;
     else process.env.DATABASE_URL = previous;
@@ -115,6 +115,17 @@ describe('jobs REST', () => {
     expect(next.items.map((row) => row.id)).toEqual(['c']);
     expect(next.total).toBe(2);
     expect(next.nextCursor).toBeNull();
+    await db.prisma.jobOffer.create({
+      data: {
+        id: 'new',
+        source: 'test',
+        externalId: 'new',
+        title: 'New',
+        company: 'Company',
+        url: 'https://example.com/new',
+        firstSeenAt: new Date('2026-01-01'),
+      },
+    });
     const cases: [string, string[]][] = [
       ['source=other&source=test&workMode=onsite', ['c']],
       ['since=2025-06-01T00%3A00%3A00Z', ['new']],
@@ -134,6 +145,53 @@ describe('jobs REST', () => {
       ((await (await fetch(`${base}/jobs?source=other&includeAll=true`)).json()) as Page).total,
     ).toBe(1);
   });
+  it('uses only the selected profile latest runs for new offers', async () => {
+    const monday = new Date('2025-02-03T00:00:00.000Z');
+    const tuesday = new Date('2025-02-04T00:00:00.000Z');
+    await db.prisma.searchProfile.create({
+      data: {
+        id: 'q',
+        name: 'other profile',
+        includeKeywords: [],
+        excludeKeywords: [],
+        workModes: [],
+      },
+    });
+    await db.prisma.scrapeRun.createMany({
+      data: [
+        { source: 'test', searchProfileId: 'p', status: 'succeeded', startedAt: monday },
+        { source: 'test', searchProfileId: 'q', status: 'succeeded', startedAt: tuesday },
+      ],
+    });
+    for (const [id, firstSeenAt] of [
+      ['monday', monday],
+      ['tuesday', tuesday],
+    ] as const) {
+      await db.prisma.jobOffer.create({
+        data: {
+          id,
+          source: 'test',
+          externalId: id,
+          title: id,
+          company: 'Company',
+          url: `https://example.com/${id}`,
+          firstSeenAt,
+        },
+      });
+      await db.prisma.jobOfferMatch.create({
+        data: { jobOfferId: id, searchProfileId: 'p', matchedKeywords: [], relevanceScore: 1 },
+      });
+    }
+    const page = (await (await fetch(`${base}/jobs?profile=p&new=true`)).json()) as Page;
+    expect(page.items.map((row) => row.id)).toEqual(['monday']);
+  });
+  it('applies a cursor without a limit while retaining the total', async () => {
+    const page = await app
+      .get(JobOfferQueryService)
+      .query({ cursor: { firstSeenAt: new Date('2025-01-01T00:00:00.000Z'), id: 'a' } });
+    expect(page.offers.map((row) => row.id)).toEqual(['b', 'c']);
+    expect(page.total).toBe(3);
+  });
   it('gets details and returns not found', async () => {
     const r = await fetch(`${base}/jobs/b`);
     expect(r.status).toBe(200);
@@ -152,10 +210,52 @@ describe('jobs REST', () => {
       spy.mockRestore();
     }
   });
+  it('maps contention from Prisma reads through HTTP', async () => {
+    const prisma = app.get(PrismaService);
+    const busy = new Prisma.PrismaClientKnownRequestError(
+      'Unable to start a transaction in the given time',
+      { code: 'P2028', clientVersion: '7.10.1' },
+    );
+    const profileSpy = vi.spyOn(prisma.searchProfile, 'findUnique').mockRejectedValueOnce(busy);
+    try {
+      const response = await fetch(`${base}/jobs?profile=p`);
+      expect(response.status).toBe(503);
+      expect(response.headers.get('retry-after')).toBe('1');
+    } finally {
+      profileSpy.mockRestore();
+    }
+    const offerSpy = vi.spyOn(prisma.jobOffer, 'findUnique').mockRejectedValueOnce(busy);
+    try {
+      const response = await fetch(`${base}/jobs/b`);
+      expect(response.status).toBe(503);
+      expect(response.headers.get('retry-after')).toBe('1');
+    } finally {
+      offerSpy.mockRestore();
+    }
+    const listSpy = vi.spyOn(prisma.jobOffer, 'findMany').mockRejectedValueOnce(busy);
+    try {
+      const response = await fetch(`${base}/jobs?keyword=engineer`);
+      expect(response.status).toBe(503);
+      expect(response.headers.get('retry-after')).toBe('1');
+    } finally {
+      listSpy.mockRestore();
+    }
+  });
+  it('propagates unrelated RangeError as a 500', async () => {
+    const spy = vi
+      .spyOn(app.get(JobOfferQueryService), 'query')
+      .mockRejectedValueOnce(new RangeError('unexpected'));
+    try {
+      expect((await fetch(`${base}/jobs`)).status).toBe(500);
+    } finally {
+      spy.mockRestore();
+    }
+  });
   it('serves the OpenAPI document', async () => {
     const r = await fetch(`${base}/openapi.json`);
     expect(r.status).toBe(200);
-    const spec = (await r.json()) as { paths: Record<string, unknown> };
+    const spec = (await r.json()) as { paths: Record<string, unknown>; servers: { url: string }[] };
+    expect(spec.servers).toContainEqual({ url: '/api/v1' });
     expect(spec.paths['/jobs']).toBeDefined();
     const list = spec.paths['/jobs'] as { get: { parameters: { name: string }[] } };
     expect(list.get.parameters.map((parameter) => parameter.name)).toEqual(

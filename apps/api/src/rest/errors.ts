@@ -2,6 +2,7 @@ import { ORPCError } from '@orpc/nest';
 import { DatabaseBusyError } from '../database/index.js';
 import {
   SearchProfileNotFoundError,
+  InvalidJobOfferQueryError,
   SearchProfileValidationError,
   AmbiguousSearchProfileError,
   SearchProfileNameTakenError,
@@ -52,7 +53,7 @@ export function mapRestError(error: unknown, setRetryAfter: () => void): never {
     error instanceof FollowUpOnFinalApplicationError
   )
     throw new ORPCError('CONFLICT');
-  if (error instanceof InvalidApplicationInputError || error instanceof RangeError)
+  if (error instanceof InvalidApplicationInputError || error instanceof InvalidJobOfferQueryError)
     throw new ORPCError('BAD_REQUEST');
   throw error;
 }

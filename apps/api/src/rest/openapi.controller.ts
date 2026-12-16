@@ -1,14 +1,14 @@
 import { Controller, Get, Inject } from '@nestjs/common';
 import { OpenAPIGenerator } from '@orpc/openapi';
 import { ZodToJsonSchemaConverter } from '@orpc/zod/zod4';
-import { contract } from '@yajob/shared';
+import { API_BASE_PATH, contract } from '@yajob/shared';
 const OPENAPI = 'OPENAPI';
 export const openApiProvider = {
   provide: OPENAPI,
   useFactory: () =>
     new OpenAPIGenerator({ schemaConverters: [new ZodToJsonSchemaConverter()] }).generate(
       contract,
-      { info: { title: 'YaJob API', version: '1.0.0' } },
+      { info: { title: 'YaJob API', version: '1.0.0' }, servers: [{ url: API_BASE_PATH }] },
     ),
 };
 @Controller()

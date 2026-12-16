@@ -18,6 +18,10 @@ import {
 import { SearchProfileNotFoundError } from '../scrape/search-profile.js';
 import { JobOfferStore } from '../deduplication/job-offer.store.js';
 
+export class InvalidJobOfferQueryError extends RangeError {
+  override readonly name = 'InvalidJobOfferQueryError';
+}
+
 export interface JobOfferQueryFilter {
   /** Provider source ids to include. Empty or omitted matches all sources. */
   readonly sources?: readonly string[];
@@ -189,13 +193,19 @@ export class JobOfferQueryService {
   async getDetails(
     id: string,
   ): Promise<(QueriedJobOffer & { description: string | null; companyUrl: string | null }) | null> {
-    const row = await this.prisma.jobOffer.findUnique({
-      where: { id },
-      select: { ...OFFER_SELECT, description: true, companyUrl: true },
-    });
-    return row
-      ? { ...toQueriedJobOffer(row), description: row.description, companyUrl: row.companyUrl }
-      : null;
+    try {
+      const row = await this.prisma.jobOffer.findUnique({
+        where: { id },
+        select: { ...OFFER_SELECT, description: true, companyUrl: true },
+      });
+      return row
+        ? { ...toQueriedJobOffer(row), description: row.description, companyUrl: row.companyUrl }
+        : null;
+    } catch (error) {
+      if (isPrismaOrDriverError(error) && isDatabaseContention(error))
+        throw new DatabaseBusyError(error);
+      throw error;
+    }
   }
 
   async findByUrl(url: string): Promise<JobOfferSnapshot | null> {
@@ -313,9 +323,30 @@ export class JobOfferQueryService {
   }
 
   async query(filter: JobOfferQueryFilter = {}): Promise<JobOfferQueryResult> {
-    if (filter.limit !== undefined && (!Number.isInteger(filter.limit) || filter.limit < 1)) {
-      throw new RangeError(`Query limit must be a positive integer (got ${String(filter.limit)}).`);
+    try {
+      return await this.queryInternal(filter);
+    } catch (error) {
+      if (isPrismaOrDriverError(error) && isDatabaseContention(error))
+        throw new DatabaseBusyError(error);
+      throw error;
     }
+  }
+
+  private async queryInternal(filter: JobOfferQueryFilter): Promise<JobOfferQueryResult> {
+    if (filter.limit !== undefined && (!Number.isInteger(filter.limit) || filter.limit < 1)) {
+      throw new InvalidJobOfferQueryError(
+        `Query limit must be a positive integer (got ${String(filter.limit)}).`,
+      );
+    }
+
+    if (
+      filter.cursor !== undefined &&
+      (!(filter.cursor.firstSeenAt instanceof Date) ||
+        !Number.isFinite(filter.cursor.firstSeenAt.getTime()) ||
+        typeof filter.cursor.id !== 'string' ||
+        filter.cursor.id.length === 0)
+    )
+      throw new InvalidJobOfferQueryError('Invalid cursor.');
 
     const sources =
       filter.sources !== undefined && filter.sources.length > 0
@@ -350,7 +381,7 @@ export class JobOfferQueryService {
         by: ['source', 'searchProfileId'],
         where: {
           status: { in: [...FINISHED_RUN_STATUSES] },
-          searchProfileId: { not: null },
+          searchProfileId: filter.profileId ?? { not: null },
           ...(sources !== undefined ? { source: { in: sources } } : {}),
         },
         _max: { startedAt: true },
@@ -380,7 +411,7 @@ export class JobOfferQueryService {
     const rawKeywords = filter.keywords ?? [];
     const foldedKeywords = rawKeywords.map(foldText).filter((value) => value !== '');
     if (rawKeywords.length > 0 && foldedKeywords.length === 0) {
-      throw new RangeError('Keyword filter contains no searchable characters.');
+      throw new InvalidJobOfferQueryError('Keyword filter contains no searchable characters.');
     }
 
     if (foldedKeywords.length > 0) {
@@ -437,7 +468,7 @@ export class JobOfferQueryService {
       return { offers, total, nextCursor };
     }
 
-    if (filter.limit === undefined) {
+    if (filter.limit === undefined && filter.cursor === undefined) {
       const rows = await this.prisma.jobOffer.findMany({
         where,
         select: OFFER_SELECT,
@@ -465,12 +496,12 @@ export class JobOfferQueryService {
           : where,
         select: OFFER_SELECT,
         orderBy: OFFER_ORDER_BY,
-        take: filter.limit + 1,
+        ...(filter.limit !== undefined ? { take: filter.limit + 1 } : {}),
       }),
     ]);
 
-    const hasMore = rows.length > filter.limit;
-    const page = rows.slice(0, filter.limit);
+    const hasMore = filter.limit !== undefined && rows.length > filter.limit;
+    const page = filter.limit === undefined ? rows : rows.slice(0, filter.limit);
     const last = page.at(-1);
     return {
       offers: page.map(toQueriedJobOffer),

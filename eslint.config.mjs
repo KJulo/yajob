@@ -87,7 +87,7 @@ export default defineConfig(
                 ],
               },
               message:
-                'Modules must not import the composition roots (src/app.module.ts, src/core.module.ts, src/main.ts, src/cli.ts) or the CLI (src/cli).',
+                'Modules must not import the composition roots (src/app.module.ts, src/core.module.ts, src/main.ts, src/cli.ts), the CLI (src/cli), or the REST transport (src/rest).',
             },
             {
               disallow: { to: { element: { type: 'database', fileInternalPath: '!index.ts' } } },
