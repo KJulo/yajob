@@ -31,6 +31,7 @@ export {
 } from './profiles/search-profile.service.js';
 // Stored job offer queries for the CLI and API.
 export {
+  InvalidJobOfferQueryError,
   type JobOfferQueryFilter,
   type JobOfferQueryResult,
   type JobOfferSnapshot,

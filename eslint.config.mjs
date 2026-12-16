@@ -54,6 +54,7 @@ export default defineConfig(
         { type: 'http', pattern: 'apps/api/src/http' },
         // The `yajob` CLI: its bootstrap and its commands, which use the modules' public APIs.
         { type: 'cli', pattern: 'apps/api/src/cli' },
+        { type: 'rest', pattern: 'apps/api/src/rest' },
         // Everything else in src (bootstrap, root module, config, logging).
         { type: 'core', pattern: 'apps/api/src' },
       ],
@@ -82,10 +83,11 @@ export default defineConfig(
                     },
                   },
                   { element: { type: 'cli' } },
+                  { element: { type: 'rest' } },
                 ],
               },
               message:
-                'Modules must not import the composition roots (src/app.module.ts, src/core.module.ts, src/main.ts, src/cli.ts) or the CLI (src/cli).',
+                'Modules must not import the composition roots (src/app.module.ts, src/core.module.ts, src/main.ts, src/cli.ts), the CLI (src/cli), or the REST transport (src/rest).',
             },
             {
               disallow: { to: { element: { type: 'database', fileInternalPath: '!index.ts' } } },
