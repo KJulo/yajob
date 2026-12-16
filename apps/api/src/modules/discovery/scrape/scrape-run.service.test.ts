@@ -15,6 +15,7 @@ import {
   testConfigModule,
 } from '../../../../test/fake-job-provider.js';
 import { DatabaseModule, PrismaService } from '../../../database/index.js';
+import { canonicalJobUrlKey } from '../../../http/index.js';
 import { JobOfferStore } from '../deduplication/job-offer.store.js';
 import {
   type JobProvider,
@@ -166,7 +167,7 @@ describe('ScrapeRunService', () => {
     expect(result.runs[0]?.status).toBe('succeeded');
     expect(
       (await prisma.jobOffer.findUniqueOrThrow({ where: { id: 'legacy' } })).canonicalUrl,
-    ).toBe('v1:https://example.test/jobs/1');
+    ).toBe(canonicalJobUrlKey('https://example.test/jobs/1'));
     const repair = vi.spyOn(store, 'repairCanonicalUrls').mockRejectedValueOnce(new Error('busy'));
     expect((await service.scrape(profileId)).runs[0]?.status).toBe('succeeded');
     expect(repair).toHaveBeenCalledTimes(1);

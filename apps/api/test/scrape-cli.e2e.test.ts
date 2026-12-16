@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScrapeCommand, ScrapeSignals } from '../src/cli/commands/scrape/scrape.command.js';
 import { runCli } from '../src/cli/run-cli.js';
 import { DatabaseBusyError, Prisma } from '../src/database/index.js';
+import { canonicalJobUrlKey } from '../src/http/index.js';
 import { ApplicationsModule, ApplicationsService } from '../src/modules/applications/index.js';
 import { DiscoveryModule, ScrapeRunService } from '../src/modules/discovery/index.js';
 import { createTestDatabase, type TestDatabase } from './database.js';
@@ -104,11 +105,12 @@ describe('yajob scrape', () => {
     await profile();
     for (const id of ['first', 'second']) {
       const url = `https://example.test/${id}`;
+      const key = canonicalJobUrlKey(url);
       await db.prisma.jobOffer.create({
         data: {
           id,
           url,
-          canonicalUrl: `v1:${url}`,
+          canonicalUrl: key,
           source: 'board',
           externalId: id,
           title: id,
@@ -116,7 +118,7 @@ describe('yajob scrape', () => {
         },
       });
       await db.prisma.application.create({
-        data: { id, url, canonicalUrl: `v1:${url}`, createdAt: new Date(id === 'first' ? 0 : 1) },
+        data: { id, url, canonicalUrl: key, createdAt: new Date(id === 'first' ? 0 : 1) },
       });
     }
     let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
@@ -165,15 +167,45 @@ describe('yajob scrape', () => {
     expect(result.stdout).toContain(`Linked application ${app.id} to job offer tilde`);
   });
 
+  it('links an unlinked v1-keyed application to a v1-keyed offer whose v2 keys match', async () => {
+    await profile();
+    // Deliberately store old v1 keys: in v1, fbclid was retained and dropped the listing anchor.
+    await db.prisma.jobOffer.create({
+      data: {
+        id: 'v1-offer',
+        url: 'https://acme.example/careers?fbclid=1#backend',
+        canonicalUrl: 'v1:https://acme.example/careers?fbclid=1',
+        source: 'board',
+        externalId: 'v1-offer',
+        title: 'Backend Engineer',
+        company: 'Acme',
+      },
+    });
+    const app = await db.prisma.application.create({
+      data: {
+        id: 'v1-app',
+        url: 'https://acme.example/careers#backend',
+        canonicalUrl: 'v1:https://acme.example/careers#backend',
+      },
+    });
+    const result = await cli('scrape', '--source', 'fake-alpha');
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(`Linked application ${app.id} to job offer v1-offer`);
+    expect(
+      (await db.prisma.application.findUniqueOrThrow({ where: { id: app.id } })).jobOfferId,
+    ).toBe('v1-offer');
+  });
+
   it('links only the oldest of several unlinked applications sharing a key', async () => {
     await profile();
     const url = 'https://example.test/shared';
+    const key = canonicalJobUrlKey(url);
     for (const id of ['repost-1', 'repost-2']) {
       await db.prisma.jobOffer.create({
         data: {
           id,
           url,
-          canonicalUrl: `v1:${url}`,
+          canonicalUrl: key,
           source: 'board',
           externalId: id,
           title: id,
@@ -183,8 +215,8 @@ describe('yajob scrape', () => {
     }
     await db.prisma.application.createMany({
       data: [
-        { id: 'newer', url, canonicalUrl: `v1:${url}`, createdAt: new Date(1) },
-        { id: 'older', url, canonicalUrl: `v1:${url}`, createdAt: new Date(0) },
+        { id: 'newer', url, canonicalUrl: key, createdAt: new Date(1) },
+        { id: 'older', url, canonicalUrl: key, createdAt: new Date(0) },
       ],
     });
     const result = await cli('scrape', '--source', 'fake-alpha');
@@ -200,11 +232,12 @@ describe('yajob scrape', () => {
     await profile();
     for (const [index, id] of ['first', 'broken', 'third'].entries()) {
       const url = `https://example.test/${id}`;
+      const key = canonicalJobUrlKey(url);
       await db.prisma.jobOffer.create({
         data: {
           id,
           url,
-          canonicalUrl: `v1:${url}`,
+          canonicalUrl: key,
           source: 'board',
           externalId: id,
           title: id,
@@ -212,7 +245,7 @@ describe('yajob scrape', () => {
         },
       });
       await db.prisma.application.create({
-        data: { id, url, canonicalUrl: `v1:${url}`, createdAt: new Date(index) },
+        data: { id, url, canonicalUrl: key, createdAt: new Date(index) },
       });
     }
     // eslint-disable-next-line @typescript-eslint/unbound-method
@@ -236,11 +269,12 @@ describe('yajob scrape', () => {
     await profile();
     for (const [index, id] of ['first', 'second'].entries()) {
       const url = `https://example.test/${id}`;
+      const key = canonicalJobUrlKey(url);
       await db.prisma.jobOffer.create({
         data: {
           id,
           url,
-          canonicalUrl: `v1:${url}`,
+          canonicalUrl: key,
           source: 'board',
           externalId: id,
           title: id,
@@ -248,7 +282,7 @@ describe('yajob scrape', () => {
         },
       });
       await db.prisma.application.create({
-        data: { id, url, canonicalUrl: `v1:${url}`, createdAt: new Date(index) },
+        data: { id, url, canonicalUrl: key, createdAt: new Date(index) },
       });
     }
     const linking = vi
@@ -265,11 +299,12 @@ describe('yajob scrape', () => {
   async function seedCandidates(ids: readonly string[]) {
     for (const [index, id] of ids.entries()) {
       const url = `https://example.test/${id}`;
+      const key = canonicalJobUrlKey(url);
       await db.prisma.jobOffer.create({
         data: {
           id,
           url,
-          canonicalUrl: `v1:${url}`,
+          canonicalUrl: key,
           source: 'board',
           externalId: id,
           title: id,
@@ -277,7 +312,7 @@ describe('yajob scrape', () => {
         },
       });
       await db.prisma.application.create({
-        data: { id, url, canonicalUrl: `v1:${url}`, createdAt: new Date(index) },
+        data: { id, url, canonicalUrl: key, createdAt: new Date(index) },
       });
     }
   }
@@ -918,7 +953,7 @@ describe('yajob scrape', () => {
       data: {
         id: 'pending',
         url: 'https://example.test/pending',
-        canonicalUrl: 'v1:https://example.test/pending',
+        canonicalUrl: canonicalJobUrlKey('https://example.test/pending'),
         source: 'board',
         externalId: 'pending',
         title: 'Pending',

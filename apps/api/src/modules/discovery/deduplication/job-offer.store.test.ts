@@ -14,6 +14,7 @@ import {
   testConfigModule,
 } from '../../../../test/fake-job-provider.js';
 import { DatabaseModule, Prisma, PrismaService } from '../../../database/index.js';
+import { CANONICAL_URL_NO_KEY, canonicalJobUrlKey } from '../../../http/index.js';
 import { consumeSearch } from '../providers/consume-search.js';
 import { computeJobFingerprint } from './fingerprint.js';
 import { JobOfferStore } from './job-offer.store.js';
@@ -65,7 +66,7 @@ describe('JobOfferStore', () => {
       url: 'https://example.test/jobs/1?utm_x=y',
     });
     const inserted = await store.upsert(job, T1);
-    expect(inserted.jobOffer.canonicalUrl).toBe('v1:https://example.test/jobs/1');
+    expect(inserted.jobOffer.canonicalUrl).toBe(canonicalJobUrlKey('https://example.test/jobs/1'));
     await database.prisma.jobOffer.update({
       where: { id: inserted.jobOffer.id },
       data: { canonicalUrl: 'v0:old', updatedAt: T1 },
@@ -84,8 +85,8 @@ describe('JobOfferStore', () => {
     await store.repairCanonicalUrls(undefined, 1);
     const rows = await database.prisma.jobOffer.findMany({ orderBy: { id: 'asc' } });
     expect(rows.map((row) => row.canonicalUrl).sort()).toEqual([
-      'v1:https://example.test/jobs/1',
-      'v1:https://example.test/jobs/2',
+      canonicalJobUrlKey('https://example.test/jobs/1'),
+      canonicalJobUrlKey('https://example.test/jobs/2'),
     ]);
     expect(rows.every((row) => row.updatedAt.getTime() === T1.getTime())).toBe(true);
   });
@@ -97,7 +98,7 @@ describe('JobOfferStore', () => {
         source: 'test',
         externalId: 'current',
         url: 'mailto:jobs@example.test',
-        canonicalUrl: 'v1:',
+        canonicalUrl: CANONICAL_URL_NO_KEY,
         title: 'Title',
         company: 'Company',
       },
@@ -131,7 +132,7 @@ describe('JobOfferStore', () => {
     ).toEqual([{ id: 'legacy' }]);
     expect(
       await database.prisma.jobOffer.findUniqueOrThrow({ where: { id: 'legacy' } }),
-    ).toMatchObject({ canonicalUrl: 'v1:', updatedAt: T1 });
+    ).toMatchObject({ canonicalUrl: CANONICAL_URL_NO_KEY, updatedAt: T1 });
     await expect(store.repairCanonicalUrls(undefined, 0)).rejects.toThrow(RangeError);
     await expect(store.repairCanonicalUrls(undefined, -1)).rejects.toThrow(RangeError);
   });
