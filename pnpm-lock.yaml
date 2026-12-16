@@ -248,6 +248,12 @@ importers:
       '@orpc/nest':
         specifier: ^1.17.3
         version: 1.17.3(@nestjs/common@12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.6.3)(express@5.3.0(supports-color@7.2.0))(rxjs@7.8.2)
+      '@orpc/openapi':
+        specifier: ^1.17.3
+        version: 1.17.3
+      '@orpc/zod':
+        specifier: ^1.17.3
+        version: 1.17.3(@orpc/contract@1.17.3)(@orpc/server@1.17.3)(zod@4.6.7)
       '@prisma/adapter-better-sqlite3':
         specifier: ^7.10.1
         version: 7.10.1
@@ -816,6 +822,9 @@ packages:
   '@orpc/interop@1.17.3':
     resolution: {integrity: sha512-96imTWU5/bCmLJtK4cdJ0k7i9ZHGu4tX/yWAOhNG6m+LKGqUUUQGif6s0X1+xob57ZVfcMhLcgS947yLGWtvHw==}
 
+  '@orpc/json-schema@1.17.3':
+    resolution: {integrity: sha512-QBqtB/GjzMansytoUr7UoVVq2O6Q/50Y2jeSQmIFIxb5w/uI7I7nVJNt4WavYROuhyU538UBgK5F0kFcReXoag==}
+
   '@orpc/nest@1.17.3':
     resolution: {integrity: sha512-GCB7VrhDwUtKW6URrRN1mKWgkccspgzOY9knLLMKdO+CeXLypjHoqCK3Ot4FGHLCwfM+xgqYWeuqygdwKiM+uA==}
     peerDependencies:
@@ -877,6 +886,13 @@ packages:
 
   '@orpc/standard-server@1.17.3':
     resolution: {integrity: sha512-Tsi2+q0wliCRsZbwIlUjXkd9emscNisYESgXq7MNDHpni1NJLMMHFL+1HdIV3/EC1v6bMm3fG68GyWKzETi5TQ==}
+
+  '@orpc/zod@1.17.3':
+    resolution: {integrity: sha512-LsJ7a/AfYLOgXmVWZ2SOY8Q+boxYk+E4eNavy9enm2tEHye9a9D5xG+Ed76VK5RBxZx1ZF8/JiVVhdRk+xuHfg==}
+    peerDependencies:
+      '@orpc/contract': 1.17.3
+      '@orpc/server': 1.17.3
+      zod: '>=3.25.0'
 
   '@oxc-project/types@0.160.0':
     resolution: {integrity: sha512-gw4k9syEmnckbOgw2A2FU1TBDdX9hfwV9jEn/uio65pguPzwWiXQS3OIJDMEhv9m06tj9XiEe6RoD0YA+LgreA==}
@@ -1958,6 +1974,10 @@ packages:
   escape-string-regexp@4.0.0:
     resolution: {integrity: sha512-TtpcNJ3XAzx3Gq8sWRzJaVajRs0uVxA2YAkdb1jm2YkPz4G6egUFAyA3n5vtEIZefPk5Wa4UXbKuS5fKkJWdgA==}
     engines: {node: '>=10'}
+
+  escape-string-regexp@5.0.0:
+    resolution: {integrity: sha512-/veY75JbMK4j1yjvuUxuVsiS/hr/4iHs9FTT6cgTexxdE0Ly/glccBAkloH/DofkjRbZU3bnoj38mOmhkZ0lHw==}
+    engines: {node: '>=12'}
 
   eslint-config-prettier@10.1.9:
     resolution: {integrity: sha512-JnOR0K4u67CWOiSS3vaduGlLUWS32lGiyglMIV6AyvK9DBRpS+QhR2ESKaUe2eWGRsdVmrxy77yaOk2hzDa4Bg==}
@@ -3345,6 +3365,9 @@ packages:
     engines: {node: '>=20.11'}
     hasBin: true
 
+  wildcard-match@5.1.6:
+    resolution: {integrity: sha512-Dh5N543my42ynFsbT0v6iPpaqJt95MOK1n/lhojVTe/hS3gpP6e938bbzsfaS0goLlJbhEOCIJPe/Tc3hckoaQ==}
+
   word-wrap@1.2.5:
     resolution: {integrity: sha512-BN22B5eaMMI9UMtjrGd5g5eCYPpCPDUy0FJXbYsaT5zYxjFOckS53SQDE3pWkVoWpHXVb3BrYcEN4Twa55B5cA==}
     engines: {node: '>=0.10.0'}
@@ -3821,6 +3844,20 @@ snapshots:
 
   '@orpc/interop@1.17.3': {}
 
+  '@orpc/json-schema@1.17.3':
+    dependencies:
+      '@orpc/contract': 1.17.3
+      '@orpc/interop': 1.17.3
+      '@orpc/openapi': 1.17.3
+      '@orpc/server': 1.17.3
+      '@orpc/shared': 1.17.3
+      json-schema-typed: 8.0.2
+    transitivePeerDependencies:
+      - '@opentelemetry/api'
+      - crossws
+      - fastify
+      - ws
+
   '@orpc/nest@1.17.3(@nestjs/common@12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.6.3)(express@5.3.0(supports-color@7.2.0))(rxjs@7.8.2)':
     dependencies:
       '@nestjs/common': 12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0)
@@ -3935,6 +3972,22 @@ snapshots:
       '@orpc/shared': 1.17.3
     transitivePeerDependencies:
       - '@opentelemetry/api'
+
+  '@orpc/zod@1.17.3(@orpc/contract@1.17.3)(@orpc/server@1.17.3)(zod@4.6.7)':
+    dependencies:
+      '@orpc/contract': 1.17.3
+      '@orpc/json-schema': 1.17.3
+      '@orpc/openapi': 1.17.3
+      '@orpc/server': 1.17.3
+      '@orpc/shared': 1.17.3
+      escape-string-regexp: 5.0.0
+      wildcard-match: 5.1.6
+      zod: 4.6.7
+    transitivePeerDependencies:
+      - '@opentelemetry/api'
+      - crossws
+      - fastify
+      - ws
 
   '@oxc-project/types@0.160.0': {}
 
@@ -5004,6 +5057,8 @@ snapshots:
   escape-string-regexp@1.0.5: {}
 
   escape-string-regexp@4.0.0: {}
+
+  escape-string-regexp@5.0.0: {}
 
   eslint-config-prettier@10.1.9(eslint@10.16.0(jiti@2.7.0)(supports-color@7.2.0)):
     dependencies:
@@ -6406,6 +6461,8 @@ snapshots:
       isexe: 2.0.0
 
   why-is-node-running@3.2.1: {}
+
+  wildcard-match@5.1.6: {}
 
   word-wrap@1.2.5: {}
 

@@ -150,6 +150,7 @@ model JobOffer {
   @@index([canonicalUrl])
   @@index([fingerprint])
   @@index([duplicateOfId])
+  @@index([firstSeenAt(sort: Desc), id])
   @@index([lastSeenAt])
   // Staleness checks per source (postings not seen for a while).
   @@index([source, lastSeenAt])
