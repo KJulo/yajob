@@ -19,7 +19,6 @@ export const UNSAFE_TEXT_CHAR =
 const UNSAFE_TEXT_CHARS = new RegExp(UNSAFE_TEXT_CHAR.source, 'gv');
 /** C0 (U+0000–U+001F), DEL (U+007F) and C1 (U+0080–U+009F) control characters. */
 const CONTROL_CHAR = /\p{Cc}/u;
-const SURROUNDING_ASCII_WHITESPACE = /^[ \t\r\n]+|[ \t\r\n]+$/g;
 
 /** Returns whether `value` contains any character in {@link UNSAFE_TEXT_CHAR}. */
 export function hasUnsafeTextChars(value: string): boolean {
@@ -31,14 +30,7 @@ export function hasControlChars(value: string): boolean {
   return CONTROL_CHAR.test(value);
 }
 
-/**
- * Trims surrounding ASCII whitespace (` `, `\t`, `\r`, `\n`) without stripping Unicode format or
- * line/paragraph separator characters (`U+FEFF`, `U+2028`, `U+2029`) that `String.prototype.trim()`
- * removes silently.
- */
-export function trimAsciiWhitespace(value: string): string {
-  return value.replace(SURROUNDING_ASCII_WHITESPACE, '');
-}
+export { trimAsciiWhitespace } from '../../../http/index.js';
 
 /**
  * Rewrites control and invisible characters as `\uXXXX` (or `\u{XXXXX}` for non-BMP code points),

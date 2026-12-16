@@ -117,6 +117,54 @@ describe('JobOfferQueryService', () => {
     expect(fetchedIds).toEqual(['target']);
   });
 
+  it('finds stale default-port URLs and indexed current keys', async () => {
+    await seedOffer({ id: 'port', url: 'https://example.com:443/jobs/port?utm_x=y' });
+    await seedOffer({
+      id: 'indexed',
+      url: 'https://user:pw@example.com/jobs/indexed?utm_x=y',
+      canonicalUrl: 'v1:https://example.com/jobs/indexed',
+    });
+    expect(await service.findByUrl('https://example.com/jobs/port')).toMatchObject({ id: 'port' });
+    expect(await service.findByUrl('https://example.com/jobs/indexed')).toMatchObject({
+      id: 'indexed',
+    });
+  });
+
+  it('omits the stale fallback when all offers have current keys', async () => {
+    await seedOffer({
+      id: 'indexed',
+      url: 'https://example.test/jobs/1?utm_x=y',
+      canonicalUrl: 'v1:https://example.test/jobs/1',
+    });
+    const delegate = moduleRef.get(PrismaService).jobOffer;
+    const spy = vi.spyOn(delegate, 'findMany');
+    expect(await service.findByUrl('https://example.test/jobs/1')).toMatchObject({ id: 'indexed' });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls.map(([args]) => args?.where)).toEqual([
+      { canonicalUrl: 'v1:https://example.test/jobs/1' },
+    ]);
+  });
+
+  it('matches non-canonicalizable input by exact URL only', async () => {
+    await seedOffer({ id: 'mail', url: 'mailto:jobs@example.test', canonicalUrl: 'v1:' });
+    const delegate = moduleRef.get(PrismaService).jobOffer;
+    const spy = vi.spyOn(delegate, 'findMany');
+    expect(await service.findByUrl('mailto:jobs@example.test')).toMatchObject({ id: 'mail' });
+    expect(spy.mock.calls.map(([args]) => args?.where)).toEqual([
+      { OR: [{ url: { in: ['mailto:jobs@example.test', 'mailto:jobs@example.test'] } }] },
+    ]);
+  });
+
+  it('keeps the exact URL lookup while stale offers remain', async () => {
+    await seedOffer({ id: 'legacy', url: 'https://user@x.test/jobs/1' });
+    expect(await service.findByUrl('https://user@x.test/jobs/1')).toMatchObject({ id: 'legacy' });
+  });
+
+  it('finds stale URLs with unreserved escapes in the raw path', async () => {
+    await seedOffer({ id: 'escaped', url: 'https://x.test/jobs/%7Eabc?utm_source=x' });
+    expect(await service.findByUrl('https://x.test/jobs/%7Eabc')).toMatchObject({ id: 'escaped' });
+  });
+
   it('finds distinct offers identified by route fragments', async () => {
     await seedOffer({ id: 'one', url: 'https://board.test/#/job/1' });
     await seedOffer({ id: 'two', url: 'https://board.test/#/job/2' });

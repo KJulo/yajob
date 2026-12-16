@@ -1,7 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-import { canonicalJobUrl } from '../../http/index.js';
+import {
+  canonicalJobUrlKey,
+  CANONICAL_URL_NO_KEY,
+  staleCanonicalUrlConditions,
+} from '../../http/index.js';
 
 import type { Env } from '../../config/env.js';
 
@@ -236,20 +240,50 @@ export class ApplicationsService {
       if (offer) requireText('job offer id', offer.jobOfferId);
       return this.prisma.$transaction(async (tx) => {
         await tx.application.updateMany({ where: { id: '' }, data: { updatedAt: new Date(0) } });
-        const key = canonicalJobUrl(url);
+        await this.repairCanonicalUrlsInTx(tx);
+        const key = canonicalJobUrlKey(url);
         const owner = offer
           ? await tx.application.findFirst({ where: { jobOfferId: offer.jobOfferId } })
           : null;
         if (owner && !FINAL_STATUSES.includes(owner.status))
           throw new DuplicateApplicationError('offer', owner.id, offer?.jobOfferId);
+        const stale =
+          key === null
+            ? null
+            : await tx.application.findFirst({
+                where: {
+                  status: { notIn: FINAL_STATUSES },
+                  OR: staleCanonicalUrlConditions(),
+                },
+                select: { id: true },
+              });
         const candidates = await tx.application.findMany({
-          where: { status: { notIn: FINAL_STATUSES } },
-          select: { id: true, url: true, jobOfferId: true, status: true, createdAt: true },
+          where: {
+            ...(key === null
+              ? { url }
+              : stale === null
+                ? { canonicalUrl: key }
+                : {
+                    OR: [{ canonicalUrl: key }, ...staleCanonicalUrlConditions()],
+                  }),
+            status: { notIn: FINAL_STATUSES },
+          },
+          select: {
+            id: true,
+            url: true,
+            canonicalUrl: true,
+            jobOfferId: true,
+            status: true,
+            createdAt: true,
+          },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         });
-        const sameUrl = candidates.filter((row) =>
-          key === null ? row.url === url : canonicalJobUrl(row.url) === key,
-        );
+        const sameUrl =
+          key === null
+            ? candidates
+            : candidates.filter(
+                (row) => row.canonicalUrl === key || canonicalJobUrlKey(row.url) === key,
+              );
         const unlinked =
           offer && !owner ? sameUrl.find((row) => row.jobOfferId === null) : undefined;
         if (offer && unlinked) {
@@ -293,6 +327,26 @@ export class ApplicationsService {
         };
       }, TRANSACTION_OPTIONS);
     });
+  }
+
+  private async repairCanonicalUrlsInTx(tx: Prisma.TransactionClient): Promise<void> {
+    const rows = await tx.application.findMany({
+      where: {
+        OR: staleCanonicalUrlConditions(),
+      },
+      select: { id: true, url: true, updatedAt: true },
+      // No ORDER BY: without planner statistics an id order makes SQLite scan the primary key.
+      take: 100,
+    });
+    for (const row of rows) {
+      await tx.application.update({
+        where: { id: row.id },
+        data: {
+          canonicalUrl: canonicalJobUrlKey(row.url) ?? CANONICAL_URL_NO_KEY,
+          updatedAt: row.updatedAt,
+        },
+      });
+    }
   }
 
   /** Creates an application with its `created` event, plus a `note` event when `note` is given. */
@@ -487,6 +541,7 @@ export class ApplicationsService {
       application = await tx.application.create({
         data: {
           url,
+          canonicalUrl: canonicalJobUrlKey(url) ?? CANONICAL_URL_NO_KEY,
           jobOfferId,
           title: optionalText(input.title),
           company: optionalText(input.company),

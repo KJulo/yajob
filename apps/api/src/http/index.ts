@@ -27,4 +27,15 @@ export { MAX_RETRY_AFTER_MS } from './retry-after.js';
 export { GETONBRD_SOURCE_POLICY, LINKEDIN_SOURCE_POLICY } from './source-presets.js';
 export { defaultUserAgent } from './user-agent.js';
 
-export { canonicalJobUrl } from './canonical-url.js';
+export {
+  canonicalJobUrl,
+  canonicalJobUrlKey,
+  canonicalUrlVersionBounds,
+  staleCanonicalUrlConditions,
+  CANONICAL_URL_VERSION,
+  CANONICAL_URL_NO_KEY,
+  LISTING_PATH_SEGMENTS,
+  LISTING_IGNORED_QUERY_PARAMETERS,
+  LISTING_NOISE_ANCHORS,
+} from './canonical-url.js';
+export { trimAsciiWhitespace } from './ascii-whitespace.js';

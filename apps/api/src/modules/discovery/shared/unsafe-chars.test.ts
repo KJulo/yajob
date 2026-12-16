@@ -98,6 +98,9 @@ describe('hasControlChars', () => {
 describe('trimAsciiWhitespace', () => {
   it('trims surrounding ASCII space/tab/CR/LF while preserving leading/trailing U+FEFF, U+2028, and U+2029', () => {
     expect(trimAsciiWhitespace(' \t\r\nReact\r\n\t ')).toBe('React');
+    expect(trimAsciiWhitespace('\fReact\f')).toBe('React');
+    expect(hasUnsafeTextChars(trimAsciiWhitespace('\fReact\f'))).toBe(false);
+    expect(hasUnsafeTextChars(trimAsciiWhitespace('React\fDeveloper'))).toBe(true);
     expect(trimAsciiWhitespace(' \ufeffReact ')).toBe('\ufeffReact');
     expect(trimAsciiWhitespace('React\u2028')).toBe('React\u2028');
     expect(trimAsciiWhitespace('\u2029React')).toBe('\u2029React');

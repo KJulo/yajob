@@ -59,6 +59,83 @@ describe('JobOfferStore', () => {
     await database.cleanup();
   });
 
+  it('writes and repairs canonical keys in bounded batches without activity', async () => {
+    const job = fakeJob('getonbrd', {
+      externalId: 'canonical',
+      url: 'https://example.test/jobs/1?utm_x=y',
+    });
+    const inserted = await store.upsert(job, T1);
+    expect(inserted.jobOffer.canonicalUrl).toBe('v1:https://example.test/jobs/1');
+    await database.prisma.jobOffer.update({
+      where: { id: inserted.jobOffer.id },
+      data: { canonicalUrl: 'v0:old', updatedAt: T1 },
+    });
+    await database.prisma.jobOffer.create({
+      data: {
+        id: 'second',
+        source: 'linkedin',
+        externalId: 'second',
+        url: 'https://example.test/jobs/2',
+        title: 'Title',
+        company: 'Company',
+        updatedAt: T1,
+      },
+    });
+    await store.repairCanonicalUrls(undefined, 1);
+    const rows = await database.prisma.jobOffer.findMany({ orderBy: { id: 'asc' } });
+    expect(rows.map((row) => row.canonicalUrl).sort()).toEqual([
+      'v1:https://example.test/jobs/1',
+      'v1:https://example.test/jobs/2',
+    ]);
+    expect(rows.every((row) => row.updatedAt.getTime() === T1.getTime())).toBe(true);
+  });
+
+  it('does not open a write transaction when no URL keys are stale', async () => {
+    await database.prisma.jobOffer.create({
+      data: {
+        id: 'current',
+        source: 'test',
+        externalId: 'current',
+        url: 'mailto:jobs@example.test',
+        canonicalUrl: 'v1:',
+        title: 'Title',
+        company: 'Company',
+      },
+    });
+    const prisma = moduleRef.get(PrismaService);
+    const transaction = vi.spyOn(prisma, '$transaction');
+    await store.repairCanonicalUrls();
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('marks non-HTTP offers once and rejects invalid repair batch sizes', async () => {
+    await database.prisma.jobOffer.create({
+      data: {
+        id: 'legacy',
+        source: 'old',
+        externalId: 'old',
+        url: 'mailto:jobs@example.test',
+        title: 'Title',
+        company: 'Company',
+        updatedAt: T1,
+      },
+    });
+    await database.prisma.$executeRawUnsafe('CREATE TABLE repair_audit (id TEXT NOT NULL)');
+    await database.prisma.$executeRawUnsafe(
+      'CREATE TRIGGER audit_repair AFTER UPDATE OF canonicalUrl ON JobOffer BEGIN INSERT INTO repair_audit VALUES (NEW.id); END',
+    );
+    await store.repairCanonicalUrls();
+    await store.repairCanonicalUrls();
+    expect(
+      await database.prisma.$queryRawUnsafe<{ id: string }[]>('SELECT id FROM repair_audit'),
+    ).toEqual([{ id: 'legacy' }]);
+    expect(
+      await database.prisma.jobOffer.findUniqueOrThrow({ where: { id: 'legacy' } }),
+    ).toMatchObject({ canonicalUrl: 'v1:', updatedAt: T1 });
+    await expect(store.repairCanonicalUrls(undefined, 0)).rejects.toThrow(RangeError);
+    await expect(store.repairCanonicalUrls(undefined, -1)).rejects.toThrow(RangeError);
+  });
+
   it('maps every NormalizedJob column and writes locations and fingerprint on insert', async () => {
     const job = fakeJob('getonbrd', {
       externalId: 'senior-frontend-acme',

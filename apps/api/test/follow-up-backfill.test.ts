@@ -18,6 +18,9 @@ describe('follow-up reminders backfill migration', () => {
   async function createPreBackfillDb(migrationFinishedAt: Date | null) {
     const db = await createTestDatabase({ stopAfter: REMINDERS_MIGRATION });
     databases.push(db);
+    // The current Prisma client selects this later nullable column when seeding the historical fixture.
+    await db.prisma.$executeRawUnsafe('ALTER TABLE "Application" ADD COLUMN "canonicalUrl" TEXT');
+    await db.prisma.$executeRawUnsafe('ALTER TABLE "JobOffer" ADD COLUMN "canonicalUrl" TEXT');
     await db.prisma.$executeRawUnsafe(
       `UPDATE "_prisma_migrations" SET "finished_at" = ? WHERE "migration_name" = ?`,
       migrationFinishedAt === null ? null : migrationFinishedAt.getTime(),
@@ -144,7 +147,10 @@ describe('follow-up reminders backfill migration', () => {
       });
     }
 
-    await applyMigrations(db.prisma, { startAfter: REMINDERS_MIGRATION });
+    await applyMigrations(db.prisma, {
+      startAfter: REMINDERS_MIGRATION,
+      stopAfter: '20261215180000_backfill_follow_up_reminders',
+    });
 
     const expectedBackfill = new Date(preUpdatedAt.getTime() + SEVEN_DAYS_MS);
     for (const status of [
@@ -228,7 +234,10 @@ describe('follow-up reminders backfill migration', () => {
       },
     });
 
-    await applyMigrations(db.prisma, { startAfter: REMINDERS_MIGRATION });
+    await applyMigrations(db.prisma, {
+      startAfter: REMINDERS_MIGRATION,
+      stopAfter: '20261215180000_backfill_follow_up_reminders',
+    });
 
     const row = await db.prisma.application.findUniqueOrThrow({ where: { id: 'missing-row-app' } });
     expect(row.followUpAt).toBeNull();
@@ -248,7 +257,10 @@ describe('follow-up reminders backfill migration', () => {
       },
     });
 
-    await applyMigrations(db.prisma, { startAfter: REMINDERS_MIGRATION });
+    await applyMigrations(db.prisma, {
+      startAfter: REMINDERS_MIGRATION,
+      stopAfter: '20261215180000_backfill_follow_up_reminders',
+    });
 
     const row = await db.prisma.application.findUniqueOrThrow({
       where: { id: 'null-finished-app' },

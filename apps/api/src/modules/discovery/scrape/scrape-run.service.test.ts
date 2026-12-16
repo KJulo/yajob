@@ -148,6 +148,30 @@ describe('ScrapeRunService', () => {
     await moduleRef?.close();
   });
 
+  it('repairs stale canonical URLs before a scrape and tolerates a failed pass', async () => {
+    const service = await boot([fakeProvider({ source: 'one' })]);
+    const store = moduleRef?.get(JobOfferStore);
+    if (store === undefined) throw new Error('Missing store');
+    await prisma.jobOffer.create({
+      data: {
+        id: 'legacy',
+        source: 'old',
+        externalId: 'old',
+        url: 'https://example.test/jobs/1?utm_x=y',
+        title: 'Title',
+        company: 'Company',
+      },
+    });
+    const result = await service.scrape(profileId);
+    expect(result.runs[0]?.status).toBe('succeeded');
+    expect(
+      (await prisma.jobOffer.findUniqueOrThrow({ where: { id: 'legacy' } })).canonicalUrl,
+    ).toBe('v1:https://example.test/jobs/1');
+    const repair = vi.spyOn(store, 'repairCanonicalUrls').mockRejectedValueOnce(new Error('busy'));
+    expect((await service.scrape(profileId)).runs[0]?.status).toBe('succeeded');
+    expect(repair).toHaveBeenCalledTimes(1);
+  });
+
   it('recovers a dead local owner without closing live, remote, or unknown owners', async () => {
     const service = await boot([]);
     const create = (ownerPid: number | null, ownerHostname: string | null) =>

@@ -1,5 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { canonicalJobUrl } from '../../../http/index.js';
+import {
+  canonicalJobUrl,
+  canonicalJobUrlKey,
+  staleCanonicalUrlConditions,
+  trimAsciiWhitespace,
+} from '../../../http/index.js';
 
 import {
   Prisma,
@@ -169,33 +174,75 @@ export class JobOfferQueryService {
   }
 
   async findByUrl(url: string): Promise<JobOfferSnapshot | null> {
-    // eslint-disable-next-line no-control-regex -- Only the specified ASCII whitespace is trimmed.
-    const trimmed = url.replace(/^[\x09\x0a\x0d\x20]+|[\x09\x0a\x0d\x20]+$/g, '');
-    const key = canonicalJobUrl(trimmed);
+    const trimmed = trimAsciiWhitespace(url);
+    const canonical = canonicalJobUrl(trimmed);
+    const key = canonicalJobUrlKey(trimmed);
     let href = trimmed;
-    let prefix: string | undefined;
+    const prefixes: string[] = [];
     try {
       const parsed = new URL(trimmed);
       href = parsed.href;
-      if (key !== null) prefix = `${parsed.origin}${new URL(key).pathname}`;
+      if (canonical !== null) {
+        const rawPath =
+          parsed.pathname.length > 1 && parsed.pathname.endsWith('/')
+            ? parsed.pathname.slice(0, -1)
+            : parsed.pathname;
+        const paths = new Set([rawPath, new URL(canonical).pathname]);
+        const defaultPort = parsed.protocol === 'https:' ? '443' : '80';
+        for (const path of paths) {
+          prefixes.push(`${parsed.origin}${path}`);
+          if (!parsed.port) prefixes.push(`${parsed.origin}:${defaultPort}${path}`);
+        }
+      }
     } catch {
       /* Exact matching remains available. */
     }
-    const rows = await this.prisma.jobOffer.findMany({
-      where: {
-        OR: [
-          { url: { in: [trimmed, href] } },
-          ...(prefix ? [{ url: { startsWith: prefix } }] : []),
-        ],
-      },
-      select: { id: true, url: true, title: true, company: true, source: true, firstSeenAt: true },
-    });
+    const stale =
+      key === null
+        ? null
+        : await this.prisma.jobOffer.findFirst({
+            where: {
+              OR: staleCanonicalUrlConditions(),
+            },
+            select: { id: true },
+          });
+    const select = {
+      id: true,
+      url: true,
+      canonicalUrl: true,
+      title: true,
+      company: true,
+      source: true,
+      firstSeenAt: true,
+    } satisfies Prisma.JobOfferSelect;
+    const where: Prisma.JobOfferWhereInput =
+      key !== null && stale === null
+        ? { canonicalUrl: key }
+        : {
+            OR: [
+              { url: { in: [trimmed, href] } },
+              ...(key === null ? [] : [{ canonicalUrl: key }]),
+              ...(stale === null || prefixes.length === 0
+                ? []
+                : [
+                    {
+                      AND: [
+                        {
+                          OR: staleCanonicalUrlConditions(),
+                        },
+                        { OR: prefixes.map((prefix) => ({ url: { startsWith: prefix } })) },
+                      ],
+                    },
+                  ]),
+            ],
+          };
+    const rows = await this.prisma.jobOffer.findMany({ where, select });
     const match = rows
       .filter(
         (row) =>
           row.url === trimmed ||
           row.url === href ||
-          (key !== null && canonicalJobUrl(row.url) === key),
+          (key !== null && (row.canonicalUrl === key || canonicalJobUrl(row.url) === canonical)),
       )
       .sort(
         (a, b) =>

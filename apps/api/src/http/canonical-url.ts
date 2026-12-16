@@ -1,30 +1,163 @@
-/** Canonical comparison key for job URLs; stored URLs remain unchanged. */
+import { trimAsciiWhitespace } from './ascii-whitespace.js';
+
+/**
+ * Bump when canonicalization changes: old keys cannot match new keys and repair passes recompute them.
+ * The version followed by ':' alone marks a URL with no canonical form; it never matches a lookup key.
+ */
+export const CANONICAL_URL_VERSION = 'v1';
+export const CANONICAL_URL_NO_KEY = `${CANONICAL_URL_VERSION}:`;
+/** Exclusive upper and inclusive lower bounds for keys of the given version. */
+export function canonicalUrlVersionBounds(version = CANONICAL_URL_VERSION): {
+  lower: string;
+  upper: string;
+} {
+  const separator = ':';
+  return {
+    lower: `${version}${separator}`,
+    upper: `${version}${String.fromCharCode(separator.charCodeAt(0) + 1)}`,
+  };
+}
+
+/** Indexed ranges selecting null keys and keys outside the current version. */
+export function staleCanonicalUrlConditions() {
+  const { lower, upper } = canonicalUrlVersionBounds();
+  return [
+    { canonicalUrl: null },
+    { canonicalUrl: { lt: lower } },
+    { canonicalUrl: { gte: upper } },
+  ];
+}
+export const LISTING_PATH_SEGMENTS = [
+  'careers',
+  'career',
+  'jobs',
+  'job',
+  'empleos',
+  'empleo',
+  'trabajos',
+  'trabajo',
+  'vacantes',
+  'vacancies',
+  'openings',
+  'positions',
+  'join-us',
+  'join',
+  'work-with-us',
+  'trabaja-con-nosotros',
+] as const;
+
+/** Query parameters retained in the key but ignored when deciding whether a listing anchor identifies a job. */
+export const LISTING_IGNORED_QUERY_PARAMETERS = [
+  'lang',
+  'locale',
+  'hl',
+  'ref',
+  'source',
+  'gh_src',
+] as const;
+/** Generic navigation anchors that do not identify a job. */
+export const LISTING_NOISE_ANCHORS = [
+  '',
+  'apply',
+  'top',
+  'main',
+  'main-content',
+  'content',
+  'contenido',
+  'inicio',
+  'header',
+  'footer',
+  'nav',
+  'skip',
+  'about',
+  'contact',
+  'contacto',
+  'pricing',
+  'team',
+  'equipo',
+  'blog',
+  'nosotros',
+  'jobs',
+  'careers',
+  'open-positions',
+  'open-roles',
+  'positions',
+  'openings',
+  'benefits',
+  'beneficios',
+  'features',
+  'vacantes',
+  'empleos',
+] as const;
+
+function decodedLowercase(value: string): string {
+  try {
+    return decodeURIComponent(value).toLowerCase();
+  } catch {
+    return value.toLowerCase();
+  }
+}
+
+function normalizeEscapes(value: string): string {
+  return value.replace(/%[0-9a-f]{2}/gi, (escape) => {
+    const character = String.fromCharCode(parseInt(escape.slice(1), 16));
+    return /^[A-Za-z0-9._~-]$/.test(character) ? character : escape.toUpperCase();
+  });
+}
+
+/**
+ * Canonical comparison URL; stored URLs remain unchanged. Listing anchors identify a job only
+ * when no identifying query parameters remain and the fragment is not a navigation anchor.
+ * Any non-ignored query parameter drops the anchor, so different jobs on that listing share a key
+ * and a second application can be reported as a duplicate.
+ */
 export function canonicalJobUrl(text: string): string | null {
-  // eslint-disable-next-line no-control-regex -- Only the specified ASCII whitespace is trimmed.
-  const value = text.replace(/^[\x09\x0a\x0d\x20]+|[\x09\x0a\x0d\x20]+$/g, '');
   let url: URL;
   try {
-    url = new URL(value);
+    url = new URL(trimAsciiWhitespace(text));
   } catch {
     return null;
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-  if (!url.hash.startsWith('#/') && !url.hash.startsWith('#!')) url.hash = '';
+  url.username = '';
+  url.password = '';
   const segments = url.search
     .slice(1)
     .split('&')
     .filter((segment) => {
       const name = segment.split('=', 1)[0] ?? '';
-      let decoded = name;
-      try {
-        decoded = decodeURIComponent(name);
-      } catch {
-        /* Keep the raw name. */
-      }
-      return !decoded.toLowerCase().startsWith('utm_');
+      return !decodedLowercase(name).startsWith('utm_');
     });
-  url.search = segments.join('&');
+  url.search = normalizeEscapes(segments.join('&'));
+  url.pathname = normalizeEscapes(url.pathname);
   if (url.pathname.length > 1 && url.pathname.endsWith('/'))
     url.pathname = url.pathname.slice(0, -1);
+  const fragment = normalizeEscapes(url.hash.slice(1).split(':~:', 1)[0] ?? '');
+  if (fragment.startsWith('/') || fragment.startsWith('!')) {
+    url.hash = fragment;
+  } else {
+    const last = url.pathname.split('/').filter(Boolean).at(-1) ?? '';
+    let decoded = last;
+    try {
+      decoded = decodeURIComponent(last);
+    } catch {
+      /* Keep the raw segment. */
+    }
+    const listing =
+      url.pathname === '/' ||
+      (LISTING_PATH_SEGMENTS as readonly string[]).includes(decoded.toLowerCase());
+    const hasIdentifyingQuery = segments.some((segment) => {
+      if (!segment) return false;
+      const name = decodedLowercase(segment.split('=', 1)[0] ?? '');
+      return !(LISTING_IGNORED_QUERY_PARAMETERS as readonly string[]).includes(name);
+    });
+    const noise = (LISTING_NOISE_ANCHORS as readonly string[]).includes(decodedLowercase(fragment));
+    url.hash = fragment && !hasIdentifyingQuery && listing && !noise ? fragment : '';
+  }
   return url.href;
+}
+
+export function canonicalJobUrlKey(text: string): string | null {
+  const canonical = canonicalJobUrl(text);
+  return canonical === null ? null : `${CANONICAL_URL_VERSION}:${canonical}`;
 }
