@@ -1,5 +1,6 @@
 import { jobsContract } from './jobs.js';
 import { healthContract } from './health.js';
+import { applicationsContract } from './applications.js';
 
 /**
  * Base path of the versioned REST API. Contract paths are relative to it: the API serves
@@ -11,6 +12,7 @@ export const API_BASE_PATH = '/api/v1';
 export const contract = {
   health: healthContract,
   jobs: jobsContract,
+  applications: applicationsContract,
 };
 
 export type Contract = typeof contract;
@@ -18,3 +20,4 @@ export type Contract = typeof contract;
 export * from './health.js';
 
 export * from './jobs.js';
+export * from './applications.js';

@@ -28,6 +28,7 @@ describe('validateEnv', () => {
     expect(validateEnv({})).toEqual({
       NODE_ENV: 'development',
       HOST: '127.0.0.1',
+      ALLOWED_HOSTS: [],
       PORT: 3001,
       LOG_LEVEL: 'info',
       DATABASE_URL: 'file:./data/yajob.db',
@@ -54,6 +55,7 @@ describe('validateEnv', () => {
     ).toEqual({
       NODE_ENV: 'production',
       HOST: '0.0.0.0',
+      ALLOWED_HOSTS: [],
       PORT: 8080,
       LOG_LEVEL: 'debug',
       DATABASE_URL: 'file:/var/lib/yajob/yajob.db',
@@ -67,6 +69,16 @@ describe('validateEnv', () => {
 
   it.each(['::1', 'localhost', 'yajob.internal'])('accepts %s as HOST', (host) => {
     expect(validateEnv({ HOST: host }).HOST).toBe(host);
+  });
+
+  it('parses and validates additional allowed hosts', () => {
+    expect(validateEnv({ ALLOWED_HOSTS: ' api.local, ::1, 192.168.1.2 ' }).ALLOWED_HOSTS).toEqual([
+      'api.local',
+      '::1',
+      '192.168.1.2',
+    ]);
+    for (const value of ['api.local:3001', 'https://api.local', '*', '0.0.0.0', '::'])
+      expect(() => validateEnv({ ALLOWED_HOSTS: value })).toThrow();
   });
 
   it.each([
