@@ -948,6 +948,31 @@ describe('yajob scrape', () => {
       (await db.prisma.application.findUniqueOrThrow({ where: { id: app.id } })).jobOfferId,
     ).toBeNull();
   });
+  it('exits 130 when an interrupt arrives with unlinked applications and no candidate is linked', async () => {
+    await profile();
+    const app = await db.prisma.application.create({
+      data: { url: 'https://example.test/unmatched' },
+    });
+    let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
+    vi.spyOn(ScrapeSignals.prototype, 'listen').mockImplementation((handler) => {
+      interrupt = handler;
+      return () => undefined;
+    });
+    vi.spyOn(FakeJobProvider.prototype, 'search').mockImplementation(async function* () {
+      await Promise.resolve();
+      yield alpha;
+      interrupt?.('SIGINT');
+      return { complete: true };
+    });
+    const linking = vi.spyOn(ApplicationsService.prototype, 'linkByUrl');
+    const result = await cli('scrape', '--source', 'fake-alpha');
+    expect(result.exitCode).toBe(130);
+    expect(result.stderr).toContain('Interrupted:');
+    expect(linking).not.toHaveBeenCalled();
+    expect(
+      (await db.prisma.application.findUniqueOrThrow({ where: { id: app.id } })).jobOfferId,
+    ).toBeNull();
+  });
   it('removes the handler and attempts cleanup on a second interrupt', async () => {
     await profile();
     let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
