@@ -44,12 +44,21 @@ export function mapRestError(error: unknown, setRetryAfter: () => void): never {
   )
     throw new ORPCError('BAD_REQUEST');
   if (error instanceof JobProviderError) throw new ORPCError('BAD_GATEWAY');
-  if (error instanceof ApplicationNotFoundError || error instanceof JobOfferNotFoundError)
-    throw new ORPCError('NOT_FOUND');
+  if (error instanceof ApplicationNotFoundError)
+    throw new ORPCError('NOT_FOUND', { data: { resource: 'application' } });
+  if (error instanceof JobOfferNotFoundError)
+    throw new ORPCError('NOT_FOUND', { data: { resource: 'job' } });
+  if (error instanceof DuplicateApplicationError)
+    throw new ORPCError('CONFLICT', {
+      data: {
+        reason: error.reason,
+        applicationId: error.applicationId,
+        ...(error.jobOfferId && { jobOfferId: error.jobOfferId }),
+      },
+    });
+  if (error instanceof InvalidStatusTransitionError) throw new ORPCError('UNPROCESSABLE_CONTENT');
   if (
-    error instanceof DuplicateApplicationError ||
     error instanceof ApplicationJobOfferConflictError ||
-    error instanceof InvalidStatusTransitionError ||
     error instanceof FollowUpOnFinalApplicationError
   )
     throw new ORPCError('CONFLICT');

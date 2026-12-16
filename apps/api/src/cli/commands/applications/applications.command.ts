@@ -11,6 +11,7 @@ import {
   JobOfferNotFoundError,
 } from '../../../modules/applications/index.js';
 import { JobOfferQueryService, trimAsciiWhitespace } from '../../../modules/discovery/index.js';
+import { applyForJob, ApplyOfferNotFoundError } from '../../../use-cases/apply.js';
 import { CliError } from '../../cli-error.js';
 import { CliOutput } from '../../cli-output.js';
 import { formatLocalDate } from '../../format-local-date.js';
@@ -76,53 +77,21 @@ export class ApplyCommand extends CommandRunner {
     if (status !== 'saved' && status !== 'applied')
       throw new CliError('Initial status must be saved or applied.');
     const note = options.note === undefined ? undefined : parseNote(options.note);
-    let offer: { id: string; url: string; title: string; company: string; source: string } | null;
-    let url: string;
-    let urlOffers:
-      { id: string; url: string; title: string; company: string; source: string }[] | undefined;
     if (value.includes('://')) {
       rejectUnsafeTextChars(value, 'The URL');
       try {
         const parsed = new URL(value);
         if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
           throw new Error('Invalid protocol');
-        url = parsed.href;
       } catch {
         throw new CliError('Invalid URL. Expected an HTTP or HTTPS URL.');
       }
-      urlOffers = await this.offers.findAllByUrl(value);
-      offer = urlOffers[0] ?? null;
-      if (offer) url = offer.url;
-    } else {
-      offer = await this.offers.findById(value);
-      if (!offer)
-        throw new CliError(
-          `${missingOffer(value).message} To apply to a URL, include http:// or https://.`,
-        );
-      url = offer.url;
     }
     try {
-      const result = await this.applications.apply({
-        url,
+      const { result, offer } = await applyForJob(this.applications, this.offers, {
+        ...(value.includes('://') ? { url: value } : { jobId: value }),
         status,
         ...(note !== undefined && { note }),
-        ...(urlOffers
-          ? {
-              offers: urlOffers.map((item) => ({
-                jobOfferId: item.id,
-                title: item.title,
-                company: item.company,
-                source: item.source,
-              })),
-            }
-          : offer && {
-              offer: {
-                jobOfferId: offer.id,
-                title: offer.title,
-                company: offer.company,
-                source: offer.source,
-              },
-            }),
       });
       const { application } = result;
       const id = escapeTerminalText(application.id);
@@ -167,6 +136,10 @@ export class ApplyCommand extends CommandRunner {
           `Job offer "${escapeTerminalText(error.jobOfferId)}" already has an application.`,
         );
       }
+      if (error instanceof ApplyOfferNotFoundError)
+        throw new CliError(
+          `${missingOffer(error.jobOfferId).message} To apply to a URL, include http:// or https://.`,
+        );
       if (error instanceof JobOfferNotFoundError) throw missingOffer(error.jobOfferId);
       throw error;
     }

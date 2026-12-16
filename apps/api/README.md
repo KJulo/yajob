@@ -373,6 +373,8 @@ The default test suite skips this check. It stops after the first page and does 
 
 ## REST API
 
+Setting `HOST` to a non-loopback address exposes the write endpoints without authentication. YAJ-35 adds authentication.
+
 The API listens on `127.0.0.1` by default (`HOST` overrides it) and serves endpoints under `/api/v1`. `GET /jobs` accepts repeatable `source`, `keyword`, and `workMode` parameters, plus `since` (ISO 8601), `new`, `includeAll`, `profile`, `limit` (1–200, default 50), and `cursor`. Keywords match any term, ignoring case and accents. `GET /jobs/{id}` returns the full description and company URL.
 
 List responses include the filter's `total` and a `nextCursor`; pass that value as `cursor` to fetch the next page until it is null. Results are ordered by first seen time descending, then ID ascending. The generated OpenAPI document is available at `/api/v1/openapi.json`.
