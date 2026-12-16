@@ -194,6 +194,7 @@ export class ScrapeCommand extends CommandRunner {
         },
       }));
     } catch (error) {
+      removeListener();
       if (error instanceof InvalidSearchProfileError)
         throw formatInvalidProfileError(error, profile);
       if (
@@ -202,62 +203,72 @@ export class ScrapeCommand extends CommandRunner {
       )
         throw new CliError(error.message);
       throw error;
+    }
+    try {
+      const keys = ['found', 'matched', 'inserted', 'updated', 'duplicates', 'errors'] as const;
+      const rows = runs.map((run) => [
+        run.source,
+        run.status,
+        ...keys.map((key) => String(run[key])),
+      ]);
+      const totals = keys.map((key) => String(runs.reduce((sum, run) => sum + run[key], 0)));
+      for (const line of formatTable([
+        ['SOURCE', 'STATUS', 'FOUND', 'MATCHED', 'NEW', 'UPDATED', 'DUPLICATES', 'ERRORS'],
+        ...rows,
+        ['TOTAL', '', ...totals],
+      ]))
+        this.output.line(line);
+      for (const run of runs) {
+        if (run.errorMessage !== null) this.output.warn(`${run.source}: ${run.errorMessage}`);
+        if (run.note !== null) {
+          const hint = options.details === false ? ' Run without --no-details to recheck.' : '';
+          this.output.warn(`${run.source}: ${run.note}${hint}`);
+        }
+      }
+      const interrupted =
+        controller.signal.aborted &&
+        (runs.length < sources.length ||
+          runs.some((run) => !run.outcome.complete && run.outcome.reason === 'aborted'));
+      const isAborted = () => controller.signal.aborted;
+      const abortedBeforeLink = isAborted();
+      if (!abortedBeforeLink) {
+        try {
+          const applications = await this.applications.unlinkedUrlKeys();
+          const offers = await this.offers.findByCanonicalUrls(
+            applications.map((row) => row.canonicalUrl),
+          );
+          const candidates = applications.flatMap((row) => {
+            const offer = offers.get(row.canonicalUrl);
+            return offer ? [{ applicationId: row.id, offer }] : [];
+          });
+          for (const candidate of candidates) {
+            if (isAborted()) break;
+            const [result] = await this.applications.linkByUrl([candidate]);
+            if (result?.outcome === 'linked') {
+              const { applicationId, offer } = result;
+              this.output.line(
+                `Linked application ${escapeTerminalText(applicationId)} to job offer ${escapeTerminalText(offer.id)}: ${escapeTerminalText(offer.title)} at ${escapeTerminalText(offer.company)}`,
+              );
+            }
+          }
+        } catch (error) {
+          if (error instanceof DatabaseBusyError)
+            this.output.warn(
+              'Linking applications skipped: the database is busy; the next scrape will retry.',
+            );
+          else
+            this.output.warn(
+              `Linking applications failed: ${escapeTerminalText(error instanceof Error ? error.message : String(error))}`,
+            );
+        }
+      }
+      if (interrupted || (controller.signal.aborted && !abortedBeforeLink))
+        throw new CliError('Interrupted: scrape cancelled.', interruptCode);
+      if (runs.length === 0 || runs.some((run) => run.status === 'failed'))
+        throw new CliError(runs.length === 0 ? 'No sources ran.' : 'One or more sources failed.');
     } finally {
       removeListener();
     }
-    const keys = ['found', 'matched', 'inserted', 'updated', 'duplicates', 'errors'] as const;
-    const rows = runs.map((run) => [
-      run.source,
-      run.status,
-      ...keys.map((key) => String(run[key])),
-    ]);
-    const totals = keys.map((key) => String(runs.reduce((sum, run) => sum + run[key], 0)));
-    for (const line of formatTable([
-      ['SOURCE', 'STATUS', 'FOUND', 'MATCHED', 'NEW', 'UPDATED', 'DUPLICATES', 'ERRORS'],
-      ...rows,
-      ['TOTAL', '', ...totals],
-    ]))
-      this.output.line(line);
-    for (const run of runs) {
-      if (run.errorMessage !== null) this.output.warn(`${run.source}: ${run.errorMessage}`);
-      if (run.note !== null) {
-        const hint = options.details === false ? ' Run without --no-details to recheck.' : '';
-        this.output.warn(`${run.source}: ${run.note}${hint}`);
-      }
-    }
-    const interrupted =
-      controller.signal.aborted &&
-      (runs.length < sources.length ||
-        runs.some((run) => !run.outcome.complete && run.outcome.reason === 'aborted'));
-    if (!controller.signal.aborted) {
-      try {
-        const applications = await this.applications.unlinkedUrlKeys();
-        const offers = await this.offers.findByCanonicalUrls(
-          applications.map((row) => row.canonicalUrl),
-        );
-        const candidates = applications.flatMap((row) => {
-          const offer = offers.get(row.canonicalUrl);
-          return offer ? [{ applicationId: row.id, offer }] : [];
-        });
-        for (const candidate of candidates) {
-          const [result] = await this.applications.linkByUrl([candidate]);
-          if (result?.outcome === 'linked') {
-            const { applicationId, offer } = result;
-            this.output.line(
-              `Linked application ${escapeTerminalText(applicationId)} to job offer ${escapeTerminalText(offer.id)}: ${escapeTerminalText(offer.title)} at ${escapeTerminalText(offer.company)}`,
-            );
-          }
-        }
-      } catch (error) {
-        if (!(error instanceof DatabaseBusyError)) throw error;
-        this.output.warn(
-          'Linking applications skipped: the database is busy; the next scrape will retry.',
-        );
-      }
-    }
-    if (interrupted) throw new CliError('Interrupted: scrape cancelled.', interruptCode);
-    if (runs.length === 0 || runs.some((run) => run.status === 'failed'))
-      throw new CliError(runs.length === 0 ? 'No sources ran.' : 'One or more sources failed.');
   }
   @Option({ flags: '--source <sources>', description: 'Comma-separated sources (repeatable)' })
   source(value: string, previous?: string[]): string[] {

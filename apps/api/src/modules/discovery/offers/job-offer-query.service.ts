@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import {
   canonicalJobUrl,
   canonicalJobUrlKey,
+  CANONICAL_URL_NO_KEY,
+  CANONICAL_URL_VERSION,
   staleCanonicalUrlConditions,
   trimAsciiWhitespace,
 } from '../../../http/index.js';
@@ -263,14 +265,60 @@ export class JobOfferQueryService {
       : null;
   }
 
-  /** Reuse findByUrl's stale-key fallback and winner selection for each versioned key. */
+  /** Batch indexed keys and include stale rows in the first query for in-memory fallback. */
   async findByCanonicalUrls(keys: readonly string[]): Promise<Map<string, JobOfferSnapshot>> {
     try {
+      const wanted = [...new Set(keys)].filter(
+        (key) => key.startsWith(`${CANONICAL_URL_VERSION}:`) && key !== CANONICAL_URL_NO_KEY,
+      );
       const result = new Map<string, JobOfferSnapshot>();
-      for (const key of new Set(keys)) {
-        if (!key.startsWith(`${CANONICAL_URL_VERSION}:`)) continue;
-        const offer = await this.findByUrl(key.slice(CANONICAL_URL_VERSION.length + 1));
-        if (offer) result.set(key, offer);
+      const winners = new Map<string, { firstSeenAt: Date; id: string }>();
+      for (let offset = 0; offset < wanted.length; offset += 500) {
+        const chunk = wanted.slice(offset, offset + 500);
+        const rows = await this.prisma.jobOffer.findMany({
+          where: {
+            OR: [
+              { canonicalUrl: { in: chunk } },
+              ...(offset === 0
+                ? [
+                    { canonicalUrl: null },
+                    { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
+                  ]
+                : []),
+            ],
+          },
+          select: {
+            id: true,
+            url: true,
+            canonicalUrl: true,
+            title: true,
+            company: true,
+            source: true,
+            firstSeenAt: true,
+          },
+        });
+        for (const row of rows) {
+          const key = row.canonicalUrl?.startsWith(`${CANONICAL_URL_VERSION}:`)
+            ? row.canonicalUrl
+            : canonicalJobUrlKey(row.url);
+          if (!key || !wanted.includes(key)) continue;
+          const previous = winners.get(key);
+          if (
+            previous &&
+            (previous.firstSeenAt < row.firstSeenAt ||
+              (previous.firstSeenAt.getTime() === row.firstSeenAt.getTime() &&
+                previous.id < row.id))
+          )
+            continue;
+          winners.set(key, row);
+          result.set(key, {
+            id: row.id,
+            url: row.url,
+            title: row.title,
+            company: row.company,
+            source: row.source,
+          });
+        }
       }
       return result;
     } catch (error) {

@@ -349,26 +349,21 @@ export class ApplicationsService {
     }
   }
 
-  /** Repairs stale keys without recording activity, then reads candidates in deduplication order. */
+  /** Compute stale keys in memory, including rows beyond the bounded repair batch, without activity. */
   async unlinkedUrlKeys(): Promise<{ id: string; canonicalUrl: string }[]> {
-    return this.busyAware(() =>
-      this.prisma.$transaction(async (tx) => {
-        await tx.application.updateMany({ where: { id: '' }, data: { updatedAt: new Date(0) } });
-        await this.repairCanonicalUrlsInTx(tx);
-        const rows = await tx.application.findMany({
-          where: {
-            jobOfferId: null,
-            status: { notIn: FINAL_STATUSES },
-            canonicalUrl: { not: null },
-          },
-          select: { id: true, canonicalUrl: true },
-          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-        });
-        return rows.flatMap((row) =>
-          row.canonicalUrl === null ? [] : [{ id: row.id, canonicalUrl: row.canonicalUrl }],
-        );
-      }, TRANSACTION_OPTIONS),
-    );
+    return this.busyAware(async () => {
+      const rows = await this.prisma.application.findMany({
+        where: { jobOfferId: null, status: { notIn: FINAL_STATUSES } },
+        select: { id: true, url: true, canonicalUrl: true },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      });
+      return rows.flatMap((row) => {
+        const key = row.canonicalUrl?.startsWith(`${CANONICAL_URL_VERSION}:`)
+          ? row.canonicalUrl
+          : canonicalJobUrlKey(row.url);
+        return key && key !== CANONICAL_URL_NO_KEY ? [{ id: row.id, canonicalUrl: key }] : [];
+      });
+    });
   }
 
   /** Each candidate is checked and linked under its own write lock. */
@@ -380,10 +375,19 @@ export class ApplicationsService {
   ) {
     return this.busyAware(async () => {
       const results: ((typeof candidates)[number] & {
-        outcome: 'linked' | 'application-changed' | 'offer-taken';
+        outcome: 'linked' | 'application-changed' | 'offer-taken' | 'offer-missing';
       })[] = [];
       for (const candidate of candidates) {
         try {
+          if (
+            await this.prisma.application.findFirst({
+              where: { jobOfferId: candidate.offer.id },
+              select: { id: true },
+            })
+          ) {
+            results.push({ ...candidate, outcome: 'offer-taken' });
+            continue;
+          }
           const success = await this.prisma.$transaction(async (tx) => {
             await tx.application.updateMany({
               where: { id: '' },
@@ -398,7 +402,9 @@ export class ApplicationsService {
               FINAL_STATUSES.includes(current.status) ||
               current.jobOfferId !== null ||
               key === null ||
-              current.canonicalUrl !== key
+              (current.canonicalUrl?.startsWith(`${CANONICAL_URL_VERSION}:`)
+                ? current.canonicalUrl
+                : canonicalJobUrlKey(current.url)) !== key
             )
               return 'application-changed' as const;
             if (await tx.application.findFirst({ where: { jobOfferId: candidate.offer.id } }))
@@ -414,6 +420,14 @@ export class ApplicationsService {
           }, TRANSACTION_OPTIONS);
           results.push({ ...candidate, outcome: success });
         } catch (error) {
+          if (error instanceof JobOfferNotFoundError || error instanceof ApplicationNotFoundError) {
+            results.push({
+              ...candidate,
+              outcome:
+                error instanceof JobOfferNotFoundError ? 'offer-missing' : 'application-changed',
+            });
+            continue;
+          }
           if (
             (error instanceof ApplicationJobOfferConflictError && error.reason === 'offer-taken') ||
             (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')

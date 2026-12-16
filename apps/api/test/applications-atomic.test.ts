@@ -102,7 +102,7 @@ describe('atomic apply across SQLite connections', () => {
       expect(message).not.toHaveProperty('error');
       expect(
         await service.linkByUrl(candidates.map((row) => ({ applicationId: row.id, offer }))),
-      ).toMatchObject([{ outcome: 'application-changed' }]);
+      ).toMatchObject([{ outcome: mode === 'apply' ? 'offer-taken' : 'application-changed' }]);
       const row = await db.prisma.application.findUniqueOrThrow({ where: { id: app.id } });
       expect(row.jobOfferId).toBe(mode === 'apply' ? offer.id : null);
       expect(await db.prisma.application.count()).toBe(1);

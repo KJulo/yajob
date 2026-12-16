@@ -71,6 +71,17 @@ describe('JobOfferQueryService', () => {
     });
   }
 
+  it('looks up multiple indexed keys in a single query', async () => {
+    const one = 'https://example.com/jobs/one';
+    const two = 'https://example.com/jobs/two';
+    await seedOffer({ id: 'one', url: one, canonicalUrl: `v1:${one}` });
+    await seedOffer({ id: 'two', url: two, canonicalUrl: `v1:${two}` });
+    const find = vi.spyOn(moduleRef.get(PrismaService).jobOffer, 'findMany');
+    const result = await service.findByCanonicalUrls([`v1:${one}`, `v1:${two}`]);
+    expect(result.size).toBe(2);
+    expect(find).toHaveBeenCalledOnce();
+  });
+
   it('chooses the same oldest offer by canonical key, including stale rows and ties', async () => {
     const url = 'https://example.com/jobs/shared';
     await seedOffer({ id: 'z', url, canonicalUrl: `v1:${url}`, firstSeenAt: T2 });

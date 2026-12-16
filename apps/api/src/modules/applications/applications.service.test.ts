@@ -55,6 +55,50 @@ describe('ApplicationsService', () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 
+  it('skips a deleted offer and continues with other candidates', async () => {
+    const missing = await seedOffer('gone');
+    const present = await seedOffer('present');
+    const first = await applications.create({ url: missing.url });
+    const second = await applications.create({ url: present.url });
+    await db.prisma.jobOffer.delete({ where: { id: missing.id } });
+    const results = await applications.linkByUrl([
+      { applicationId: first.id, offer: missing },
+      { applicationId: second.id, offer: present },
+    ]);
+    expect(results.map((result) => result.outcome)).toEqual(['offer-missing', 'linked']);
+  });
+
+  it('skips an application that disappears after the initial read', async () => {
+    const offer = await seedOffer('vanished');
+    const app = await applications.create({ url: offer.url });
+    const transaction = vi
+      .spyOn(db.prisma, '$transaction')
+      .mockRejectedValueOnce(new ApplicationNotFoundError(app.id));
+    const results = await applications.linkByUrl([{ applicationId: app.id, offer }]);
+    expect(results[0]?.outcome).toBe('application-changed');
+    transaction.mockRestore();
+  });
+
+  it('finds stale application keys beyond the bounded repair batch', async () => {
+    const offer = await seedOffer('late-stale');
+    await db.prisma.application.createMany({
+      data: Array.from({ length: 110 }, (_, index) => ({
+        id: `old-${String(index)}`,
+        url: `https://example.com/${String(index)}`,
+        canonicalUrl: null,
+      })),
+    });
+    const app = await applications.create({ url: offer.url });
+    await db.prisma.application.update({ where: { id: app.id }, data: { canonicalUrl: null } });
+    expect(await applications.unlinkedUrlKeys()).toContainEqual({
+      id: app.id,
+      canonicalUrl: `v1:${offer.url}`,
+    });
+    expect(await applications.linkByUrl([{ applicationId: app.id, offer }])).toMatchObject([
+      { outcome: 'linked' },
+    ]);
+  });
+
   it('automatically links the oldest eligible application, repairs stale keys, and preserves reminders', async () => {
     const offer = await seedOffer('later');
     const first = await applications.create({ url: offer.url, title: 'Custom' });
@@ -115,7 +159,7 @@ describe('ApplicationsService', () => {
         { applicationId: final.id, offer },
         { applicationId: linked.id, offer },
       ]),
-    ).toMatchObject([{ outcome: 'application-changed' }, { outcome: 'application-changed' }]);
+    ).toMatchObject([{ outcome: 'offer-taken' }, { outcome: 'offer-taken' }]);
     expect(await applications.get(final.id)).toEqual(before);
     expect((await applications.get(linked.id)).updatedAt).toEqual(linked.updatedAt);
   });

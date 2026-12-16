@@ -87,6 +87,65 @@ describe('yajob scrape', () => {
     expect(result.stderr).toContain('Linking applications skipped: the database is busy');
   });
 
+  it.each(['fake-alpha', 'fake-down'])(
+    'warns on unexpected linking errors while preserving %s outcome',
+    async (source) => {
+      await profile();
+      vi.spyOn(ApplicationsService.prototype, 'unlinkedUrlKeys').mockRejectedValue(
+        new Error('broken\nlookup'),
+      );
+      const result = await cli('scrape', '--source', source);
+      expect(result.exitCode).toBe(source === 'fake-alpha' ? 0 : 1);
+      expect(result.stderr).toContain('Linking applications failed: broken\\u000alookup');
+    },
+  );
+
+  it('stops between links on interrupt while retaining a committed link', async () => {
+    await profile();
+    for (const id of ['first', 'second']) {
+      const url = `https://example.test/${id}`;
+      await db.prisma.jobOffer.create({
+        data: {
+          id,
+          url,
+          canonicalUrl: `v1:${url}`,
+          source: 'board',
+          externalId: id,
+          title: id,
+          company: 'Co',
+        },
+      });
+      await db.prisma.application.create({
+        data: { id, url, canonicalUrl: `v1:${url}`, createdAt: new Date(id === 'first' ? 0 : 1) },
+      });
+    }
+    let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
+    vi.spyOn(ScrapeSignals.prototype, 'listen').mockImplementation((handler) => {
+      interrupt = handler;
+      return () => undefined;
+    });
+    // Preserve the original method so the spy can commit a real link.
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const original = ApplicationsService.prototype.linkByUrl;
+    const linking = vi
+      .spyOn(ApplicationsService.prototype, 'linkByUrl')
+      .mockImplementation(async function (this: ApplicationsService, candidates) {
+        const result = await original.call(this, candidates);
+        interrupt?.('SIGINT');
+        return result;
+      });
+    const result = await cli('scrape', '--source', 'fake-down');
+    expect(result.exitCode).toBe(130);
+    expect(result.stderr).toContain('Interrupted:');
+    expect(linking).toHaveBeenCalledOnce();
+    expect(
+      (await db.prisma.application.findUniqueOrThrow({ where: { id: 'first' } })).jobOfferId,
+    ).toBe('first');
+    expect(
+      (await db.prisma.application.findUniqueOrThrow({ where: { id: 'second' } })).jobOfferId,
+    ).toBeNull();
+  });
+
   it('scrapes two sources with details and reports cross-source duplicates', async () => {
     await profile();
     const detail = vi.spyOn(FakeJobProvider.prototype, 'fetchDetail');
