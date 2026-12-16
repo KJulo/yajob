@@ -28,9 +28,6 @@ import {
   rejectUnsafeTextChars,
 } from '../../profile-helpers.js';
 
-/** Consecutive per-application failures that stop the link pass (e.g. a read-only database). */
-const MAX_CONSECUTIVE_LINK_FAILURES = 3;
-
 interface Options {
   source?: string[];
   profile?: string;
@@ -262,32 +259,39 @@ export class ScrapeCommand extends CommandRunner {
         return matches?.length ? [{ applicationId: row.id, offers: matches }] : [];
       });
       remaining = candidates.length;
-      let failures = 0;
-      for (const candidate of candidates) {
-        if (isAborted()) return true;
-        const [result] = await this.applications.linkByUrl([candidate]);
-        if (result?.outcome === 'error' && result.error instanceof DatabaseBusyError)
-          throw result.error;
-        remaining -= 1;
-        if (result?.outcome === 'error') {
-          this.output.warn(
-            `Linking application ${escapeTerminalText(candidate.applicationId)} failed: ${escapeTerminalText(result.error instanceof Error ? result.error.message : String(result.error))}`,
-          );
-          failures += 1;
-          if (failures >= MAX_CONSECUTIVE_LINK_FAILURES) {
-            this.output.warn(
-              `Linking applications stopped after ${String(MAX_CONSECUTIVE_LINK_FAILURES)} consecutive failures.`,
+      // Repeated messages (a read-only database, a full disk) are printed once and summarized.
+      const repeats = new Map<string, number>();
+      try {
+        for (const candidate of candidates) {
+          if (isAborted()) return true;
+          // An attempted candidate counts as done, whatever its outcome.
+          remaining -= 1;
+          const [result] = await this.applications.linkByUrl([candidate]);
+          if (result?.outcome === 'error') {
+            if (result.error instanceof DatabaseBusyError) throw result.error;
+            const message = escapeTerminalText(
+              result.error instanceof Error ? result.error.message : String(result.error),
             );
-            return isAborted() && remaining > 0;
+            const seen = repeats.get(message);
+            if (seen === undefined) {
+              repeats.set(message, 0);
+              this.output.warn(
+                `Linking application ${escapeTerminalText(candidate.applicationId)} failed: ${message}`,
+              );
+            } else repeats.set(message, seen + 1);
+          } else if (result?.outcome === 'linked' && result.offer) {
+            const { applicationId, offer } = result;
+            this.output.line(
+              `Linked application ${escapeTerminalText(applicationId)} to job offer ${escapeTerminalText(offer.id)}: ${escapeTerminalText(offer.title)} at ${escapeTerminalText(offer.company)}`,
+            );
           }
-          continue;
         }
-        failures = 0;
-        if (result?.outcome === 'linked' && result.offer) {
-          const { applicationId, offer } = result;
-          this.output.line(
-            `Linked application ${escapeTerminalText(applicationId)} to job offer ${escapeTerminalText(offer.id)}: ${escapeTerminalText(offer.title)} at ${escapeTerminalText(offer.company)}`,
-          );
+      } finally {
+        for (const [message, count] of repeats) {
+          if (count > 0)
+            this.output.warn(
+              `Linking applications: ${String(count)} more ${count === 1 ? 'failure' : 'failures'} with the same error: ${message}`,
+            );
         }
       }
     } catch (error) {

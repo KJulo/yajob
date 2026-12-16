@@ -282,46 +282,78 @@ describe('yajob scrape', () => {
     }
   }
 
-  it('keeps the interrupt when a busy candidate ends the pass after an abort', async () => {
-    await profile();
-    await seedCandidates(['first', 'second']);
-    let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
-    vi.spyOn(ScrapeSignals.prototype, 'listen').mockImplementation((handler) => {
-      interrupt = handler;
-      return () => undefined;
-    });
-    vi.spyOn(ApplicationsService.prototype, 'linkByUrl').mockImplementation(() => {
-      interrupt?.('SIGINT');
-      return Promise.reject(new DatabaseBusyError(new Error('busy')));
-    });
-    const result = await cli('scrape', '--source', 'fake-alpha');
-    expect(result.exitCode).toBe(130);
-    expect(result.stderr).toContain('Linking applications skipped: the database is busy');
-    expect(result.stderr).toContain('Interrupted:');
-  });
+  it.each([
+    [['first', 'second'], 130],
+    [['only'], 0],
+  ])(
+    'after an abort, a busy candidate among %j reports the interrupt only for unattempted ones',
+    async (ids, code) => {
+      await profile();
+      await seedCandidates(ids);
+      let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
+      vi.spyOn(ScrapeSignals.prototype, 'listen').mockImplementation((handler) => {
+        interrupt = handler;
+        return () => undefined;
+      });
+      const linking = vi
+        .spyOn(ApplicationsService.prototype, 'linkByUrl')
+        .mockImplementation(() => {
+          interrupt?.('SIGINT');
+          return Promise.reject(new DatabaseBusyError(new Error('busy')));
+        });
+      const result = await cli('scrape', '--source', 'fake-alpha');
+      expect(result.exitCode).toBe(code);
+      expect(linking).toHaveBeenCalledOnce();
+      expect(result.stderr).toContain('Linking applications skipped: the database is busy');
+      if (code === 130) expect(result.stderr).toContain('Interrupted:');
+      else expect(result.stderr).not.toContain('Interrupted:');
+    },
+  );
 
-  it('stops the link pass after three consecutive failures and resets on success', async () => {
+  it('keeps linking newer applications after older ones fail', async () => {
     await profile();
-    const ids = ['a1', 'a2', 'ok', 'b1', 'b2', 'b3', 'never'];
-    await seedCandidates(ids);
+    await seedCandidates(['old1', 'old2', 'old3', 'good']);
     // eslint-disable-next-line @typescript-eslint/unbound-method
     const original = ApplicationsService.prototype.linkByUrl;
-    const linking = vi
-      .spyOn(ApplicationsService.prototype, 'linkByUrl')
-      .mockImplementation(async function (this: ApplicationsService, candidates) {
-        const id = candidates[0]?.applicationId ?? '';
-        if (id === 'ok' || id === 'never') return original.call(this, candidates);
-        return [{ applicationId: id, outcome: 'error', error: new Error('read-only') }];
-      });
+    vi.spyOn(ApplicationsService.prototype, 'linkByUrl').mockImplementation(async function (
+      this: ApplicationsService,
+      candidates,
+    ) {
+      const id = candidates[0]?.applicationId ?? '';
+      if (id === 'good') return original.call(this, candidates);
+      return [{ applicationId: id, outcome: 'error', error: new Error(`broken ${id}`) }];
+    });
     const result = await cli('scrape', '--source', 'fake-alpha');
     expect(result.exitCode).toBe(0);
-    expect(linking).toHaveBeenCalledTimes(6);
-    expect(result.stdout).toContain('Linked application ok to job offer ok');
-    expect(result.stderr.match(/failed: read-only/g)).toHaveLength(5);
-    expect(result.stderr).toContain('Linking applications stopped after 3 consecutive failures.');
-    expect(
-      (await db.prisma.application.findUniqueOrThrow({ where: { id: 'never' } })).jobOfferId,
-    ).toBeNull();
+    expect(result.stdout).toContain('Linked application good to job offer good');
+    for (const id of ['old1', 'old2', 'old3'])
+      expect(result.stderr).toContain(`Linking application ${id} failed: broken ${id}`);
+    expect(result.stderr).not.toContain('more failure');
+  });
+
+  it('prints a repeated failure once and summarizes the rest', async () => {
+    await profile();
+    const ids = ['f1', 'f2', 'f3', 'f4', 'f5'];
+    await seedCandidates(ids);
+    const linking = vi
+      .spyOn(ApplicationsService.prototype, 'linkByUrl')
+      .mockImplementation((candidates) =>
+        Promise.resolve([
+          {
+            applicationId: candidates[0]?.applicationId ?? '',
+            outcome: 'error',
+            error: new Error('read-only\ndb'),
+          },
+        ]),
+      );
+    const result = await cli('scrape', '--source', 'fake-alpha');
+    expect(result.exitCode).toBe(0);
+    expect(linking).toHaveBeenCalledTimes(ids.length);
+    expect(result.stderr.match(/failed: read-only/g)).toHaveLength(1);
+    expect(result.stderr).toContain('Linking application f1 failed: read-only\\u000adb');
+    expect(result.stderr).toContain(
+      'Linking applications: 4 more failures with the same error: read-only\\u000adb',
+    );
   });
 
   it('scrapes two sources with details and reports cross-source duplicates', async () => {
