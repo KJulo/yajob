@@ -57,3 +57,4 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build -t yajob:ci .
+      - run: docker run --rm --network none yajob:ci yajob --help

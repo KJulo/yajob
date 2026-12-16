@@ -1,4 +1,8 @@
-FROM node:24-slim AS build
+FROM node:24-slim AS base
+RUN apt-get update && apt-get install -y --no-install-recommends openssl \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM base AS build
 WORKDIR /workspace
 RUN npm install --global pnpm@12.25.1
 COPY . .
@@ -11,10 +15,10 @@ RUN pnpm --filter @yajob/api deploy --prod --legacy --ignore-scripts /deploy \
     && mkdir -p /deploy/src/config \
     && cp apps/api/src/config/database-url.ts /deploy/src/config/database-url.ts
 
-# Deploy skips lifecycle scripts, so retain the native addon built during install.
-RUN cp -a node_modules/.pnpm/better-sqlite3@*/node_modules/better-sqlite3/build /deploy/node_modules/.pnpm/better-sqlite3@*/node_modules/better-sqlite3/
+# Deploy skips lifecycle scripts; copy the installed native addon and Prisma engine.
+RUN node docker/copy-runtime-dependencies.mjs
 
-FROM node:24-slim AS runtime
+FROM base AS runtime
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3001 DATABASE_URL=file:/data/yajob.db
 WORKDIR /app
 COPY --from=build --chown=node:node /deploy/node_modules ./node_modules
