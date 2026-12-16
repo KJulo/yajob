@@ -38,9 +38,10 @@ if (process.env.ATOMIC_MODE === 'lock') {
   process.on('message', () => {
     void (async () => {
       try {
-        const result = await service.apply(
-          JSON.parse(process.env.ATOMIC_INPUT ?? '{}') as ApplyInput,
-        );
+        const result =
+          process.env.ATOMIC_MODE === 'withdraw'
+            ? await service.changeStatus(process.env.ATOMIC_ID ?? '', 'withdrawn')
+            : await service.apply(JSON.parse(process.env.ATOMIC_INPUT ?? '{}') as ApplyInput);
         process.send?.({ result });
       } catch (error) {
         const failure = error as { name?: string; reason?: string };

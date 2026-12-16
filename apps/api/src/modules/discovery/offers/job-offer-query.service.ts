@@ -9,6 +9,9 @@ import {
 import {
   Prisma,
   PrismaService,
+  DatabaseBusyError,
+  isPrismaOrDriverError,
+  isDatabaseContention,
   type SalaryPeriod,
   type WorkMode,
 } from '../../../database/index.js';
@@ -258,6 +261,23 @@ export class JobOfferQueryService {
           source: match.source,
         }
       : null;
+  }
+
+  /** Reuse findByUrl's stale-key fallback and winner selection for each versioned key. */
+  async findByCanonicalUrls(keys: readonly string[]): Promise<Map<string, JobOfferSnapshot>> {
+    try {
+      const result = new Map<string, JobOfferSnapshot>();
+      for (const key of new Set(keys)) {
+        if (!key.startsWith(`${CANONICAL_URL_VERSION}:`)) continue;
+        const offer = await this.findByUrl(key.slice(CANONICAL_URL_VERSION.length + 1));
+        if (offer) result.set(key, offer);
+      }
+      return result;
+    } catch (error) {
+      if (isPrismaOrDriverError(error) && isDatabaseContention(error))
+        throw new DatabaseBusyError(error);
+      throw error;
+    }
   }
 
   async query(filter: JobOfferQueryFilter = {}): Promise<JobOfferQueryResult> {

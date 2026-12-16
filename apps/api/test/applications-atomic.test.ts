@@ -76,4 +76,37 @@ describe('atomic apply across SQLite connections', () => {
       jobOfferId: null,
     });
   }, 10000);
+  it.each(['apply', 'withdraw'])(
+    'rechecks candidates after a concurrent %s commits',
+    async (mode) => {
+      const url = 'https://example.com/job';
+      const offer = { id: 'offer', url, source: 'board', title: 'Dev', company: 'Co' };
+      await db.prisma.jobOffer.create({ data: { ...offer, externalId: '1' } });
+      const app = await service.create({ url, status: 'applied' });
+      const candidates = await service.unlinkedUrlKeys();
+      const worker = start(
+        mode === 'apply'
+          ? {
+              ATOMIC_INPUT: JSON.stringify({
+                url,
+                status: 'applied',
+                offer: { jobOfferId: offer.id },
+              }),
+            }
+          : { ATOMIC_MODE: 'withdraw', ATOMIC_ID: app.id },
+      );
+      await once(worker, 'message');
+      const response = once(worker, 'message');
+      worker.send('go');
+      const [message] = (await response) as [unknown];
+      expect(message).not.toHaveProperty('error');
+      expect(
+        await service.linkByUrl(candidates.map((row) => ({ applicationId: row.id, offer }))),
+      ).toMatchObject([{ outcome: 'application-changed' }]);
+      const row = await db.prisma.application.findUniqueOrThrow({ where: { id: app.id } });
+      expect(row.jobOfferId).toBe(mode === 'apply' ? offer.id : null);
+      expect(await db.prisma.application.count()).toBe(1);
+    },
+    10000,
+  );
 });

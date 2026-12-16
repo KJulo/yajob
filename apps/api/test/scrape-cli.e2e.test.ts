@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScrapeCommand, ScrapeSignals } from '../src/cli/commands/scrape/scrape.command.js';
 import { runCli } from '../src/cli/run-cli.js';
+import { DatabaseBusyError } from '../src/database/index.js';
+import { ApplicationsModule, ApplicationsService } from '../src/modules/applications/index.js';
 import { DiscoveryModule, ScrapeRunService } from '../src/modules/discovery/index.js';
 import { createTestDatabase, type TestDatabase } from './database.js';
 import { fakeJob, fakeListing, FakeJobProvider, FakeJobSourceModule } from './fake-job-provider.js';
@@ -11,6 +13,7 @@ const beta = fakeJob('fake-beta', { published: null });
 @Module({
   imports: [
     DiscoveryModule,
+    ApplicationsModule,
     FakeJobSourceModule.register({ source: 'fake-alpha', jobs: [alpha] }),
     FakeJobSourceModule.register({
       source: 'fake-beta',
@@ -64,6 +67,26 @@ describe('yajob scrape', () => {
       },
     });
   }
+  it('links stored applications after a failed source and prints the link only once', async () => {
+    await profile();
+    const app = await db.prisma.application.create({ data: { url: alpha.url } });
+    const first = await cli('scrape', '--source', 'fake-alpha,fake-down');
+    expect(first.exitCode).toBe(1);
+    expect(first.stdout).toContain(`Linked application ${app.id} to job offer`);
+    const second = await cli('scrape', '--source', 'fake-alpha');
+    expect(second.stdout).not.toContain('Linked application');
+  });
+
+  it('warns on a busy link pass without changing the scrape exit code', async () => {
+    await profile();
+    vi.spyOn(ApplicationsService.prototype, 'unlinkedUrlKeys').mockRejectedValue(
+      new DatabaseBusyError(new Error('busy')),
+    );
+    const result = await cli('scrape', '--source', 'fake-down');
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('Linking applications skipped: the database is busy');
+  });
+
   it('scrapes two sources with details and reports cross-source duplicates', async () => {
     await profile();
     const detail = vi.spyOn(FakeJobProvider.prototype, 'fetchDetail');
@@ -331,6 +354,7 @@ describe('yajob scrape', () => {
     await profile();
     let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
     const cleanup = vi.fn();
+    const linking = vi.spyOn(ApplicationsService.prototype, 'unlinkedUrlKeys');
     const exit = vi.spyOn(ScrapeSignals.prototype, 'exit').mockImplementation(() => undefined);
     vi.spyOn(ScrapeSignals.prototype, 'listen').mockImplementation((handler) => {
       interrupt = handler;
@@ -351,6 +375,7 @@ describe('yajob scrape', () => {
     expect(result.stderr).toContain('Interrupted:');
     expect(exit).not.toHaveBeenCalled();
     expect(cleanup).toHaveBeenCalledOnce();
+    expect(linking).not.toHaveBeenCalled();
   });
   it('handles SIGTERM with a summary and exit code 143', async () => {
     await profile();

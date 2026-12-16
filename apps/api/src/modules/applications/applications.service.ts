@@ -349,6 +349,85 @@ export class ApplicationsService {
     }
   }
 
+  /** Repairs stale keys without recording activity, then reads candidates in deduplication order. */
+  async unlinkedUrlKeys(): Promise<{ id: string; canonicalUrl: string }[]> {
+    return this.busyAware(() =>
+      this.prisma.$transaction(async (tx) => {
+        await tx.application.updateMany({ where: { id: '' }, data: { updatedAt: new Date(0) } });
+        await this.repairCanonicalUrlsInTx(tx);
+        const rows = await tx.application.findMany({
+          where: {
+            jobOfferId: null,
+            status: { notIn: FINAL_STATUSES },
+            canonicalUrl: { not: null },
+          },
+          select: { id: true, canonicalUrl: true },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        });
+        return rows.flatMap((row) =>
+          row.canonicalUrl === null ? [] : [{ id: row.id, canonicalUrl: row.canonicalUrl }],
+        );
+      }, TRANSACTION_OPTIONS),
+    );
+  }
+
+  /** Each candidate is checked and linked under its own write lock. */
+  async linkByUrl(
+    candidates: readonly {
+      applicationId: string;
+      offer: { id: string; url: string; title: string; company: string; source: string };
+    }[],
+  ) {
+    return this.busyAware(async () => {
+      const results: ((typeof candidates)[number] & {
+        outcome: 'linked' | 'application-changed' | 'offer-taken';
+      })[] = [];
+      for (const candidate of candidates) {
+        try {
+          const success = await this.prisma.$transaction(async (tx) => {
+            await tx.application.updateMany({
+              where: { id: '' },
+              data: { updatedAt: new Date(0) },
+            });
+            const current = await tx.application.findUnique({
+              where: { id: candidate.applicationId },
+            });
+            const key = canonicalJobUrlKey(candidate.offer.url);
+            if (
+              !current ||
+              FINAL_STATUSES.includes(current.status) ||
+              current.jobOfferId !== null ||
+              key === null ||
+              current.canonicalUrl !== key
+            )
+              return 'application-changed' as const;
+            if (await tx.application.findFirst({ where: { jobOfferId: candidate.offer.id } }))
+              return 'offer-taken' as const;
+            await this.linkJobOfferInTx(
+              tx,
+              current.id,
+              { ...candidate.offer, jobOfferId: candidate.offer.id },
+              candidate.offer.id,
+              { preserveFollowUp: true },
+            );
+            return 'linked' as const;
+          }, TRANSACTION_OPTIONS);
+          results.push({ ...candidate, outcome: success });
+        } catch (error) {
+          if (
+            (error instanceof ApplicationJobOfferConflictError && error.reason === 'offer-taken') ||
+            (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')
+          ) {
+            results.push({ ...candidate, outcome: 'offer-taken' });
+            continue;
+          }
+          throw error;
+        }
+      }
+      return results;
+    });
+  }
+
   /** Creates an application with its `created` event, plus a `note` event when `note` is given. */
   async create(input: CreateApplicationInput): Promise<Application> {
     return this.busyAware(async () => {
@@ -635,6 +714,7 @@ export class ApplicationsService {
     id: string,
     input: LinkJobOfferInput,
     jobOfferId: string,
+    options: { preserveFollowUp?: boolean } = {},
   ) {
     const current = await this.lock(tx, id);
     if (current.jobOfferId !== null) {
@@ -656,7 +736,9 @@ export class ApplicationsService {
           company: current.company ?? optionalText(input.company),
           source: current.source ?? optionalText(input.source),
           updatedAt: now,
-          followUpAt: this.followUpFor(current.status, now, current.followUpAt, true),
+          followUpAt: options.preserveFollowUp
+            ? current.followUpAt
+            : this.followUpFor(current.status, now, current.followUpAt, true),
         },
       });
     } catch (error) {

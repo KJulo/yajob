@@ -71,6 +71,16 @@ describe('JobOfferQueryService', () => {
     });
   }
 
+  it('chooses the same oldest offer by canonical key, including stale rows and ties', async () => {
+    const url = 'https://example.com/jobs/shared';
+    await seedOffer({ id: 'z', url, canonicalUrl: `v1:${url}`, firstSeenAt: T2 });
+    await seedOffer({ id: 'b', url: `${url}?utm_source=x`, canonicalUrl: null, firstSeenAt: T1 });
+    await seedOffer({ id: 'a', url, canonicalUrl: `v1:${url}`, firstSeenAt: T1 });
+    const result = await service.findByCanonicalUrls([`v1:${url}`]);
+    expect(result.get(`v1:${url}`)).toEqual(await service.findByUrl(url));
+    expect(result.get(`v1:${url}`)).toMatchObject({ id: 'a' });
+  });
+
   it('finds an unpublished offer by id and returns only snapshot fields', async () => {
     const offer = await seedOffer({ id: 'hidden', unpublishedAt: T3 });
     expect(await service.findById(offer.id)).toEqual({

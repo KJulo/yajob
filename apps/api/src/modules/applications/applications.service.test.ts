@@ -55,6 +55,71 @@ describe('ApplicationsService', () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 
+  it('automatically links the oldest eligible application, repairs stale keys, and preserves reminders', async () => {
+    const offer = await seedOffer('later');
+    const first = await applications.create({ url: offer.url, title: 'Custom' });
+    const second = await applications.create({ url: offer.url });
+    await db.prisma.application.update({
+      where: { id: first.id },
+      data: { canonicalUrl: 'v0:old', createdAt: new Date(0) },
+    });
+    const rows = await applications.unlinkedUrlKeys();
+    const links = await applications.linkByUrl(
+      rows.map((row) => ({ applicationId: row.id, offer })),
+    );
+    expect(
+      links.filter((link) => link.outcome === 'linked').map((link) => link.applicationId),
+    ).toEqual([first.id]);
+    const updated = await applications.get(first.id);
+    expect(updated).toMatchObject({
+      jobOfferId: offer.id,
+      title: 'Custom',
+      company: offer.company,
+      source: offer.source,
+      followUpAt: first.followUpAt,
+    });
+    expect(updated.updatedAt.getTime()).toBeGreaterThan(first.updatedAt.getTime());
+    expect(updated.events.at(-1)).toMatchObject({
+      type: 'job_offer_linked',
+      jobOfferId: offer.id,
+      createdAt: updated.updatedAt,
+    });
+    expect((await applications.get(second.id)).jobOfferId).toBeNull();
+  });
+
+  it.each(['saved', 'withdrawn'] as const)(
+    'skips an offer owned by a %s application',
+    async (status) => {
+      const offer = await seedOffer('taken');
+      const owner = await applications.create({ url: offer.url, jobOfferId: offer.id });
+      if (status === 'withdrawn') await applications.changeStatus(owner.id, 'withdrawn');
+      const candidate = await applications.create({ url: offer.url });
+      expect(await applications.linkByUrl([{ applicationId: candidate.id, offer }])).toMatchObject([
+        { outcome: 'offer-taken' },
+      ]);
+      expect(await applications.get(candidate.id)).toMatchObject({
+        jobOfferId: null,
+        updatedAt: candidate.updatedAt,
+      });
+    },
+  );
+
+  it('skips final and already linked applications without touching them', async () => {
+    const offer = await seedOffer('skip');
+    const final = await applications.create({ url: offer.url });
+    await applications.changeStatus(final.id, 'withdrawn');
+    const linked = await applications.create({ url: offer.url, jobOfferId: offer.id });
+    const before = await applications.get(final.id);
+    expect(
+      await applications.linkByUrl([
+        { applicationId: final.id, offer },
+        { applicationId: linked.id, offer },
+      ]),
+    ).toMatchObject([{ outcome: 'application-changed' }, { outcome: 'application-changed' }]);
+    expect(await applications.get(final.id)).toEqual(before);
+    expect((await applications.get(linked.id)).updatedAt).toEqual(linked.updatedAt);
+  });
+
   it('repairs stale keys without changing activity timestamps and deduplicates by key', async () => {
     const updatedAt = new Date('2026-01-01T00:00:00Z');
     const followUpAt = new Date('2026-02-01T00:00:00Z');

@@ -1,11 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { Command, CommandRunner, Option } from 'nest-commander';
+import { DatabaseBusyError } from '../../../database/index.js';
+import { ApplicationsService } from '../../../modules/applications/index.js';
 import {
   AmbiguousSearchProfileError,
   InvalidScrapeOverridesError,
   InvalidSearchProfileError,
   type JobProvider,
   JobProviderRegistry,
+  JobOfferQueryService,
   JobSourceDisabledError,
   type ScrapeOptions,
   ScrapeRunService,
@@ -69,6 +72,8 @@ export class ScrapeCommand extends CommandRunner {
     private readonly scraper: ScrapeRunService,
     private readonly output: CliOutput,
     private readonly signals: ScrapeSignals,
+    private readonly applications: ApplicationsService,
+    private readonly offers: JobOfferQueryService,
   ) {
     super();
   }
@@ -224,6 +229,32 @@ export class ScrapeCommand extends CommandRunner {
       controller.signal.aborted &&
       (runs.length < sources.length ||
         runs.some((run) => !run.outcome.complete && run.outcome.reason === 'aborted'));
+    if (!controller.signal.aborted) {
+      try {
+        const applications = await this.applications.unlinkedUrlKeys();
+        const offers = await this.offers.findByCanonicalUrls(
+          applications.map((row) => row.canonicalUrl),
+        );
+        const candidates = applications.flatMap((row) => {
+          const offer = offers.get(row.canonicalUrl);
+          return offer ? [{ applicationId: row.id, offer }] : [];
+        });
+        for (const candidate of candidates) {
+          const [result] = await this.applications.linkByUrl([candidate]);
+          if (result?.outcome === 'linked') {
+            const { applicationId, offer } = result;
+            this.output.line(
+              `Linked application ${escapeTerminalText(applicationId)} to job offer ${escapeTerminalText(offer.id)}: ${escapeTerminalText(offer.title)} at ${escapeTerminalText(offer.company)}`,
+            );
+          }
+        }
+      } catch (error) {
+        if (!(error instanceof DatabaseBusyError)) throw error;
+        this.output.warn(
+          'Linking applications skipped: the database is busy; the next scrape will retry.',
+        );
+      }
+    }
     if (interrupted) throw new CliError('Interrupted: scrape cancelled.', interruptCode);
     if (runs.length === 0 || runs.some((run) => run.status === 'failed'))
       throw new CliError(runs.length === 0 ? 'No sources ran.' : 'One or more sources failed.');
