@@ -10,8 +10,9 @@ RUN pnpm install --frozen-lockfile
 RUN pnpm --filter @yajob/shared --filter @yajob/api build
 # Legacy deployment supports workspaces without inject-workspace-packages.
 RUN pnpm --filter @yajob/api deploy --prod --legacy --ignore-scripts /deploy \
-    && cp -a apps/api/dist /deploy/dist \
-    && cp -a packages/shared/dist /deploy/node_modules/@yajob/shared/dist \
+    && mkdir -p /deploy/dist /deploy/node_modules/@yajob/shared/dist \
+    && cp -a --remove-destination apps/api/dist/. /deploy/dist/ \
+    && cp -a --remove-destination packages/shared/dist/. /deploy/node_modules/@yajob/shared/dist/ \
     && mkdir -p /deploy/src/config \
     && cp apps/api/src/config/database-url.ts /deploy/src/config/database-url.ts
 
