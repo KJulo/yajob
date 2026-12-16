@@ -121,6 +121,24 @@ export const envSchema = z.object({
   HOST: z
     .union([z.ipv4(), z.ipv6(), z.hostname()], { error: 'Must be an IP address or a hostname' })
     .default('127.0.0.1'),
+  ALLOWED_HOSTS: z
+    .string()
+    .optional()
+    .transform((value, context) => {
+      const hosts = (value ?? '')
+        .split(',')
+        .map((host) => host.trim())
+        .filter(Boolean);
+      const hostname = z.union([z.ipv4(), z.ipv6(), z.hostname()]);
+      for (const host of hosts) {
+        if (!hostname.safeParse(host).success || host === '0.0.0.0' || host === '::')
+          context.addIssue({
+            code: 'custom',
+            message: `Invalid allowed host: ${JSON.stringify(host)}`,
+          });
+      }
+      return hosts;
+    }),
   PORT: z.coerce.number({ error: 'Must be a port number' }).int().min(1).max(65_535).default(3001),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   /**

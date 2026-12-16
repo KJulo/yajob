@@ -184,10 +184,16 @@ export class JobOfferQueryService {
   ) {}
 
   async findById(id: string): Promise<JobOfferSnapshot | null> {
-    return this.prisma.jobOffer.findUnique({
-      where: { id },
-      select: { id: true, url: true, title: true, company: true, source: true },
-    });
+    try {
+      return await this.prisma.jobOffer.findUnique({
+        where: { id },
+        select: { id: true, url: true, title: true, company: true, source: true },
+      });
+    } catch (error) {
+      if (isPrismaOrDriverError(error) && isDatabaseContention(error))
+        throw new DatabaseBusyError(error);
+      throw error;
+    }
   }
 
   async getDetails(

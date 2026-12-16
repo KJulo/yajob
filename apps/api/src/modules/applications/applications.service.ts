@@ -625,11 +625,14 @@ export class ApplicationsService {
         if (FINAL_STATUSES.includes(current.status))
           throw new FollowUpOnFinalApplicationError(id, current.status);
         const now = await this.nextEventTime(tx, id);
+        const followUpAt = delayMs === null ? null : new Date(now.getTime() + delayMs);
+        if (followUpAt !== null && Number.isNaN(followUpAt.getTime()))
+          throw new InvalidApplicationInputError('delayMs', 'The follow-up date is out of range.');
         return tx.application.update({
           where: { id },
           data: {
             updatedAt: now,
-            followUpAt: delayMs === null ? null : new Date(now.getTime() + delayMs),
+            followUpAt,
           },
         });
       }, TRANSACTION_OPTIONS);

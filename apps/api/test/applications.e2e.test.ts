@@ -1,11 +1,14 @@
 import type { INestApplication } from '@nestjs/common';
+import { request as httpRequest } from 'node:http';
+import { connect } from 'node:net';
 import { Test } from '@nestjs/testing';
 import { ORPCModule } from '@orpc/nest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CoreModule } from '../src/core.module.js';
-import { DatabaseBusyError } from '../src/database/index.js';
+import { DatabaseBusyError, Prisma, PrismaService } from '../src/database/index.js';
 import { ApplicationsModule, ApplicationsService } from '../src/modules/applications/index.js';
 import { DiscoveryModule } from '../src/modules/discovery/index.js';
+import { HealthModule } from '../src/modules/health/index.js';
 import { RestModule } from '../src/rest/rest.module.js';
 import { createTestDatabase, type TestDatabase } from './database.js';
 
@@ -36,10 +39,14 @@ describe('applications REST', () => {
       });
     const mod = await Test.createTestingModule({
       imports: [
-        CoreModule.forRoot({ logDestination: 'stdout' }),
+        CoreModule.forRoot({
+          logDestination: 'stdout',
+          envDefaults: { HOST: 'api.example.local', ALLOWED_HOSTS: 'extra.example.local' },
+        }),
         ORPCModule.forRoot({}),
         DiscoveryModule,
         ApplicationsModule,
+        HealthModule,
         RestModule,
       ],
     }).compile();
@@ -62,6 +69,7 @@ describe('applications REST', () => {
     });
     expect(created.status).toBe(201);
     const data = (await created.json()) as { application: { id: string } };
+    expect(data.application).not.toHaveProperty('canonicalUrl');
     const id = data.application.id;
     const duplicate = await request('/applications', 'POST', { url: 'https://example.com/bare' });
     expect(duplicate.status).toBe(409);
@@ -157,6 +165,13 @@ describe('applications REST', () => {
     expect((await request(`/applications/${row.id}/follow-up`, 'PUT', { delayMs: 0 })).status).toBe(
       400,
     );
+    expect(
+      (await request(`/applications/${row.id}/follow-up`, 'PUT', { delayMs: 9007199254740991 }))
+        .status,
+    ).toBe(400);
+    await expect(
+      app.get(ApplicationsService).setFollowUp(row.id, 9007199254740991),
+    ).rejects.toMatchObject({ name: 'InvalidApplicationInputError' });
     await request(`/applications/${row.id}/status`, 'POST', { status: 'rejected' });
     expect((await request(`/applications/${row.id}/follow-up`, 'PUT', { delayMs: 1 })).status).toBe(
       409,
@@ -172,6 +187,21 @@ describe('applications REST', () => {
       expect(response.headers.get('retry-after')).toBe('1');
     } finally {
       spy.mockRestore();
+    }
+    const busy = new Prisma.PrismaClientKnownRequestError('busy', {
+      code: 'P1008',
+      clientVersion: '7.10.1',
+      meta: { driverAdapterError: { cause: { originalCode: 'SQLITE_BUSY' } } },
+    });
+    const find = vi
+      .spyOn(app.get(PrismaService).jobOffer, 'findUnique')
+      .mockRejectedValueOnce(busy);
+    try {
+      const response = await request('/applications', 'POST', { jobId: 'link' });
+      expect(response.status).toBe(503);
+      expect(response.headers.get('retry-after')).toBe('1');
+    } finally {
+      find.mockRestore();
     }
     const spec = (await (await request('/openapi.json')).json()) as {
       paths: Record<string, Record<string, { responses: Record<string, unknown> }>>;
@@ -189,5 +219,85 @@ describe('applications REST', () => {
       expect(responses?.['503']).toBeDefined();
       expect(responses?.['409']).toBeDefined();
     }
+  });
+  it('guards hosts, origins and write content types including health', async () => {
+    const raw = (
+      host: string | null,
+      options: { origin?: string; method?: string; contentType?: string; body?: string } = {},
+    ) =>
+      new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
+        const address = new URL(base);
+        const req = httpRequest(
+          {
+            hostname: '127.0.0.1',
+            port: address.port,
+            path: options.method ? '/api/v1/applications' : '/api/v1/health',
+            method: options.method ?? 'GET',
+            setHost: false,
+            headers: {
+              ...(host !== null && { host }),
+              ...(options.origin && { origin: options.origin }),
+              ...(options.contentType && { 'content-type': options.contentType }),
+            },
+          },
+          (res) => {
+            let body = '';
+            res.setEncoding('utf8');
+            res.on('data', (chunk: string) => {
+              body += chunk;
+            });
+            res.on('end', () => {
+              resolve({ status: res.statusCode, body });
+            });
+          },
+        );
+        req.on('error', reject);
+        req.end(options.body);
+      });
+    for (const host of [
+      'LOCALHOST:3001',
+      '127.0.0.1:3001',
+      '[::1]:123',
+      'api.example.local:99',
+      'extra.example.local',
+    ])
+      expect((await raw(host)).status, host).toBe(200);
+    const forbidden = await raw('evil.example');
+    expect(forbidden.status).toBe(403);
+    expect(JSON.parse(forbidden.body) as unknown).toMatchObject({ code: 'FORBIDDEN' });
+    const missingHost = await new Promise<string>((resolve, reject) => {
+      const socket = connect(Number(new URL(base).port), '127.0.0.1');
+      let response = '';
+      socket.setEncoding('utf8');
+      socket.on('connect', () => socket.write('GET /api/v1/health HTTP/1.0\r\n\r\n'));
+      socket.on('data', (chunk: string) => {
+        response += chunk;
+      });
+      socket.on('end', () => {
+        resolve(response);
+      });
+      socket.on('error', reject);
+    });
+    expect(missingHost).toMatch(/^HTTP\/1\.1 403/);
+    expect(missingHost).toContain('"code":"FORBIDDEN"');
+    for (const origin of ['https://evil.example', 'null'])
+      expect((await raw('localhost', { origin })).status).toBe(403);
+    expect((await raw('localhost', { origin: 'http://EXTRA.example.local:123' })).status).toBe(200);
+    const form = await raw('localhost', {
+      method: 'POST',
+      contentType: 'application/x-www-form-urlencoded',
+      body: 'x=1',
+    });
+    expect(form.status).toBe(415);
+    expect(JSON.parse(form.body) as unknown).toMatchObject({ code: 'UNSUPPORTED_MEDIA_TYPE' });
+    expect(
+      (
+        await raw('localhost', {
+          method: 'POST',
+          contentType: 'application/json; charset=utf-8',
+          body: '{"url":"https://example.com/guard"}',
+        })
+      ).status,
+    ).toBe(201);
   });
 });

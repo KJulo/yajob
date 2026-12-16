@@ -196,6 +196,7 @@ once and the process exits with code 1.
 | ----------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------- |
 | `NODE_ENV`              | `development`          | `development` logs human-readable lines; anything else logs JSON.                                        |
 | `HOST`                  | `127.0.0.1`            | Interface to listen on. Use `0.0.0.0` to opt in to your network.                                         |
+| `ALLOWED_HOSTS`         | unset                  | Additional trusted host names or IP addresses, comma-separated without ports.                            |
 | `PORT`                  | `3001`                 | TCP port.                                                                                                |
 | `LOG_LEVEL`             | `info`                 | Minimum pino log level.                                                                                  |
 | `DATABASE_URL`          | `file:./data/yajob.db` | SQLite file. Relative paths resolve from `apps/api`.                                                     |
@@ -374,6 +375,8 @@ The default test suite skips this check. It stops after the first page and does 
 ## REST API
 
 Setting `HOST` to a non-loopback address exposes the write endpoints without authentication. YAJ-35 adds authentication.
+
+Requests must use a trusted Host and, when present, a trusted Origin. Loopback names and a specific configured `HOST` are trusted; add any LAN name used to reach the API to `ALLOWED_HOSTS`, particularly when `HOST` is `0.0.0.0` or `::`. Write requests require `application/json`. Docker's loopback health check remains allowed when listening on `0.0.0.0`.
 
 The API listens on `127.0.0.1` by default (`HOST` overrides it) and serves endpoints under `/api/v1`. `GET /jobs` accepts repeatable `source`, `keyword`, and `workMode` parameters, plus `since` (ISO 8601), `new`, `includeAll`, `profile`, `limit` (1–200, default 50), and `cursor`. Keywords match any term, ignoring case and accents. `GET /jobs/{id}` returns the full description and company URL.
 

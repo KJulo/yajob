@@ -7,7 +7,6 @@ const application = z.object({
   id: z.string(),
   jobOfferId: z.string().nullable(),
   url: z.string(),
-  canonicalUrl: z.string().nullable(),
   title: z.string().nullable(),
   company: z.string().nullable(),
   source: z.string().nullable(),
@@ -128,7 +127,7 @@ export const applicationsContract = {
     .input(
       z.object({
         id,
-        delayMs: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable(),
+        delayMs: z.number().int().positive().max(315_360_000_000).nullable(),
       }),
     )
     .output(application)

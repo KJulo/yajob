@@ -6,7 +6,9 @@ import {
 import { JobOfferQueryService } from '../modules/discovery/index.js';
 
 /** The requested offer was absent during lookup, before attempting the write. */
-export class ApplyOfferNotFoundError extends JobOfferNotFoundError {}
+export class ApplyOfferNotFoundError extends JobOfferNotFoundError {
+  override readonly name = 'ApplyOfferNotFoundError';
+}
 
 export async function applyForJob(
   applications: ApplicationsService,

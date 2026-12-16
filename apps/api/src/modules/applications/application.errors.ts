@@ -56,7 +56,7 @@ export class ApplicationJobOfferConflictError extends Error {
 
 /** The `jobOfferId` given does not match a stored job offer (a foreign key violation). */
 export class JobOfferNotFoundError extends Error {
-  override readonly name = 'JobOfferNotFoundError';
+  override readonly name: string = 'JobOfferNotFoundError';
 
   constructor(readonly jobOfferId: string) {
     super(`No job offer with id "${jobOfferId}".`);

@@ -16,7 +16,14 @@ interface Response {
   status(code: number): unknown;
 }
 const serialize = (row: Application) => ({
-  ...row,
+  id: row.id,
+  jobOfferId: row.jobOfferId,
+  url: row.url,
+  title: row.title,
+  company: row.company,
+  source: row.source,
+  salaryExpectation: row.salaryExpectation,
+  status: row.status,
   appliedAt: row.appliedAt?.toISOString() ?? null,
   followUpAt: row.followUpAt?.toISOString() ?? null,
   createdAt: row.createdAt.toISOString(),
