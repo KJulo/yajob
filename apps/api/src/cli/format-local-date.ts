@@ -4,3 +4,9 @@ export function formatLocalDate(date: Date): string {
   const day = date.getDate().toString().padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
+
+export function formatLocalDateTime(date: Date): string {
+  const hours = date.getHours().toString().padStart(2, '0');
+  const minutes = date.getMinutes().toString().padStart(2, '0');
+  return `${formatLocalDate(date)} ${hours}:${minutes}`;
+}

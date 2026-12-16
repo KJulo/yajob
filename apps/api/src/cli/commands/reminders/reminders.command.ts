@@ -8,7 +8,7 @@ import {
 import { trimAsciiWhitespace } from '../../../modules/discovery/index.js';
 import { CliError } from '../../cli-error.js';
 import { CliOutput } from '../../cli-output.js';
-import { formatLocalDate } from '../../format-local-date.js';
+import { formatLocalDateTime } from '../../format-local-date.js';
 import { formatTable, sanitizeTerminalUrl } from '../../format-table.js';
 import { parseDuration } from '../../parse-duration.js';
 import { escapeTerminalText } from '../../profile-helpers.js';
@@ -35,7 +35,7 @@ export class RemindersCommand extends CommandRunner {
         application.status,
         application.title ?? '-',
         application.company ?? '-',
-        formatLocalDate(application.followUpAt),
+        formatLocalDateTime(application.followUpAt),
         sanitizeTerminalUrl(application.url),
       ];
     });
@@ -69,7 +69,7 @@ export class RemindCommand extends CommandRunner {
       this.output.line(
         application.followUpAt === null
           ? `Follow-up for application ${escapeTerminalText(id)} cleared.`
-          : `Follow-up for application ${escapeTerminalText(id)} set to ${formatLocalDate(application.followUpAt)}.`,
+          : `Follow-up for application ${escapeTerminalText(id)} set to ${formatLocalDateTime(application.followUpAt)}.`,
       );
     } catch (error) {
       if (error instanceof ApplicationNotFoundError)

@@ -260,7 +260,7 @@ model Application {
   /// First time the application entered `applied`, `null` while it is only saved.
   appliedAt DateTime?
 
-  /// When to follow up; null means no reminder (final status, cleared, or no activity since migration).
+  /// When to follow up; null means no reminder (final status, cleared, or pre-migration row touched before backfill).
   followUpAt DateTime?
 
   createdAt DateTime @default(now())
