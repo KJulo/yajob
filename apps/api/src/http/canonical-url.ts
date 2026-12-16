@@ -1,7 +1,11 @@
 import { trimAsciiWhitespace } from './ascii-whitespace.js';
 
-/** Bump when canonicalization changes: old keys cannot match new keys and repair passes recompute them. */
+/**
+ * Bump when canonicalization changes: old keys cannot match new keys and repair passes recompute them.
+ * The version followed by ':' alone marks a URL with no canonical form; it never matches a lookup key.
+ */
 export const CANONICAL_URL_VERSION = 'v1';
+export const CANONICAL_URL_NO_KEY = `${CANONICAL_URL_VERSION}:`;
 export const LISTING_PATH_SEGMENTS = [
   'careers',
   'career',
@@ -21,6 +25,39 @@ export const LISTING_PATH_SEGMENTS = [
   'trabaja-con-nosotros',
 ] as const;
 
+/** Query parameters retained in the key but ignored when deciding whether a listing anchor identifies a job. */
+export const LISTING_IGNORED_QUERY_PARAMETERS = [
+  'lang',
+  'locale',
+  'hl',
+  'ref',
+  'source',
+  'gh_src',
+] as const;
+/** Generic navigation anchors that do not identify a job. */
+export const LISTING_NOISE_ANCHORS = [
+  '',
+  'apply',
+  'top',
+  'main',
+  'main-content',
+  'content',
+  'contenido',
+  'inicio',
+  'header',
+  'footer',
+  'nav',
+  'skip',
+] as const;
+
+function decodedLowercase(value: string): string {
+  try {
+    return decodeURIComponent(value).toLowerCase();
+  } catch {
+    return value.toLowerCase();
+  }
+}
+
 function normalizeEscapes(value: string): string {
   return value.replace(/%[0-9a-f]{2}/gi, (escape) => {
     const character = String.fromCharCode(parseInt(escape.slice(1), 16));
@@ -28,7 +65,10 @@ function normalizeEscapes(value: string): string {
   });
 }
 
-/** Canonical comparison URL; stored URLs remain unchanged. */
+/**
+ * Canonical comparison URL; stored URLs remain unchanged. Listing anchors identify a job only
+ * when no identifying query parameters remain and the fragment is not a navigation anchor.
+ */
 export function canonicalJobUrl(text: string): string | null {
   let url: URL;
   try {
@@ -44,13 +84,7 @@ export function canonicalJobUrl(text: string): string | null {
     .split('&')
     .filter((segment) => {
       const name = segment.split('=', 1)[0] ?? '';
-      let decoded = name;
-      try {
-        decoded = decodeURIComponent(name);
-      } catch {
-        /* Keep the raw name. */
-      }
-      return !decoded.toLowerCase().startsWith('utm_');
+      return !decodedLowercase(name).startsWith('utm_');
     });
   url.search = normalizeEscapes(segments.join('&'));
   url.pathname = normalizeEscapes(url.pathname);
@@ -70,7 +104,13 @@ export function canonicalJobUrl(text: string): string | null {
     const listing =
       url.pathname === '/' ||
       (LISTING_PATH_SEGMENTS as readonly string[]).includes(decoded.toLowerCase());
-    url.hash = fragment && !url.search && listing ? fragment : '';
+    const hasIdentifyingQuery = segments.some((segment) => {
+      if (!segment) return false;
+      const name = decodedLowercase(segment.split('=', 1)[0] ?? '');
+      return !(LISTING_IGNORED_QUERY_PARAMETERS as readonly string[]).includes(name);
+    });
+    const noise = (LISTING_NOISE_ANCHORS as readonly string[]).includes(decodedLowercase(fragment));
+    url.hash = fragment && !hasIdentifyingQuery && listing && !noise ? fragment : '';
   }
   return url.href;
 }

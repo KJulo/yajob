@@ -130,6 +130,11 @@ describe('JobOfferQueryService', () => {
     });
   });
 
+  it('finds stale URLs with unreserved escapes in the raw path', async () => {
+    await seedOffer({ id: 'escaped', url: 'https://x.test/jobs/%7Eabc?utm_source=x' });
+    expect(await service.findByUrl('https://x.test/jobs/%7Eabc')).toMatchObject({ id: 'escaped' });
+  });
+
   it('finds distinct offers identified by route fragments', async () => {
     await seedOffer({ id: 'one', url: 'https://board.test/#/job/1' });
     await seedOffer({ id: 'two', url: 'https://board.test/#/job/2' });

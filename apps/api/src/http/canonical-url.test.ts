@@ -46,6 +46,28 @@ describe('listing anchors and URL normalization', () => {
       'https://co.test/careers#backend',
     );
   });
+  it('keeps listing anchors with non-identifying query parameters and drops navigation anchors', () => {
+    expect(canonicalJobUrl('https://co.test/careers?lang=en#backend')).not.toBe(
+      canonicalJobUrl('https://co.test/careers?lang=en#frontend'),
+    );
+    expect(canonicalJobUrlKey('https://co.test/careers?lang=en#backend')).toBe(
+      'v1:https://co.test/careers?lang=en#backend',
+    );
+    expect(canonicalJobUrl('https://co.test/careers?%4cANG=en&gh_src=x#Backend')).toBe(
+      'https://co.test/careers?LANG=en&gh_src=x#Backend',
+    );
+    expect(canonicalJobUrl('https://co.test/careers?team=x#backend')).toBe(
+      'https://co.test/careers?team=x',
+    );
+    expect(canonicalJobUrl('https://co.test/careers#apply')).toBe('https://co.test/careers');
+    expect(canonicalJobUrl('https://co.test/#top')).toBe('https://co.test/');
+    expect(canonicalJobUrl('https://co.test/careers#%41PPLY:~:text=x')).toBe(
+      'https://co.test/careers',
+    );
+    expect(canonicalJobUrl('https://co.test/careers#Backend')).toBe(
+      'https://co.test/careers#Backend',
+    );
+  });
   it('normalizes odd forms and versions keys', () => {
     expect(canonicalJobUrl('https://x.test:443/a')).toBe(canonicalJobUrl('https://x.test/a'));
     expect(canonicalJobUrl('https://user:pw@x.test/a')).toBe(canonicalJobUrl('https://x.test/a'));

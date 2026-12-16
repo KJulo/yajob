@@ -31,6 +31,9 @@ export {
   canonicalJobUrl,
   canonicalJobUrlKey,
   CANONICAL_URL_VERSION,
+  CANONICAL_URL_NO_KEY,
   LISTING_PATH_SEGMENTS,
+  LISTING_IGNORED_QUERY_PARAMETERS,
+  LISTING_NOISE_ANCHORS,
 } from './canonical-url.js';
 export { trimAsciiWhitespace } from './ascii-whitespace.js';

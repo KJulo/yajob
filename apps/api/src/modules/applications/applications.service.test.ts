@@ -77,6 +77,45 @@ describe('ApplicationsService', () => {
     ).rejects.toBeInstanceOf(DuplicateApplicationError);
   });
 
+  it('repairs non-HTTP URLs once and preserves exact matching', async () => {
+    const updatedAt = new Date('2026-01-01T00:00:00Z');
+    await db.prisma.application.create({
+      data: { id: 'legacy', url: 'mailto:jobs@example.test', updatedAt },
+    });
+    await db.prisma.$executeRawUnsafe('CREATE TABLE repair_audit (id TEXT NOT NULL)');
+    await db.prisma.$executeRawUnsafe(
+      'CREATE TRIGGER audit_repair AFTER UPDATE OF canonicalUrl ON Application BEGIN INSERT INTO repair_audit VALUES (NEW.id); END',
+    );
+    await applications.apply({ url: 'https://example.test/one', status: 'saved' });
+    expect(
+      await db.prisma.application.findUniqueOrThrow({ where: { id: 'legacy' } }),
+    ).toMatchObject({ canonicalUrl: 'v1:', updatedAt });
+    await applications.apply({ url: 'https://example.test/two', status: 'saved' });
+    expect(
+      await db.prisma.$queryRawUnsafe<{ id: string }[]>('SELECT id FROM repair_audit'),
+    ).toEqual([{ id: 'legacy' }]);
+    await expect(
+      applications.apply({ url: 'mailto:jobs@example.test', status: 'saved' }),
+    ).rejects.toBeInstanceOf(DuplicateApplicationError);
+    expect((await applications.create({ url: 'mailto:other@example.test' })).canonicalUrl).toBe(
+      'v1:',
+    );
+  });
+
+  it('limits repair writes while finding duplicates in remaining stale rows', async () => {
+    await db.prisma.application.createMany({
+      data: Array.from({ length: 101 }, (_, index) => ({
+        id: `legacy-${String(index).padStart(3, '0')}`,
+        url: `https://example.test/jobs/${String(index)}?utm_source=x`,
+      })),
+    });
+    await expect(
+      applications.apply({ url: 'https://example.test/jobs/100#apply', status: 'saved' }),
+    ).rejects.toBeInstanceOf(DuplicateApplicationError);
+    await applications.apply({ url: 'https://other.test/job', status: 'saved' });
+    expect(await db.prisma.application.count({ where: { canonicalUrl: null } })).toBe(1);
+  });
+
   it('creates separate applications for distinct route fragments', async () => {
     const first = await applications.apply({
       url: 'https://board.test/#/job/1',

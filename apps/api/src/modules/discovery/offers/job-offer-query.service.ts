@@ -182,10 +182,16 @@ export class JobOfferQueryService {
       const parsed = new URL(trimmed);
       href = parsed.href;
       if (canonical !== null) {
-        const path = new URL(canonical).pathname;
-        prefixes.push(`${parsed.origin}${path}`);
+        const rawPath =
+          parsed.pathname.length > 1 && parsed.pathname.endsWith('/')
+            ? parsed.pathname.slice(0, -1)
+            : parsed.pathname;
+        const paths = new Set([rawPath, new URL(canonical).pathname]);
         const defaultPort = parsed.protocol === 'https:' ? '443' : '80';
-        if (!parsed.port) prefixes.push(`${parsed.origin}:${defaultPort}${path}`);
+        for (const path of paths) {
+          prefixes.push(`${parsed.origin}${path}`);
+          if (!parsed.port) prefixes.push(`${parsed.origin}:${defaultPort}${path}`);
+        }
       }
     } catch {
       /* Exact matching remains available. */

@@ -85,7 +85,7 @@ model JobOffer {
   externalId String
   /// Canonical job page on the source. Required for attribution and is where the user applies.
   url        String
-  /// Versioned canonical URL key for indexed lookup; null for legacy or non-HTTP URLs.
+  /// Versioned canonical URL key for indexed lookup; null for unrepaired legacy URLs; an empty versioned key marks non-HTTP URLs.
   canonicalUrl String?
 
   title      String
@@ -250,7 +250,7 @@ model Application {
 
   /// Where to apply, copied when the application is created so it survives the posting row.
   url               String
-  /// Versioned canonical URL key for indexed lookup; null for legacy or non-HTTP URLs.
+  /// Versioned canonical URL key for indexed lookup; null for unrepaired legacy URLs; an empty versioned key marks non-HTTP URLs.
   canonicalUrl      String?
   /// Snapshot of the posting title, `null` when unknown (a bare-URL application).
   title             String?

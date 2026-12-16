@@ -1,7 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-import { canonicalJobUrlKey, CANONICAL_URL_VERSION } from '../../http/index.js';
+import {
+  canonicalJobUrlKey,
+  CANONICAL_URL_NO_KEY,
+  CANONICAL_URL_VERSION,
+} from '../../http/index.js';
 
 import type { Env } from '../../config/env.js';
 
@@ -245,13 +249,33 @@ export class ApplicationsService {
           throw new DuplicateApplicationError('offer', owner.id, offer?.jobOfferId);
         const candidates = await tx.application.findMany({
           where: {
-            ...(key === null ? { url } : { canonicalUrl: key }),
+            ...(key === null
+              ? { url }
+              : {
+                  OR: [
+                    { canonicalUrl: key },
+                    { canonicalUrl: null },
+                    { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
+                  ],
+                }),
             status: { notIn: FINAL_STATUSES },
           },
-          select: { id: true, url: true, jobOfferId: true, status: true, createdAt: true },
+          select: {
+            id: true,
+            url: true,
+            canonicalUrl: true,
+            jobOfferId: true,
+            status: true,
+            createdAt: true,
+          },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         });
-        const sameUrl = candidates;
+        const sameUrl =
+          key === null
+            ? candidates
+            : candidates.filter(
+                (row) => row.canonicalUrl === key || canonicalJobUrlKey(row.url) === key,
+              );
         const unlinked =
           offer && !owner ? sameUrl.find((row) => row.jobOfferId === null) : undefined;
         if (offer && unlinked) {
@@ -306,11 +330,16 @@ export class ApplicationsService {
         ],
       },
       select: { id: true, url: true, updatedAt: true },
+      orderBy: { id: 'asc' },
+      take: 100,
     });
     for (const row of rows) {
       await tx.application.update({
         where: { id: row.id },
-        data: { canonicalUrl: canonicalJobUrlKey(row.url), updatedAt: row.updatedAt },
+        data: {
+          canonicalUrl: canonicalJobUrlKey(row.url) ?? CANONICAL_URL_NO_KEY,
+          updatedAt: row.updatedAt,
+        },
       });
     }
   }
@@ -507,7 +536,7 @@ export class ApplicationsService {
       application = await tx.application.create({
         data: {
           url,
-          canonicalUrl: canonicalJobUrlKey(url),
+          canonicalUrl: canonicalJobUrlKey(url) ?? CANONICAL_URL_NO_KEY,
           jobOfferId,
           title: optionalText(input.title),
           company: optionalText(input.company),

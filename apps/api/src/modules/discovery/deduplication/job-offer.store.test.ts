@@ -90,6 +90,34 @@ describe('JobOfferStore', () => {
     expect(rows.every((row) => row.updatedAt.getTime() === T1.getTime())).toBe(true);
   });
 
+  it('marks non-HTTP offers once and rejects invalid repair batch sizes', async () => {
+    await database.prisma.jobOffer.create({
+      data: {
+        id: 'legacy',
+        source: 'old',
+        externalId: 'old',
+        url: 'mailto:jobs@example.test',
+        title: 'Title',
+        company: 'Company',
+        updatedAt: T1,
+      },
+    });
+    await database.prisma.$executeRawUnsafe('CREATE TABLE repair_audit (id TEXT NOT NULL)');
+    await database.prisma.$executeRawUnsafe(
+      'CREATE TRIGGER audit_repair AFTER UPDATE OF canonicalUrl ON JobOffer BEGIN INSERT INTO repair_audit VALUES (NEW.id); END',
+    );
+    await store.repairCanonicalUrls();
+    await store.repairCanonicalUrls();
+    expect(
+      await database.prisma.$queryRawUnsafe<{ id: string }[]>('SELECT id FROM repair_audit'),
+    ).toEqual([{ id: 'legacy' }]);
+    expect(
+      await database.prisma.jobOffer.findUniqueOrThrow({ where: { id: 'legacy' } }),
+    ).toMatchObject({ canonicalUrl: 'v1:', updatedAt: T1 });
+    await expect(store.repairCanonicalUrls(undefined, 0)).rejects.toThrow(RangeError);
+    await expect(store.repairCanonicalUrls(undefined, -1)).rejects.toThrow(RangeError);
+  });
+
   it('maps every NormalizedJob column and writes locations and fingerprint on insert', async () => {
     const job = fakeJob('getonbrd', {
       externalId: 'senior-frontend-acme',

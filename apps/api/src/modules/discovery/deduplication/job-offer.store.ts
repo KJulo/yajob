@@ -10,7 +10,11 @@ import {
   Prisma,
   PrismaService,
 } from '../../../database/index.js';
-import { canonicalJobUrlKey, CANONICAL_URL_VERSION } from '../../../http/index.js';
+import {
+  canonicalJobUrlKey,
+  CANONICAL_URL_NO_KEY,
+  CANONICAL_URL_VERSION,
+} from '../../../http/index.js';
 import { computeJobFingerprint } from './fingerprint.js';
 
 /** Stored `JobOffer` row with its parsed `JobOfferLocation` rows loaded. */
@@ -177,6 +181,9 @@ export class JobOfferStore {
 
   /** Repair stale keys in bounded write-first transactions, without recording activity. */
   async repairCanonicalUrls(signal?: AbortSignal, chunkSize = 500): Promise<void> {
+    if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) {
+      throw new RangeError('chunkSize must be a positive integer');
+    }
     let lastId = '';
     while (!signal?.aborted) {
       const rows = await this.runSerializableTransaction(async (tx) => {
@@ -196,7 +203,10 @@ export class JobOfferStore {
         for (const row of batch)
           await tx.jobOffer.update({
             where: { id: row.id },
-            data: { canonicalUrl: canonicalJobUrlKey(row.url), updatedAt: row.updatedAt },
+            data: {
+              canonicalUrl: canonicalJobUrlKey(row.url) ?? CANONICAL_URL_NO_KEY,
+              updatedAt: row.updatedAt,
+            },
           });
         return batch;
       });
@@ -489,7 +499,7 @@ export class JobOfferStore {
         source: job.source,
         externalId: job.externalId,
         url: job.url,
-        canonicalUrl: canonicalJobUrlKey(job.url),
+        canonicalUrl: canonicalJobUrlKey(job.url) ?? CANONICAL_URL_NO_KEY,
         title: job.title,
         company: job.company.name,
         companyUrl: job.company.url,
@@ -559,7 +569,7 @@ export class JobOfferStore {
 
     const updateData: Prisma.JobOfferUncheckedUpdateInput = {
       url: job.url,
-      canonicalUrl: canonicalJobUrlKey(job.url),
+      canonicalUrl: canonicalJobUrlKey(job.url) ?? CANONICAL_URL_NO_KEY,
       title: job.title,
       company: job.company.name,
       companyUrl: job.company.url ?? existing.companyUrl,
