@@ -1,9 +1,9 @@
 // `postinstall`: generate the Prisma client when the Prisma CLI is installed.
 //
-// The CLI is a devDependency, so a production install (`pnpm install --prod`) does not have it and
-// does not need it: the generated client is compiled into `dist` by `pnpm build`, which a
-// production image runs in its build stage. Only a missing CLI is skipped; when the CLI is present,
-// a failing `prisma generate` still fails the install.
+// Prisma is a production dependency; generating the client during a production install is fine
+// when the schema and source are available. Only a missing CLI is skipped; when present, a failing
+// `prisma generate` still fails the install. The Docker deployment skips lifecycle scripts because
+// it copies the already-built client instead.
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';

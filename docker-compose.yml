@@ -1,0 +1,25 @@
+services:
+  api:
+    build: .
+    # Change 127.0.0.1 to 0.0.0.0 to expose the API; it has no authentication yet.
+    ports:
+      - '127.0.0.1:3001:3001'
+    volumes:
+      - yajob-data:/data
+    restart: unless-stopped
+    init: true
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3001/api/v1/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  yajob-data:
