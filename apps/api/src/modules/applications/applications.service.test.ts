@@ -15,6 +15,7 @@ import {
   FollowUpOnFinalApplicationError,
   InvalidApplicationInputError,
   InvalidStatusTransitionError,
+  DuplicateApplicationError,
   JobOfferNotFoundError,
 } from './application.errors.js';
 import type { Env } from '../../config/env.js';
@@ -53,6 +54,101 @@ describe('ApplicationsService', () => {
   async function tick(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
+
+  it('creates separate applications for distinct route fragments', async () => {
+    const first = await applications.apply({
+      url: 'https://board.test/#/job/1',
+      status: 'applied',
+    });
+    const second = await applications.apply({
+      url: 'https://board.test/#/job/2',
+      status: 'applied',
+    });
+    expect(first.kind).toBe('created');
+    expect(second.kind).toBe('created');
+    expect(await db.prisma.application.count()).toBe(2);
+  });
+
+  it('links, changes status and adds a note atomically in event order', async () => {
+    await seedOffer('atomic');
+    const original = await applications.create({
+      url: 'https://example.com/jobs/atomic/?utm_x=y',
+      status: 'saved',
+    });
+    const result = await applications.apply({
+      url: 'https://example.com/jobs/atomic#x',
+      offer: { jobOfferId: 'atomic', title: 'Title' },
+      status: 'applied',
+      note: 'hello',
+    });
+    expect(result).toMatchObject({
+      kind: 'linked',
+      application: { id: original.id, title: 'Title' },
+      statusChange: { from: 'saved', to: 'applied' },
+    });
+    const events = await applications.history(original.id);
+    expect(events.map((event) => event.type)).toEqual([
+      'created',
+      'job_offer_linked',
+      'status_changed',
+      'note',
+    ]);
+    expect(
+      events.every(
+        (event, i) =>
+          i === 0 || event.createdAt.getTime() > (events[i - 1]?.createdAt.getTime() ?? Infinity),
+      ),
+    ).toBe(true);
+  });
+
+  it('rolls back a link on a blank note and keeps an incompatible status', async () => {
+    await seedOffer('atomic');
+    const app = await applications.create({
+      url: 'https://example.com/jobs/atomic',
+      status: 'applied',
+    });
+    await expect(
+      applications.apply({
+        url: app.url,
+        offer: { jobOfferId: 'atomic' },
+        status: 'saved',
+        note: ' ',
+      }),
+    ).rejects.toBeInstanceOf(InvalidApplicationInputError);
+    expect((await applications.get(app.id)).jobOfferId).toBeNull();
+    const result = await applications.apply({
+      url: app.url,
+      offer: { jobOfferId: 'atomic' },
+      status: 'saved',
+    });
+    expect(result).toMatchObject({ kind: 'linked', statusKept: 'applied' });
+    await expect(
+      applications.apply({ url: app.url, offer: { jobOfferId: 'atomic' }, status: 'applied' }),
+    ).rejects.toMatchObject({ reason: 'offer', applicationId: app.id });
+    await expect(applications.apply({ url: app.url, status: 'applied' })).rejects.toBeInstanceOf(
+      DuplicateApplicationError,
+    );
+  });
+
+  it('keeps an offer owned by a final application when creating a new one', async () => {
+    await seedOffer('atomic');
+    const old = await applications.create({
+      url: 'https://example.com/old',
+      jobOfferId: 'atomic',
+      status: 'applied',
+    });
+    await applications.changeStatus(old.id, 'withdrawn');
+    const result = await applications.apply({
+      url: 'https://example.com/new',
+      offer: { jobOfferId: 'atomic' },
+      status: 'saved',
+    });
+    expect(result).toMatchObject({
+      kind: 'created',
+      application: { jobOfferId: null },
+      offerOwner: { id: old.id, status: 'withdrawn' },
+    });
+  });
 
   it('updates reminders with activity and clears them for final statuses', async () => {
     const check = (application: { updatedAt: Date; followUpAt: Date | null }) => {

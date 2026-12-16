@@ -88,15 +88,40 @@ describe('JobOfferQueryService', () => {
     await seedOffer({ id: 'later', url, firstSeenAt: T2 });
     await seedOffer({ id: 'b', url, firstSeenAt: T1 });
     const oldest = await seedOffer({ id: 'a', url, firstSeenAt: T1, unpublishedAt: T3 });
-    expect(await service.findByUrl(['https://example.com/other', url])).toEqual({
-      id: oldest.id,
-      url: oldest.url,
-      title: oldest.title,
-      company: oldest.company,
-      source: oldest.source,
+    expect(await service.findByUrl('https://example.com/shared/?utm_source=test#fragment')).toEqual(
+      {
+        id: oldest.id,
+        url: oldest.url,
+        title: oldest.title,
+        company: oldest.company,
+        source: oldest.source,
+      },
+    );
+    expect(await service.findByUrl('https://example.com/other')).toBeNull();
+  });
+
+  it('does not fetch offers on a different path of the same origin', async () => {
+    await seedOffer({ id: 'target', url: 'https://example.com/jobs/target/?utm_source=test' });
+    await seedOffer({ id: 'other', url: 'https://example.com/jobs/other' });
+    const delegate = moduleRef.get(PrismaService).jobOffer;
+    const original = delegate.findMany.bind(delegate);
+    let fetchedIds: string[] = [];
+    vi.spyOn(delegate, 'findMany').mockImplementation(((args: Prisma.JobOfferFindManyArgs) =>
+      original(args).then((rows) => {
+        fetchedIds = rows.map((row) => row.id);
+        return rows;
+      })) as unknown as typeof delegate.findMany);
+    expect(await service.findByUrl('https://example.com/jobs/target#apply')).toMatchObject({
+      id: 'target',
     });
-    expect(await service.findByUrl([])).toBeNull();
-    expect(await service.findByUrl(['https://example.com/shared/'])).toBeNull();
+    expect(fetchedIds).toEqual(['target']);
+  });
+
+  it('finds distinct offers identified by route fragments', async () => {
+    await seedOffer({ id: 'one', url: 'https://board.test/#/job/1' });
+    await seedOffer({ id: 'two', url: 'https://board.test/#/job/2' });
+    expect(await service.findByUrl('https://board.test/#/job/1')).toMatchObject({ id: 'one' });
+    expect(await service.findByUrl('https://board.test/#/job/2')).toMatchObject({ id: 'two' });
   });
 
   it('hides cross-source duplicates and unpublished offers by default and includes them with includeAll', async () => {

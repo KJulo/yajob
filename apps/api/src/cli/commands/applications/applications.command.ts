@@ -6,7 +6,7 @@ import {
   ApplicationNotFoundError,
   ApplicationsService,
   ApplicationStatus,
-  canTransition,
+  DuplicateApplicationError,
   InvalidStatusTransitionError,
   JobOfferNotFoundError,
 } from '../../../modules/applications/index.js';
@@ -32,20 +32,6 @@ function parseNote(value: string): string {
   rejectUnsafeTextChars(note, 'The note');
   if (!note) throw new CliError('The note cannot be empty.');
   return note;
-}
-function quoteNote(note: string): string {
-  return escapeTerminalText("'" + note.replaceAll("'", "'\\''") + "'");
-}
-function isFinal(status: ApplicationStatus): boolean {
-  return Object.hasOwn(ALLOWED_TRANSITIONS, status) && ALLOWED_TRANSITIONS[status].length === 0;
-}
-function hrefOf(text: string): string {
-  const value = trimAsciiWhitespace(text);
-  try {
-    return new URL(value).href;
-  } catch {
-    return value;
-  }
 }
 function applicationTarget(application: {
   jobOfferId: string | null;
@@ -90,142 +76,85 @@ export class ApplyCommand extends CommandRunner {
     if (status !== 'saved' && status !== 'applied')
       throw new CliError('Initial status must be saved or applied.');
     const note = options.note === undefined ? undefined : parseNote(options.note);
-    let input: {
-      url: string;
-      jobOfferId?: string;
-      title?: string;
-      company?: string;
-      source?: string;
-    };
-    let targetHref: string;
+    let offer: { id: string; url: string; title: string; company: string; source: string } | null;
+    let url: string;
     if (value.includes('://')) {
       rejectUnsafeTextChars(value, 'The URL');
       try {
-        const url = new URL(value);
-        if (url.protocol !== 'http:' && url.protocol !== 'https:')
+        const parsed = new URL(value);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
           throw new Error('Invalid protocol');
-        input = { url: url.href };
-        targetHref = url.href;
+        url = parsed.href;
       } catch {
         throw new CliError('Invalid URL. Expected an HTTP or HTTPS URL.');
       }
-      const offer = await this.offers.findByUrl([...new Set([value, input.url])]);
-      if (offer !== null) input = { ...offer, jobOfferId: offer.id };
+      offer = await this.offers.findByUrl(value);
+      if (offer) url = offer.url;
     } else {
-      const offer = await this.offers.findById(value);
-      if (offer === null)
+      offer = await this.offers.findById(value);
+      if (!offer)
         throw new CliError(
           `${missingOffer(value).message} To apply to a URL, include http:// or https://.`,
         );
-      input = { ...offer, jobOfferId: offer.id };
-      targetHref = hrefOf(offer.url);
+      url = offer.url;
     }
     try {
-      const all = await this.applications.list();
-      const sameUrl = all
-        .filter((app) => !isFinal(app.status) && hrefOf(app.url) === targetHref)
-        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
-      const existing =
-        input.jobOfferId === undefined
-          ? undefined
-          : all.find((app) => app.jobOfferId === input.jobOfferId);
-      if (input.jobOfferId !== undefined) {
-        if (existing && !isFinal(existing.status))
-          throw new CliError(
-            `Job offer "${escapeTerminalText(input.jobOfferId)}" already has application ${escapeTerminalText(existing.id)}.`,
-          );
-        const unlinked = existing ? undefined : sameUrl.find((app) => app.jobOfferId === null);
-        if (unlinked) {
-          const offerId = input.jobOfferId;
-          let application;
-          try {
-            application = await this.applications.linkJobOffer(unlinked.id, {
-              jobOfferId: offerId,
-              title: input.title ?? null,
-              company: input.company ?? null,
-              source: input.source ?? null,
-            });
-          } catch (error) {
-            if (error instanceof ApplicationNotFoundError) throw missingApplication(unlinked.id);
-            if (error instanceof ApplicationJobOfferConflictError) {
-              if (error.reason === 'already-linked')
-                throw new CliError(
-                  `Application ${escapeTerminalText(unlinked.id)} was linked to another job offer meanwhile; try again.`,
-                );
-              throw new CliError(
-                `Job offer "${escapeTerminalText(offerId)}" already has an application.`,
-              );
-            }
-            throw error;
-          }
-          const id = escapeTerminalText(application.id);
-          const escapedOfferId = escapeTerminalText(offerId);
-          this.output.line(
-            `Linked existing application ${id} to job offer ${escapedOfferId}: ${applicationTarget(application)}`,
-          );
-          if (status !== application.status) {
-            if (canTransition(application.status, status)) {
-              try {
-                const updated = await this.applications.changeStatus(application.id, status);
-                this.output.line(
-                  `Application ${id}: ${updated.previousStatus} → ${updated.application.status}`,
-                );
-              } catch (error) {
-                if (error instanceof ApplicationNotFoundError)
-                  throw missingApplication(application.id);
-                const message = escapeTerminalText(
-                  error instanceof Error ? error.message : String(error),
-                );
-                throw new CliError(
-                  `Linked application ${id} to job offer ${escapedOfferId}, but changing the status failed: ${message}. Finish with: yajob status ${id} ${status}${note === undefined ? '' : ` && yajob note ${id} -- ${quoteNote(note)}`}`,
-                );
-              }
-            } else {
-              this.output.line(
-                `Application ${id} stays ${application.status}; it cannot move to ${status}.`,
-              );
-            }
-          }
-          if (note !== undefined) {
-            try {
-              await this.applications.addNote(application.id, note);
-            } catch (error) {
-              if (error instanceof ApplicationNotFoundError)
-                throw missingApplication(application.id);
-              const message = escapeTerminalText(
-                error instanceof Error ? error.message : String(error),
-              );
-              throw new CliError(
-                `Linked application ${id} to job offer ${escapedOfferId}, but adding the note failed: ${message}. Finish with: yajob note ${id} -- ${quoteNote(note)}`,
-              );
-            }
-          }
-          return;
-        }
-      }
-      if (sameUrl[0])
-        throw new CliError(
-          `Application ${escapeTerminalText(sameUrl[0].id)} already exists for this URL.`,
-        );
-      const { jobOfferId, ...snapshot } = input;
-      const application = await this.applications.create({
-        ...snapshot,
-        ...(!existing && jobOfferId !== undefined && { jobOfferId }),
+      const result = await this.applications.apply({
+        url,
         status,
         ...(note !== undefined && { note }),
+        ...(offer && {
+          offer: {
+            jobOfferId: offer.id,
+            title: offer.title,
+            company: offer.company,
+            source: offer.source,
+          },
+        }),
       });
-      this.output.line(
-        `Created application ${escapeTerminalText(application.id)} (${application.status}): ${applicationTarget(application)}`,
-      );
-      if (existing && jobOfferId !== undefined)
+      const { application } = result;
+      const id = escapeTerminalText(application.id);
+      if (result.kind === 'created') {
         this.output.line(
-          `Not linked: job offer ${escapeTerminalText(jobOfferId)} belongs to the earlier application ${escapeTerminalText(existing.id)} (${existing.status}).`,
+          `Created application ${id} (${application.status}): ${applicationTarget(application)}`,
         );
+        if (result.offerOwner && offer)
+          this.output.line(
+            `Not linked: job offer ${escapeTerminalText(offer.id)} belongs to the earlier application ${escapeTerminalText(result.offerOwner.id)} (${result.offerOwner.status}).`,
+          );
+      } else {
+        this.output.line(
+          `Linked existing application ${id} to job offer ${escapeTerminalText(offer?.id ?? '')}: ${applicationTarget(application)}`,
+        );
+        if (result.statusChange)
+          this.output.line(
+            `Application ${id}: ${result.statusChange.from} → ${result.statusChange.to}`,
+          );
+        if (result.statusKept)
+          this.output.line(
+            `Application ${id} stays ${result.statusKept}; it cannot move to ${status}.`,
+          );
+      }
     } catch (error) {
-      if (error instanceof ApplicationJobOfferConflictError)
+      if (error instanceof DuplicateApplicationError) {
+        if (error.reason === 'offer')
+          throw new CliError(
+            `Job offer "${escapeTerminalText(error.jobOfferId ?? '')}" already has application ${escapeTerminalText(error.applicationId)}.`,
+          );
+        throw new CliError(
+          `Application ${escapeTerminalText(error.applicationId)} already exists for this URL.`,
+        );
+      }
+      if (error instanceof ApplicationNotFoundError) throw missingApplication(error.applicationId);
+      if (error instanceof ApplicationJobOfferConflictError) {
+        if (error.reason === 'already-linked')
+          throw new CliError(
+            `Application ${escapeTerminalText(error.applicationId ?? '')} was linked to another job offer meanwhile; try again.`,
+          );
         throw new CliError(
           `Job offer "${escapeTerminalText(error.jobOfferId)}" already has an application.`,
         );
+      }
       if (error instanceof JobOfferNotFoundError) throw missingOffer(error.jobOfferId);
       throw error;
     }

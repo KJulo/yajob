@@ -50,6 +50,7 @@
     "@vitest/coverage-v8": "^5.1.2",
     "concurrently": "^10.1.0",
     "prisma": "^7.10.1",
+    "tsx": "^4.23.16",
     "vitest": "^5.1.2"
   }
 }
