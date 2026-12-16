@@ -9,7 +9,11 @@ import {
   Prisma,
   PrismaService,
 } from '../../../database/index.js';
-import { canonicalJobUrlKey } from '../../../http/index.js';
+import {
+  CANONICAL_URL_NO_KEY,
+  CANONICAL_URL_VERSION,
+  canonicalJobUrlKey,
+} from '../../../http/index.js';
 import { JobOfferStore } from '../deduplication/job-offer.store.js';
 import { JobOfferQueryService } from './job-offer-query.service.js';
 
@@ -18,6 +22,12 @@ const T2 = new Date('2026-12-05T10:00:00.000Z');
 const T3 = new Date('2026-12-10T10:00:00.000Z');
 const T4 = new Date('2026-12-12T10:00:00.000Z');
 const T5 = new Date('2026-12-13T10:00:00.000Z');
+
+function requireKey(url: string): string {
+  const key = canonicalJobUrlKey(url);
+  if (key === null) throw new Error(`Expected canonical key for ${url}`);
+  return key;
+}
 
 describe('JobOfferQueryService', () => {
   let database: TestDatabase;
@@ -82,22 +92,25 @@ describe('JobOfferQueryService', () => {
   it('looks up multiple indexed keys in a single query', async () => {
     const one = 'https://example.com/jobs/one';
     const two = 'https://example.com/jobs/two';
-    await seedOffer({ id: 'one', url: one, canonicalUrl: `v1:${one}` });
-    await seedOffer({ id: 'two', url: two, canonicalUrl: `v1:${two}` });
+    const oneKey = requireKey(one);
+    const twoKey = requireKey(two);
+    await seedOffer({ id: 'one', url: one, canonicalUrl: oneKey });
+    await seedOffer({ id: 'two', url: two, canonicalUrl: twoKey });
     const find = vi.spyOn(moduleRef.get(PrismaService).jobOffer, 'findMany');
-    const result = await service.findByCanonicalUrls([`v1:${one}`, `v1:${two}`]);
+    const result = await service.findByCanonicalUrls([oneKey, twoKey]);
     expect(result.size).toBe(2);
     expect(find).toHaveBeenCalledOnce();
   });
 
   it('chooses the same oldest offer by canonical key, including stale rows and ties', async () => {
     const url = 'https://example.com/jobs/shared';
-    await seedOffer({ id: 'z', url, canonicalUrl: `v1:${url}`, firstSeenAt: T2 });
+    const key = requireKey(url);
+    await seedOffer({ id: 'z', url, canonicalUrl: key, firstSeenAt: T2 });
     await seedOffer({ id: 'b', url: `${url}?utm_source=x`, canonicalUrl: null, firstSeenAt: T1 });
-    await seedOffer({ id: 'a', url, canonicalUrl: `v1:${url}`, firstSeenAt: T1 });
-    const result = await service.findByCanonicalUrls([`v1:${url}`]);
-    expect(result.get(`v1:${url}`)).toEqual(await service.findAllByUrl(url));
-    expect(result.get(`v1:${url}`)).toMatchObject([{ id: 'a' }, { id: 'b' }, { id: 'z' }]);
+    await seedOffer({ id: 'a', url, canonicalUrl: key, firstSeenAt: T1 });
+    const result = await service.findByCanonicalUrls([key]);
+    expect(result.get(key)).toEqual(await service.findAllByUrl(url));
+    expect(result.get(key)).toMatchObject([{ id: 'a' }, { id: 'b' }, { id: 'z' }]);
   });
 
   it.each([
@@ -105,7 +118,7 @@ describe('JobOfferQueryService', () => {
     ['https://x.com/jobs/~dev', 'https://x.com/jobs/%7edev/'],
   ])('finds the stale offer %s for %s by key and by URL', async (stored, wanted) => {
     await seedOffer({ id: 'tilde', url: stored, canonicalUrl: null });
-    const key = `v1:https://x.com/jobs/~dev`;
+    const key = requireKey('https://x.com/jobs/~dev');
     const byKey = await service.findByCanonicalUrls([key]);
     expect(byKey.get(key)).toMatchObject([{ id: 'tilde' }]);
     expect(await service.findAllByUrl(wanted)).toEqual(byKey.get(key));
@@ -162,7 +175,7 @@ describe('JobOfferQueryService', () => {
     await seedOffer({
       id: 'indexed',
       url: 'https://user:pw@example.com/jobs/indexed?utm_x=y',
-      canonicalUrl: 'v1:https://example.com/jobs/indexed',
+      canonicalUrl: requireKey('https://example.com/jobs/indexed'),
     });
     expect(await service.findByUrl('https://example.com/jobs/port')).toMatchObject({ id: 'port' });
     expect(await service.findByUrl('https://example.com/jobs/indexed')).toMatchObject({
@@ -171,16 +184,17 @@ describe('JobOfferQueryService', () => {
   });
 
   it('performs no write and queries the canonical index directly when no offers are stale', async () => {
+    const indexedKey = requireKey('https://example.test/jobs/1');
     await seedOffer({
       id: 'indexed',
       url: 'https://example.test/jobs/1?utm_x=y',
-      canonicalUrl: 'v1:https://example.test/jobs/1',
+      canonicalUrl: indexedKey,
       updatedAt: T1,
     });
     await seedOffer({
       id: 'non-http',
       url: 'mailto:jobs@example.test',
-      canonicalUrl: 'v1:',
+      canonicalUrl: CANONICAL_URL_NO_KEY,
       updatedAt: T2,
     });
     const prisma = moduleRef.get(PrismaService);
@@ -192,7 +206,7 @@ describe('JobOfferQueryService', () => {
     expect(transactionSpy).not.toHaveBeenCalled();
     expect(findManySpy).toHaveBeenCalledTimes(1);
     expect(findManySpy.mock.calls.map(([args]) => args?.where)).toEqual([
-      { canonicalUrl: 'v1:https://example.test/jobs/1' },
+      { canonicalUrl: indexedKey },
     ]);
     const rows = await database.prisma.jobOffer.findMany({ orderBy: { id: 'asc' } });
     expect(rows.map((row) => [row.id, row.updatedAt.getTime()])).toEqual([
@@ -202,7 +216,11 @@ describe('JobOfferQueryService', () => {
   });
 
   it('matches non-canonicalizable input by exact URL only', async () => {
-    await seedOffer({ id: 'mail', url: 'mailto:jobs@example.test', canonicalUrl: 'v1:' });
+    await seedOffer({
+      id: 'mail',
+      url: 'mailto:jobs@example.test',
+      canonicalUrl: CANONICAL_URL_NO_KEY,
+    });
     const delegate = moduleRef.get(PrismaService).jobOffer;
     const spy = vi.spyOn(delegate, 'findMany');
     expect(await service.findByUrl('mailto:jobs@example.test')).toMatchObject({ id: 'mail' });
@@ -222,10 +240,38 @@ describe('JobOfferQueryService', () => {
     expect(
       await database.prisma.jobOffer.findUniqueOrThrow({ where: { id: 'legacy' } }),
     ).toMatchObject({
-      canonicalUrl: 'v1:https://x.test/jobs/1',
+      canonicalUrl: requireKey('https://x.test/jobs/1'),
       updatedAt: T1,
     });
   });
+
+  it.each(['findAllByUrl', 'findByCanonicalUrls'] as const)(
+    'repairs a v1-keyed offer to v2 during %s without changing updatedAt',
+    async (method) => {
+      const storedUrl = 'https://acme.example/careers?department=eng&fbclid=1#backend';
+      const lookupUrl = 'https://acme.example/careers?department=eng#backend';
+      const v2Key = requireKey(lookupUrl);
+      expect(v2Key.startsWith('v2:')).toBe(true);
+      // Deliberately store an old v1 key (before tracking removal and listing filter anchor rules).
+      await seedOffer({
+        id: 'v1-offer',
+        url: storedUrl,
+        canonicalUrl: 'v1:https://acme.example/careers?department=eng&fbclid=1',
+        updatedAt: T1,
+      });
+      const matches =
+        method === 'findAllByUrl'
+          ? await service.findAllByUrl(lookupUrl)
+          : ((await service.findByCanonicalUrls([v2Key])).get(v2Key) ?? []);
+      expect(matches).toMatchObject([{ id: 'v1-offer', url: storedUrl }]);
+      expect(
+        await database.prisma.jobOffer.findUniqueOrThrow({ where: { id: 'v1-offer' } }),
+      ).toMatchObject({
+        canonicalUrl: v2Key,
+        updatedAt: T1,
+      });
+    },
+  );
 
   describe('rare URL spellings', () => {
     const rareCases = [
@@ -233,31 +279,31 @@ describe('JobOfferQueryService', () => {
         label: 'userinfo',
         stored: 'https://user:pw@www.getonbrd.com/jobs/programming/backend-acme',
         lookup: 'https://www.getonbrd.com/jobs/programming/backend-acme',
-        key: 'v1:https://www.getonbrd.com/jobs/programming/backend-acme',
+        key: `${CANONICAL_URL_VERSION}:https://www.getonbrd.com/jobs/programming/backend-acme`,
       },
       {
         label: 'escape case',
         stored: 'https://example.com/jobs/dise%c3%b1ador',
         lookup: 'https://example.com/jobs/dise%C3%B1ador',
-        key: 'v1:https://example.com/jobs/dise%C3%B1ador',
+        key: `${CANONICAL_URL_VERSION}:https://example.com/jobs/dise%C3%B1ador`,
       },
       {
         label: 'escaped unreserved letters',
         stored: 'https://example.com/jobs/%64ev-123',
         lookup: 'https://example.com/jobs/dev-123',
-        key: 'v1:https://example.com/jobs/dev-123',
+        key: `${CANONICAL_URL_VERSION}:https://example.com/jobs/dev-123`,
       },
       {
         label: 'Unicode host',
         stored: 'https://bücher.example/jobs/1',
         lookup: 'https://xn--bcher-kva.example/jobs/1',
-        key: 'v1:https://xn--bcher-kva.example/jobs/1',
+        key: `${CANONICAL_URL_VERSION}:https://xn--bcher-kva.example/jobs/1`,
       },
       {
         label: 'raw non-ASCII path',
         stored: 'https://example.com/empleos/diseñador-1',
         lookup: 'https://example.com/empleos/dise%C3%B1ador-1',
-        key: 'v1:https://example.com/empleos/dise%C3%B1ador-1',
+        key: `${CANONICAL_URL_VERSION}:https://example.com/empleos/dise%C3%B1ador-1`,
       },
     ] as const;
 
@@ -297,7 +343,7 @@ describe('JobOfferQueryService', () => {
       '%s orders matching offers by firstSeenAt asc, then id asc',
       async (method) => {
         const url = 'https://example.com/jobs/ordered';
-        const key = `v1:${url}`;
+        const key = requireKey(url);
         await seedOffer({
           id: 'early-b',
           url: `${url}?utm_source=stale`,
@@ -363,7 +409,7 @@ describe('JobOfferQueryService', () => {
         expect((byUrlError as DatabaseBusyError).cause).toBe(original);
 
         const byKeyError: unknown = await service
-          .findByCanonicalUrls(['v1:https://example.com/jobs/1'])
+          .findByCanonicalUrls([requireKey('https://example.com/jobs/1')])
           .catch((error: unknown) => error);
         expect(byKeyError).toBeInstanceOf(DatabaseBusyError);
         expect((byKeyError as DatabaseBusyError).cause).toBe(original);
@@ -376,9 +422,9 @@ describe('JobOfferQueryService', () => {
         const store = moduleRef.get(JobOfferStore);
         vi.spyOn(store, 'repairCanonicalUrls').mockRejectedValue(original);
         await expect(service.findAllByUrl('https://example.com/jobs/1')).rejects.toBe(original);
-        await expect(service.findByCanonicalUrls(['v1:https://example.com/jobs/1'])).rejects.toBe(
-          original,
-        );
+        await expect(
+          service.findByCanonicalUrls([requireKey('https://example.com/jobs/1')]),
+        ).rejects.toBe(original);
       },
     );
   });
@@ -393,7 +439,7 @@ describe('JobOfferQueryService', () => {
       const controller = new AbortController();
       controller.abort();
 
-      const result = await service.findByCanonicalUrls([`v1:${url}`], controller.signal);
+      const result = await service.findByCanonicalUrls([requireKey(url)], controller.signal);
 
       expect(result).toEqual(new Map());
       expect(transactionSpy).not.toHaveBeenCalled();
@@ -405,7 +451,7 @@ describe('JobOfferQueryService', () => {
 
     it('passes the signal to repairCanonicalUrls and skips querying when aborted during repair', async () => {
       const url = 'https://example.com/jobs/aborted-mid-repair';
-      const key = `v1:${url}`;
+      const key = requireKey(url);
       await seedOffer({ id: 'keyed', url, canonicalUrl: key });
       const store = moduleRef.get(JobOfferStore);
       const prisma = moduleRef.get(PrismaService);

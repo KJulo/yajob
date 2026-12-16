@@ -263,8 +263,8 @@ optional values are stored as `null`.
   (`employmentType`, `seniority.level` on a common six-level scale), but `seniority` here keeps the
   source label only. Add columns when a feature filters on them.
 
-Versioned `canonicalUrl` keys on `JobOffer` and `Application` support indexed URL lookup. Legacy URLs can have null keys; non-HTTP URLs use a versioned empty marker such as `v1:` that never matches a canonical lookup. Scrape, offer URL lookup, and application write paths repair stale versions without recording activity.
+Versioned `canonicalUrl` keys on `JobOffer` and `Application` support indexed URL lookup. Legacy URLs can have null keys; non-HTTP URLs use a versioned empty marker such as `v2:` that never matches a canonical lookup. Scrape, offer URL lookup, and application write paths repair stale versions without recording activity.
 
-Listing-page anchors identify jobs when the remaining query contains only `lang`, `locale`, `hl`, `ref`, `source`, or `gh_src` parameters; those parameters remain in the key. Generic navigation anchors such as `apply`, `top`, and `main` are discarded.
+Tracking query parameters (`utm_*` and `TRACKING_QUERY_PARAMETERS`, including `fbclid`, `gclid`, and `gh_src`) are stripped on all paths. Listing-page anchors identify jobs when the remaining query contains only ignored parameters (`lang`, `locale`, `hl`, `ref`, `source`) or listing filter parameters (such as `department`, `departments[]`, `team`, `location`, `q`, and `page`); those parameters remain in the key, while any other non-empty query parameter drops the anchor. Generic navigation and section anchors such as `apply`, `top`, `main`, `perks`, and `why-join-us` are discarded.
 
 When multiple offers share a canonical URL, URL applications and automatic scrape linking choose the oldest offer without an application, ordering by first-seen time and ID. URL apply reports an existing non-final owner as a duplicate; an offer owned by a final application remains unavailable.

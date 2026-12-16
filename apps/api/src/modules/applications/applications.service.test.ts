@@ -9,6 +9,7 @@ import {
   Prisma,
   type PrismaService,
 } from '../../database/index.js';
+import { CANONICAL_URL_NO_KEY, canonicalJobUrlKey } from '../../http/index.js';
 import {
   ApplicationJobOfferConflictError,
   ApplicationNotFoundError,
@@ -182,16 +183,17 @@ describe('ApplicationsService', () => {
 
   it('returns only the oldest unlinked application per key', async () => {
     const url = 'https://example.com/jobs/dup';
+    const key = canonicalJobUrlKey(url);
     await db.prisma.application.createMany({
       data: [
-        { id: 'b', url, canonicalUrl: `v1:${url}`, createdAt: new Date(1) },
+        { id: 'b', url, canonicalUrl: key, createdAt: new Date(1) },
         { id: 'a', url: `${url}/`, canonicalUrl: null, createdAt: new Date(1) },
-        { id: 'c', url, canonicalUrl: `v1:${url}`, createdAt: new Date(0) },
+        { id: 'c', url, canonicalUrl: key, createdAt: new Date(0) },
         { id: 'd', url: `${url}?utm_source=x`, canonicalUrl: null, createdAt: new Date(2) },
       ],
     });
     await db.prisma.application.update({ where: { id: 'c' }, data: { status: 'withdrawn' } });
-    expect(await applications.unlinkedUrlKeys()).toEqual([{ id: 'a', canonicalUrl: `v1:${url}` }]);
+    expect(await applications.unlinkedUrlKeys()).toEqual([{ id: 'a', canonicalUrl: key }]);
   });
 
   it('skips an application that disappears after the initial read', async () => {
@@ -218,7 +220,7 @@ describe('ApplicationsService', () => {
     await db.prisma.application.update({ where: { id: app.id }, data: { canonicalUrl: null } });
     expect(await applications.unlinkedUrlKeys()).toContainEqual({
       id: app.id,
-      canonicalUrl: `v1:${offer.url}`,
+      canonicalUrl: canonicalJobUrlKey(offer.url),
     });
     expect(await applications.linkByUrl([{ applicationId: app.id, offer }])).toMatchObject([
       { outcome: 'linked' },
@@ -304,12 +306,33 @@ describe('ApplicationsService', () => {
     });
     await applications.apply({ url: 'https://other.test/job', status: 'saved' });
     const repaired = await db.prisma.application.findUniqueOrThrow({ where: { id: 'old' } });
-    expect(repaired.canonicalUrl).toBe('v1:https://example.test/jobs/12');
+    expect(repaired.canonicalUrl).toBe(canonicalJobUrlKey('https://example.test/jobs/12'));
     expect(repaired.updatedAt).toEqual(updatedAt);
     expect(repaired.followUpAt).toEqual(followUpAt);
     await expect(
       applications.apply({ url: 'https://example.test/jobs/12#apply', status: 'saved' }),
     ).rejects.toBeInstanceOf(DuplicateApplicationError);
+  });
+
+  it('transitions a v1-keyed listing filter application to v2 without false duplicates', async () => {
+    const backendUrl = 'https://acme.example/careers?department=eng#backend';
+    const frontendUrl = 'https://acme.example/careers?department=eng#frontend';
+    // Deliberately store the old v1 key where `department` dropped the `#backend` anchor.
+    await db.prisma.application.create({
+      data: {
+        id: 'v1-backend',
+        url: backendUrl,
+        canonicalUrl: 'v1:https://acme.example/careers?department=eng',
+      },
+    });
+    const created = await applications.apply({ url: frontendUrl, status: 'saved' });
+    expect(created.kind).toBe('created');
+    expect(
+      (await db.prisma.application.findUniqueOrThrow({ where: { id: 'v1-backend' } })).canonicalUrl,
+    ).toBe(canonicalJobUrlKey(backendUrl));
+    await expect(applications.apply({ url: backendUrl, status: 'saved' })).rejects.toMatchObject({
+      applicationId: 'v1-backend',
+    });
   });
 
   it('repairs non-HTTP URLs once and preserves exact matching', async () => {
@@ -324,7 +347,7 @@ describe('ApplicationsService', () => {
     await applications.apply({ url: 'https://example.test/one', status: 'saved' });
     expect(
       await db.prisma.application.findUniqueOrThrow({ where: { id: 'legacy' } }),
-    ).toMatchObject({ canonicalUrl: 'v1:', updatedAt });
+    ).toMatchObject({ canonicalUrl: CANONICAL_URL_NO_KEY, updatedAt });
     await applications.apply({ url: 'https://example.test/two', status: 'saved' });
     expect(
       await db.prisma.$queryRawUnsafe<{ id: string }[]>('SELECT id FROM repair_audit'),
@@ -333,7 +356,7 @@ describe('ApplicationsService', () => {
       applications.apply({ url: 'mailto:jobs@example.test', status: 'saved' }),
     ).rejects.toBeInstanceOf(DuplicateApplicationError);
     expect((await applications.create({ url: 'mailto:other@example.test' })).canonicalUrl).toBe(
-      'v1:',
+      CANONICAL_URL_NO_KEY,
     );
   });
 
@@ -369,7 +392,9 @@ describe('ApplicationsService', () => {
       service.apply({ url: 'https://example.test/jobs/indexed#apply', status: 'saved' }),
     ).rejects.toMatchObject({ applicationId: existing.id });
     const dedup = queries.find((args) => args.where?.status !== undefined);
-    expect(dedup?.where).toMatchObject({ canonicalUrl: 'v1:https://example.test/jobs/indexed' });
+    expect(dedup?.where).toMatchObject({
+      canonicalUrl: canonicalJobUrlKey('https://example.test/jobs/indexed'),
+    });
     expect(dedup?.where).not.toHaveProperty('OR');
   });
 
