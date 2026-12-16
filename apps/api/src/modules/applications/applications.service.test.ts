@@ -55,6 +55,28 @@ describe('ApplicationsService', () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 
+  it('repairs stale keys without changing activity timestamps and deduplicates by key', async () => {
+    const updatedAt = new Date('2026-01-01T00:00:00Z');
+    const followUpAt = new Date('2026-02-01T00:00:00Z');
+    await db.prisma.application.create({
+      data: {
+        id: 'old',
+        url: 'https://example.test/jobs/12?utm_source=x',
+        canonicalUrl: 'v0:old',
+        updatedAt,
+        followUpAt,
+      },
+    });
+    await applications.apply({ url: 'https://other.test/job', status: 'saved' });
+    const repaired = await db.prisma.application.findUniqueOrThrow({ where: { id: 'old' } });
+    expect(repaired.canonicalUrl).toBe('v1:https://example.test/jobs/12');
+    expect(repaired.updatedAt).toEqual(updatedAt);
+    expect(repaired.followUpAt).toEqual(followUpAt);
+    await expect(
+      applications.apply({ url: 'https://example.test/jobs/12#apply', status: 'saved' }),
+    ).rejects.toBeInstanceOf(DuplicateApplicationError);
+  });
+
   it('creates separate applications for distinct route fragments', async () => {
     const first = await applications.apply({
       url: 'https://board.test/#/job/1',

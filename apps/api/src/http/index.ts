@@ -27,4 +27,10 @@ export { MAX_RETRY_AFTER_MS } from './retry-after.js';
 export { GETONBRD_SOURCE_POLICY, LINKEDIN_SOURCE_POLICY } from './source-presets.js';
 export { defaultUserAgent } from './user-agent.js';
 
-export { canonicalJobUrl } from './canonical-url.js';
+export {
+  canonicalJobUrl,
+  canonicalJobUrlKey,
+  CANONICAL_URL_VERSION,
+  LISTING_PATH_SEGMENTS,
+} from './canonical-url.js';
+export { trimAsciiWhitespace } from './ascii-whitespace.js';

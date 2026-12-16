@@ -117,6 +117,19 @@ describe('JobOfferQueryService', () => {
     expect(fetchedIds).toEqual(['target']);
   });
 
+  it('finds stale default-port URLs and indexed current keys', async () => {
+    await seedOffer({ id: 'port', url: 'https://example.com:443/jobs/port?utm_x=y' });
+    await seedOffer({
+      id: 'indexed',
+      url: 'https://user:pw@example.com/jobs/indexed?utm_x=y',
+      canonicalUrl: 'v1:https://example.com/jobs/indexed',
+    });
+    expect(await service.findByUrl('https://example.com/jobs/port')).toMatchObject({ id: 'port' });
+    expect(await service.findByUrl('https://example.com/jobs/indexed')).toMatchObject({
+      id: 'indexed',
+    });
+  });
+
   it('finds distinct offers identified by route fragments', async () => {
     await seedOffer({ id: 'one', url: 'https://board.test/#/job/1' });
     await seedOffer({ id: 'two', url: 'https://board.test/#/job/2' });

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-import { canonicalJobUrl } from '../../http/index.js';
+import { canonicalJobUrlKey, CANONICAL_URL_VERSION } from '../../http/index.js';
 
 import type { Env } from '../../config/env.js';
 
@@ -236,20 +236,22 @@ export class ApplicationsService {
       if (offer) requireText('job offer id', offer.jobOfferId);
       return this.prisma.$transaction(async (tx) => {
         await tx.application.updateMany({ where: { id: '' }, data: { updatedAt: new Date(0) } });
-        const key = canonicalJobUrl(url);
+        await this.repairCanonicalUrlsInTx(tx);
+        const key = canonicalJobUrlKey(url);
         const owner = offer
           ? await tx.application.findFirst({ where: { jobOfferId: offer.jobOfferId } })
           : null;
         if (owner && !FINAL_STATUSES.includes(owner.status))
           throw new DuplicateApplicationError('offer', owner.id, offer?.jobOfferId);
         const candidates = await tx.application.findMany({
-          where: { status: { notIn: FINAL_STATUSES } },
+          where: {
+            ...(key === null ? { url } : { canonicalUrl: key }),
+            status: { notIn: FINAL_STATUSES },
+          },
           select: { id: true, url: true, jobOfferId: true, status: true, createdAt: true },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         });
-        const sameUrl = candidates.filter((row) =>
-          key === null ? row.url === url : canonicalJobUrl(row.url) === key,
-        );
+        const sameUrl = candidates;
         const unlinked =
           offer && !owner ? sameUrl.find((row) => row.jobOfferId === null) : undefined;
         if (offer && unlinked) {
@@ -293,6 +295,24 @@ export class ApplicationsService {
         };
       }, TRANSACTION_OPTIONS);
     });
+  }
+
+  private async repairCanonicalUrlsInTx(tx: Prisma.TransactionClient): Promise<void> {
+    const rows = await tx.application.findMany({
+      where: {
+        OR: [
+          { canonicalUrl: null },
+          { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
+        ],
+      },
+      select: { id: true, url: true, updatedAt: true },
+    });
+    for (const row of rows) {
+      await tx.application.update({
+        where: { id: row.id },
+        data: { canonicalUrl: canonicalJobUrlKey(row.url), updatedAt: row.updatedAt },
+      });
+    }
   }
 
   /** Creates an application with its `created` event, plus a `note` event when `note` is given. */
@@ -487,6 +507,7 @@ export class ApplicationsService {
       application = await tx.application.create({
         data: {
           url,
+          canonicalUrl: canonicalJobUrlKey(url),
           jobOfferId,
           title: optionalText(input.title),
           company: optionalText(input.company),

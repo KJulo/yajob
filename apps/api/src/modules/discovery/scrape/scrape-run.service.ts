@@ -274,6 +274,13 @@ export class ScrapeRunService {
         this.logger.warn(`Could not recover stale scrape runs: ${messageOf(error)}`);
       }
     }
+    if (!signal.aborted) {
+      try {
+        await this.jobOffers.repairCanonicalUrls(signal);
+      } catch (error) {
+        this.logger.warn(`Could not repair canonical URLs: ${messageOf(error)}`);
+      }
+    }
     await this.ensureRepaired(signal);
 
     const results: SourceRunResult[] = [];

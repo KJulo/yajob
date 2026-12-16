@@ -85,6 +85,8 @@ model JobOffer {
   externalId String
   /// Canonical job page on the source. Required for attribution and is where the user applies.
   url        String
+  /// Versioned canonical URL key for indexed lookup; null for legacy or non-HTTP URLs.
+  canonicalUrl String?
 
   title      String
   company    String
@@ -145,6 +147,7 @@ model JobOffer {
   application Application?
 
   @@unique([source, externalId])
+  @@index([canonicalUrl])
   @@index([fingerprint])
   @@index([duplicateOfId])
   @@index([lastSeenAt])
@@ -247,6 +250,8 @@ model Application {
 
   /// Where to apply, copied when the application is created so it survives the posting row.
   url               String
+  /// Versioned canonical URL key for indexed lookup; null for legacy or non-HTTP URLs.
+  canonicalUrl      String?
   /// Snapshot of the posting title, `null` when unknown (a bare-URL application).
   title             String?
   /// Snapshot of the company name, `null` when unknown.
@@ -270,6 +275,7 @@ model Application {
   events   ApplicationEvent[]
   contacts Contact[]
 
+  @@index([canonicalUrl])
   @@index([status])
   @@index([followUpAt])
 }

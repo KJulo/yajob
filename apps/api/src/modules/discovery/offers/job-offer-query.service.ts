@@ -1,5 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import { canonicalJobUrl } from '../../../http/index.js';
+import {
+  canonicalJobUrl,
+  CANONICAL_URL_VERSION,
+  trimAsciiWhitespace,
+} from '../../../http/index.js';
 
 import {
   Prisma,
@@ -169,15 +173,20 @@ export class JobOfferQueryService {
   }
 
   async findByUrl(url: string): Promise<JobOfferSnapshot | null> {
-    // eslint-disable-next-line no-control-regex -- Only the specified ASCII whitespace is trimmed.
-    const trimmed = url.replace(/^[\x09\x0a\x0d\x20]+|[\x09\x0a\x0d\x20]+$/g, '');
-    const key = canonicalJobUrl(trimmed);
+    const trimmed = trimAsciiWhitespace(url);
+    const canonical = canonicalJobUrl(trimmed);
+    const key = canonical === null ? null : `${CANONICAL_URL_VERSION}:${canonical}`;
     let href = trimmed;
-    let prefix: string | undefined;
+    const prefixes: string[] = [];
     try {
       const parsed = new URL(trimmed);
       href = parsed.href;
-      if (key !== null) prefix = `${parsed.origin}${new URL(key).pathname}`;
+      if (canonical !== null) {
+        const path = new URL(canonical).pathname;
+        prefixes.push(`${parsed.origin}${path}`);
+        const defaultPort = parsed.protocol === 'https:' ? '443' : '80';
+        if (!parsed.port) prefixes.push(`${parsed.origin}:${defaultPort}${path}`);
+      }
     } catch {
       /* Exact matching remains available. */
     }
@@ -185,17 +194,40 @@ export class JobOfferQueryService {
       where: {
         OR: [
           { url: { in: [trimmed, href] } },
-          ...(prefix ? [{ url: { startsWith: prefix } }] : []),
+          ...(key === null ? [] : [{ canonicalUrl: key }]),
+          ...(prefixes.length === 0
+            ? []
+            : [
+                {
+                  AND: [
+                    {
+                      OR: [
+                        { canonicalUrl: null },
+                        { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
+                      ],
+                    },
+                    { OR: prefixes.map((prefix) => ({ url: { startsWith: prefix } })) },
+                  ],
+                },
+              ]),
         ],
       },
-      select: { id: true, url: true, title: true, company: true, source: true, firstSeenAt: true },
+      select: {
+        id: true,
+        url: true,
+        canonicalUrl: true,
+        title: true,
+        company: true,
+        source: true,
+        firstSeenAt: true,
+      },
     });
     const match = rows
       .filter(
         (row) =>
           row.url === trimmed ||
           row.url === href ||
-          (key !== null && canonicalJobUrl(row.url) === key),
+          (key !== null && (row.canonicalUrl === key || canonicalJobUrl(row.url) === canonical)),
       )
       .sort(
         (a, b) =>

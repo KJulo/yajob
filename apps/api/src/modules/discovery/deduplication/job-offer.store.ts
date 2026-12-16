@@ -10,6 +10,7 @@ import {
   Prisma,
   PrismaService,
 } from '../../../database/index.js';
+import { canonicalJobUrlKey, CANONICAL_URL_VERSION } from '../../../http/index.js';
 import { computeJobFingerprint } from './fingerprint.js';
 
 /** Stored `JobOffer` row with its parsed `JobOfferLocation` rows loaded. */
@@ -172,6 +173,36 @@ export class JobOfferStore {
       }
       return this.updateOffer(tx, existing, job, seenAt);
     });
+  }
+
+  /** Repair stale keys in bounded write-first transactions, without recording activity. */
+  async repairCanonicalUrls(signal?: AbortSignal, chunkSize = 500): Promise<void> {
+    let lastId = '';
+    while (!signal?.aborted) {
+      const rows = await this.runSerializableTransaction(async (tx) => {
+        await tx.jobOffer.updateMany({ where: { id: '' }, data: { updatedAt: new Date(0) } });
+        const batch = await tx.jobOffer.findMany({
+          where: {
+            id: { gt: lastId },
+            OR: [
+              { canonicalUrl: null },
+              { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
+            ],
+          },
+          select: { id: true, url: true, updatedAt: true },
+          orderBy: { id: 'asc' },
+          take: chunkSize,
+        });
+        for (const row of batch)
+          await tx.jobOffer.update({
+            where: { id: row.id },
+            data: { canonicalUrl: canonicalJobUrlKey(row.url), updatedAt: row.updatedAt },
+          });
+        return batch;
+      });
+      if (rows.length < chunkSize) return;
+      lastId = rows[rows.length - 1]?.id ?? lastId;
+    }
   }
 
   /**
@@ -458,6 +489,7 @@ export class JobOfferStore {
         source: job.source,
         externalId: job.externalId,
         url: job.url,
+        canonicalUrl: canonicalJobUrlKey(job.url),
         title: job.title,
         company: job.company.name,
         companyUrl: job.company.url,
@@ -527,6 +559,7 @@ export class JobOfferStore {
 
     const updateData: Prisma.JobOfferUncheckedUpdateInput = {
       url: job.url,
+      canonicalUrl: canonicalJobUrlKey(job.url),
       title: job.title,
       company: job.company.name,
       companyUrl: job.company.url ?? existing.companyUrl,

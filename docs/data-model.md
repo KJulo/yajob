@@ -262,3 +262,5 @@ optional values are stored as `null`.
 - The employment type and the normalized seniority level. `NormalizedJob` has both
   (`employmentType`, `seniority.level` on a common six-level scale), but `seniority` here keeps the
   source label only. Add columns when a feature filters on them.
+
+Versioned `canonicalUrl` keys on `JobOffer` and `Application` support indexed URL lookup. Legacy and non-HTTP URLs can have null keys; scrape and application write paths repair stale versions without recording activity.
