@@ -1,6 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { Command, CommandRunner, Option } from 'nest-commander';
-import { DatabaseBusyError } from '../../../database/index.js';
+import {
+  classifyDatabaseFailure,
+  DatabaseBusyError,
+  isPrismaOrDriverError,
+} from '../../../database/index.js';
 import { ApplicationsService } from '../../../modules/applications/index.js';
 import {
   AmbiguousSearchProfileError,
@@ -162,49 +166,54 @@ export class ScrapeCommand extends CommandRunner {
       controller.abort();
     };
     unregister = this.signals.listen(abort);
-    let runs: readonly SourceRunResult[];
     try {
-      ({ runs } = await this.scraper.scrape(profile.id, {
-        sources,
-        overrides,
-        fetchDetails: options.details !== false,
-        signal: controller.signal,
-        onStart: (query, effectiveProfile, matchesSaved) => {
-          if (options.withDetails)
-            this.output.warn('--with-details is deprecated; detail fetching is now the default.');
-          if (since !== undefined && since % 86_400_000 !== 0)
-            this.output.warn(`--since ${options.since ?? ''} rounded up to ${String(days)} days`);
-          this.output.warn(
-            `Profile: ${escapeTerminalText(effectiveProfile.name)}${options.profile === undefined ? ' (automatically selected)' : ''}`,
-          );
-          this.output.warn(`Sources: ${sources.join(', ') || 'none'}`);
-          this.output.warn(
-            `Filters: keywords ${query.keywords.map(escapeTerminalText).join(', ')}; exclude ${effectiveProfile.excludeKeywords.map(escapeTerminalText).join(', ') || 'none'}; location ${query.location === null ? 'any' : escapeTerminalText(query.location)}; work modes ${query.workModes.join(', ') || 'any'}; posted within ${query.postedWithinDays === null ? 'any time' : `${String(query.postedWithinDays)} days`}`,
-          );
-          if (!matchesSaved)
+      let runs: readonly SourceRunResult[];
+      try {
+        ({ runs } = await this.scraper.scrape(profile.id, {
+          sources,
+          overrides,
+          fetchDetails: options.details !== false,
+          signal: controller.signal,
+          onStart: (query, effectiveProfile, matchesSaved) => {
+            if (options.withDetails)
+              this.output.warn('--with-details is deprecated; detail fetching is now the default.');
+            if (since !== undefined && since % 86_400_000 !== 0)
+              this.output.warn(`--since ${options.since ?? ''} rounded up to ${String(days)} days`);
             this.output.warn(
-              `Matches are not saved to profile ${escapeTerminalText(effectiveProfile.name)} because --keywords/--location/--remote change what it matches.`,
+              `Profile: ${escapeTerminalText(effectiveProfile.name)}${options.profile === undefined ? ' (automatically selected)' : ''}`,
             );
-          for (const provider of providers) {
-            if (provider.metadata.restriction !== null)
+            this.output.warn(`Sources: ${sources.join(', ') || 'none'}`);
+            this.output.warn(
+              `Filters: keywords ${query.keywords.map(escapeTerminalText).join(', ')}; exclude ${effectiveProfile.excludeKeywords.map(escapeTerminalText).join(', ') || 'none'}; location ${query.location === null ? 'any' : escapeTerminalText(query.location)}; work modes ${query.workModes.join(', ') || 'any'}; posted within ${query.postedWithinDays === null ? 'any time' : `${String(query.postedWithinDays)} days`}`,
+            );
+            if (!matchesSaved)
               this.output.warn(
-                `${provider.metadata.source} is an opt-in restricted source: ${provider.metadata.restriction.notice}`,
+                `Matches are not saved to profile ${escapeTerminalText(effectiveProfile.name)} because --keywords/--location/--remote change what it matches.`,
               );
-          }
-        },
-      }));
-    } catch (error) {
-      removeListener();
-      if (error instanceof InvalidSearchProfileError)
-        throw formatInvalidProfileError(error, profile);
-      if (
-        error instanceof InvalidScrapeOverridesError ||
-        error instanceof SearchProfileNotFoundError
-      )
-        throw new CliError(error.message);
-      throw error;
-    }
-    try {
+            for (const provider of providers) {
+              if (provider.metadata.restriction !== null)
+                this.output.warn(
+                  `${provider.metadata.source} is an opt-in restricted source: ${provider.metadata.restriction.notice}`,
+                );
+            }
+          },
+        }));
+      } catch (error) {
+        if (controller.signal.aborted) {
+          this.output.warn(
+            escapeTerminalText(error instanceof Error ? error.message : String(error)),
+          );
+          throw new CliError('Interrupted: scrape cancelled.', interruptCode);
+        }
+        if (error instanceof InvalidSearchProfileError)
+          throw formatInvalidProfileError(error, profile);
+        if (
+          error instanceof InvalidScrapeOverridesError ||
+          error instanceof SearchProfileNotFoundError
+        )
+          throw new CliError(error.message);
+        throw error;
+      }
       const keys = ['found', 'matched', 'inserted', 'updated', 'duplicates', 'errors'] as const;
       const rows = runs.map((run) => [
         run.source,
@@ -225,15 +234,8 @@ export class ScrapeCommand extends CommandRunner {
           this.output.warn(`${run.source}: ${run.note}${hint}`);
         }
       }
-      // A cancelled source, or candidates the link pass never reached, make the run interrupted;
-      // an abort that left nothing undone keeps the scrape's own exit code.
-      const sourcesCut =
-        controller.signal.aborted &&
-        (runs.length < sources.length ||
-          runs.some((run) => !run.outcome.complete && run.outcome.reason === 'aborted'));
-      let linksCut = false;
-      if (!sourcesCut) linksCut = await this.linkApplications(() => controller.signal.aborted);
-      if (sourcesCut || linksCut)
+      if (!controller.signal.aborted) await this.linkApplications(() => controller.signal.aborted);
+      if (controller.signal.aborted)
         throw new CliError('Interrupted: scrape cancelled.', interruptCode);
       if (runs.length === 0 || runs.some((run) => run.status === 'failed'))
         throw new CliError(runs.length === 0 ? 'No sources ran.' : 'One or more sources failed.');
@@ -244,13 +246,12 @@ export class ScrapeCommand extends CommandRunner {
 
   /**
    * Links unlinked URL applications to stored offers with the same canonical key. Best effort:
-   * failures are warnings. Returns whether an abort left candidates unprocessed.
+   * failures are warnings.
    */
-  private async linkApplications(isAborted: () => boolean): Promise<boolean> {
-    // Candidates not yet processed; undefined until they are read.
-    let remaining: number | undefined;
+  private async linkApplications(isAborted: () => boolean): Promise<void> {
     try {
       const applications = await this.applications.unlinkedUrlKeys();
+      if (isAborted()) return;
       const offers = await this.offers.findByCanonicalUrls(
         applications.map((row) => row.canonicalUrl),
       );
@@ -258,27 +259,41 @@ export class ScrapeCommand extends CommandRunner {
         const matches = offers.get(row.canonicalUrl);
         return matches?.length ? [{ applicationId: row.id, offers: matches }] : [];
       });
-      remaining = candidates.length;
-      // Repeated messages (a read-only database, a full disk) are printed once and summarized.
-      const repeats = new Map<string, number>();
+      // Repeated non-fatal messages are printed once and summarized with the failing ids.
+      const repeats = new Map<string, { count: number; ids: string[] }>();
       try {
-        for (const candidate of candidates) {
-          if (isAborted()) return true;
-          // An attempted candidate counts as done, whatever its outcome.
-          remaining -= 1;
+        for (const [index, candidate] of candidates.entries()) {
+          if (isAborted()) break;
           const [result] = await this.applications.linkByUrl([candidate]);
           if (result?.outcome === 'error') {
             if (result.error instanceof DatabaseBusyError) throw result.error;
             const message = escapeTerminalText(
               result.error instanceof Error ? result.error.message : String(result.error),
             );
-            const seen = repeats.get(message);
-            if (seen === undefined) {
-              repeats.set(message, 0);
+            if (
+              isPrismaOrDriverError(result.error) &&
+              classifyDatabaseFailure(result.error) === 'fatal'
+            ) {
               this.output.warn(
                 `Linking application ${escapeTerminalText(candidate.applicationId)} failed: ${message}`,
               );
-            } else repeats.set(message, seen + 1);
+              const remaining = candidates.length - index - 1;
+              if (remaining > 0)
+                this.output.warn(
+                  `Linking applications stopped: ${String(remaining)} ${remaining === 1 ? 'candidate' : 'candidates'} not tried; the next scrape will retry.`,
+                );
+              break;
+            }
+            const seen = repeats.get(message);
+            if (seen === undefined) {
+              repeats.set(message, { count: 0, ids: [] });
+              this.output.warn(
+                `Linking application ${escapeTerminalText(candidate.applicationId)} failed: ${message}`,
+              );
+            } else {
+              seen.count += 1;
+              if (seen.ids.length < 5) seen.ids.push(candidate.applicationId);
+            }
           } else if (result?.outcome === 'linked' && result.offer) {
             const { applicationId, offer } = result;
             this.output.line(
@@ -287,11 +302,15 @@ export class ScrapeCommand extends CommandRunner {
           }
         }
       } finally {
-        for (const [message, count] of repeats) {
-          if (count > 0)
-            this.output.warn(
-              `Linking applications: ${String(count)} more ${count === 1 ? 'failure' : 'failures'} with the same error: ${message}`,
-            );
+        for (const [message, { count, ids }] of repeats) {
+          if (count === 0) continue;
+          const listed = ids.map(escapeTerminalText).join(', ');
+          const overflow = count - ids.length;
+          const suffix = overflow > 0 ? ` and ${String(overflow)} more` : '';
+          const target = count === 1 ? 'application' : 'applications';
+          this.output.warn(
+            `Linking applications: ${String(count)} more ${count === 1 ? 'failure' : 'failures'} with the same error (${target} ${listed}${suffix}): ${message}`,
+          );
         }
       }
     } catch (error) {
@@ -303,10 +322,7 @@ export class ScrapeCommand extends CommandRunner {
         this.output.warn(
           `Linking applications failed: ${escapeTerminalText(error instanceof Error ? error.message : String(error))}`,
         );
-      // An interrupt during a failed pass still counts when work was left undone.
-      return isAborted() && (remaining === undefined || remaining > 0);
     }
-    return false;
   }
 
   @Option({ flags: '--source <sources>', description: 'Comma-separated sources (repeatable)' })
