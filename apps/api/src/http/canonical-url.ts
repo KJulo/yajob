@@ -6,6 +6,27 @@ import { trimAsciiWhitespace } from './ascii-whitespace.js';
  */
 export const CANONICAL_URL_VERSION = 'v1';
 export const CANONICAL_URL_NO_KEY = `${CANONICAL_URL_VERSION}:`;
+/** Exclusive upper and inclusive lower bounds for keys of the given version. */
+export function canonicalUrlVersionBounds(version = CANONICAL_URL_VERSION): {
+  lower: string;
+  upper: string;
+} {
+  const separator = ':';
+  return {
+    lower: `${version}${separator}`,
+    upper: `${version}${String.fromCharCode(separator.charCodeAt(0) + 1)}`,
+  };
+}
+
+/** Indexed ranges selecting null keys and keys outside the current version. */
+export function staleCanonicalUrlConditions() {
+  const { lower, upper } = canonicalUrlVersionBounds();
+  return [
+    { canonicalUrl: null },
+    { canonicalUrl: { lt: lower } },
+    { canonicalUrl: { gte: upper } },
+  ];
+}
 export const LISTING_PATH_SEGMENTS = [
   'careers',
   'career',
@@ -56,6 +77,17 @@ export const LISTING_NOISE_ANCHORS = [
   'equipo',
   'blog',
   'nosotros',
+  'jobs',
+  'careers',
+  'open-positions',
+  'open-roles',
+  'positions',
+  'openings',
+  'benefits',
+  'beneficios',
+  'features',
+  'vacantes',
+  'empleos',
 ] as const;
 
 function decodedLowercase(value: string): string {

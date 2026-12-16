@@ -30,6 +30,8 @@ export { defaultUserAgent } from './user-agent.js';
 export {
   canonicalJobUrl,
   canonicalJobUrlKey,
+  canonicalUrlVersionBounds,
+  staleCanonicalUrlConditions,
   CANONICAL_URL_VERSION,
   CANONICAL_URL_NO_KEY,
   LISTING_PATH_SEGMENTS,

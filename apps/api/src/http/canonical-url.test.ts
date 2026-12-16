@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canonicalJobUrl, canonicalJobUrlKey } from './canonical-url.js';
+import { canonicalJobUrl, canonicalJobUrlKey, canonicalUrlVersionBounds } from './canonical-url.js';
 
 describe('canonicalJobUrl', () => {
   it('removes fragments and tracking segments while preserving other parameters', () => {
@@ -77,6 +77,20 @@ describe('listing anchors and URL normalization', () => {
     );
     expect(canonicalJobUrl('https://acme.com/#about')).toBe('https://acme.com/');
     expect(canonicalJobUrl('https://acme.com/careers#team')).toBe('https://acme.com/careers');
+  });
+  it('recognizes more listing navigation anchors', () => {
+    expect(canonicalJobUrl('https://acme.com/careers#open-positions')).toBe(
+      'https://acme.com/careers',
+    );
+    expect(canonicalJobUrl('https://acme.com/#jobs')).toBe('https://acme.com/');
+  });
+  it('derives version bounds containing the empty marker and all current keys', () => {
+    expect(canonicalUrlVersionBounds()).toEqual({ lower: 'v1:', upper: 'v1;' });
+    expect(canonicalUrlVersionBounds('v10')).toEqual({ lower: 'v10:', upper: 'v10;' });
+    const { lower, upper } = canonicalUrlVersionBounds();
+    for (const key of ['v1:', 'v1:https://example.test/'])
+      expect(key >= lower && key < upper).toBe(true);
+    for (const key of ['v0:old', 'v2:new']) expect(key < lower || key >= upper).toBe(true);
   });
   it('normalizes odd forms and versions keys', () => {
     expect(canonicalJobUrl('https://x.test:443/a')).toBe(canonicalJobUrl('https://x.test/a'));

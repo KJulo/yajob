@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import {
   canonicalJobUrl,
   canonicalJobUrlKey,
-  CANONICAL_URL_VERSION,
+  staleCanonicalUrlConditions,
   trimAsciiWhitespace,
 } from '../../../http/index.js';
 
@@ -202,10 +202,7 @@ export class JobOfferQueryService {
         ? null
         : await this.prisma.jobOffer.findFirst({
             where: {
-              OR: [
-                { canonicalUrl: null },
-                { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
-              ],
+              OR: staleCanonicalUrlConditions(),
             },
             select: { id: true },
           });
@@ -218,8 +215,6 @@ export class JobOfferQueryService {
       source: true,
       firstSeenAt: true,
     } satisfies Prisma.JobOfferSelect;
-    // Keep exact URL matches separate on the repaired path: an unindexed URL OR branch would
-    // otherwise prevent SQLite from using the canonicalUrl index.
     const where: Prisma.JobOfferWhereInput =
       key !== null && stale === null
         ? { canonicalUrl: key }
@@ -233,10 +228,7 @@ export class JobOfferQueryService {
                     {
                       AND: [
                         {
-                          OR: [
-                            { canonicalUrl: null },
-                            { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
-                          ],
+                          OR: staleCanonicalUrlConditions(),
                         },
                         { OR: prefixes.map((prefix) => ({ url: { startsWith: prefix } })) },
                       ],
@@ -245,14 +237,6 @@ export class JobOfferQueryService {
             ],
           };
     const rows = await this.prisma.jobOffer.findMany({ where, select });
-    if (key !== null && stale === null) {
-      rows.push(
-        ...(await this.prisma.jobOffer.findMany({
-          where: { url: { in: [trimmed, href] } },
-          select,
-        })),
-      );
-    }
     const match = rows
       .filter(
         (row) =>

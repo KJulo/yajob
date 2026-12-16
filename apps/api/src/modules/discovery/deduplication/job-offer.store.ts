@@ -13,7 +13,7 @@ import {
 import {
   canonicalJobUrlKey,
   CANONICAL_URL_NO_KEY,
-  CANONICAL_URL_VERSION,
+  staleCanonicalUrlConditions,
 } from '../../../http/index.js';
 import { computeJobFingerprint } from './fingerprint.js';
 
@@ -186,15 +186,17 @@ export class JobOfferStore {
     }
     let lastId = '';
     while (!signal?.aborted) {
+      const stale = await this.prisma.jobOffer.findFirst({
+        where: { OR: staleCanonicalUrlConditions() },
+        select: { id: true },
+      });
+      if (stale === null || signal?.aborted) return;
       const rows = await this.runSerializableTransaction(async (tx) => {
         await tx.jobOffer.updateMany({ where: { id: '' }, data: { updatedAt: new Date(0) } });
         const batch = await tx.jobOffer.findMany({
           where: {
             id: { gt: lastId },
-            OR: [
-              { canonicalUrl: null },
-              { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
-            ],
+            OR: staleCanonicalUrlConditions(),
           },
           select: { id: true, url: true, updatedAt: true },
           orderBy: { id: 'asc' },

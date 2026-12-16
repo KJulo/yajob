@@ -139,11 +139,25 @@ describe('JobOfferQueryService', () => {
     const delegate = moduleRef.get(PrismaService).jobOffer;
     const spy = vi.spyOn(delegate, 'findMany');
     expect(await service.findByUrl('https://example.test/jobs/1')).toMatchObject({ id: 'indexed' });
-    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy).toHaveBeenCalledTimes(1);
     expect(spy.mock.calls.map(([args]) => args?.where)).toEqual([
       { canonicalUrl: 'v1:https://example.test/jobs/1' },
-      { url: { in: ['https://example.test/jobs/1', 'https://example.test/jobs/1'] } },
     ]);
+  });
+
+  it('matches non-canonicalizable input by exact URL only', async () => {
+    await seedOffer({ id: 'mail', url: 'mailto:jobs@example.test', canonicalUrl: 'v1:' });
+    const delegate = moduleRef.get(PrismaService).jobOffer;
+    const spy = vi.spyOn(delegate, 'findMany');
+    expect(await service.findByUrl('mailto:jobs@example.test')).toMatchObject({ id: 'mail' });
+    expect(spy.mock.calls.map(([args]) => args?.where)).toEqual([
+      { OR: [{ url: { in: ['mailto:jobs@example.test', 'mailto:jobs@example.test'] } }] },
+    ]);
+  });
+
+  it('keeps the exact URL lookup while stale offers remain', async () => {
+    await seedOffer({ id: 'legacy', url: 'https://user@x.test/jobs/1' });
+    expect(await service.findByUrl('https://user@x.test/jobs/1')).toMatchObject({ id: 'legacy' });
   });
 
   it('finds stale URLs with unreserved escapes in the raw path', async () => {

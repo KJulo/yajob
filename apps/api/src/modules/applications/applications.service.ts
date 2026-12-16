@@ -4,7 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import {
   canonicalJobUrlKey,
   CANONICAL_URL_NO_KEY,
-  CANONICAL_URL_VERSION,
+  staleCanonicalUrlConditions,
 } from '../../http/index.js';
 
 import type { Env } from '../../config/env.js';
@@ -253,10 +253,7 @@ export class ApplicationsService {
             : await tx.application.findFirst({
                 where: {
                   status: { notIn: FINAL_STATUSES },
-                  OR: [
-                    { canonicalUrl: null },
-                    { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
-                  ],
+                  OR: staleCanonicalUrlConditions(),
                 },
                 select: { id: true },
               });
@@ -267,11 +264,7 @@ export class ApplicationsService {
               : stale === null
                 ? { canonicalUrl: key }
                 : {
-                    OR: [
-                      { canonicalUrl: key },
-                      { canonicalUrl: null },
-                      { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
-                    ],
+                    OR: [{ canonicalUrl: key }, ...staleCanonicalUrlConditions()],
                   }),
             status: { notIn: FINAL_STATUSES },
           },
@@ -339,13 +332,10 @@ export class ApplicationsService {
   private async repairCanonicalUrlsInTx(tx: Prisma.TransactionClient): Promise<void> {
     const rows = await tx.application.findMany({
       where: {
-        OR: [
-          { canonicalUrl: null },
-          { NOT: { canonicalUrl: { startsWith: `${CANONICAL_URL_VERSION}:` } } },
-        ],
+        OR: staleCanonicalUrlConditions(),
       },
       select: { id: true, url: true, updatedAt: true },
-      orderBy: { id: 'asc' },
+      // No ORDER BY: without planner statistics an id order makes SQLite scan the primary key.
       take: 100,
     });
     for (const row of rows) {

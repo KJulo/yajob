@@ -90,6 +90,24 @@ describe('JobOfferStore', () => {
     expect(rows.every((row) => row.updatedAt.getTime() === T1.getTime())).toBe(true);
   });
 
+  it('does not open a write transaction when no URL keys are stale', async () => {
+    await database.prisma.jobOffer.create({
+      data: {
+        id: 'current',
+        source: 'test',
+        externalId: 'current',
+        url: 'mailto:jobs@example.test',
+        canonicalUrl: 'v1:',
+        title: 'Title',
+        company: 'Company',
+      },
+    });
+    const prisma = moduleRef.get(PrismaService);
+    const transaction = vi.spyOn(prisma, '$transaction');
+    await store.repairCanonicalUrls();
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
   it('marks non-HTTP offers once and rejects invalid repair batch sizes', async () => {
     await database.prisma.jobOffer.create({
       data: {
