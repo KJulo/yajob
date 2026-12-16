@@ -262,6 +262,68 @@ describe('yajob scrape', () => {
     expect(linking).toHaveBeenCalledOnce();
   });
 
+  async function seedCandidates(ids: readonly string[]) {
+    for (const [index, id] of ids.entries()) {
+      const url = `https://example.test/${id}`;
+      await db.prisma.jobOffer.create({
+        data: {
+          id,
+          url,
+          canonicalUrl: `v1:${url}`,
+          source: 'board',
+          externalId: id,
+          title: id,
+          company: 'Co',
+        },
+      });
+      await db.prisma.application.create({
+        data: { id, url, canonicalUrl: `v1:${url}`, createdAt: new Date(index) },
+      });
+    }
+  }
+
+  it('keeps the interrupt when a busy candidate ends the pass after an abort', async () => {
+    await profile();
+    await seedCandidates(['first', 'second']);
+    let interrupt: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
+    vi.spyOn(ScrapeSignals.prototype, 'listen').mockImplementation((handler) => {
+      interrupt = handler;
+      return () => undefined;
+    });
+    vi.spyOn(ApplicationsService.prototype, 'linkByUrl').mockImplementation(() => {
+      interrupt?.('SIGINT');
+      return Promise.reject(new DatabaseBusyError(new Error('busy')));
+    });
+    const result = await cli('scrape', '--source', 'fake-alpha');
+    expect(result.exitCode).toBe(130);
+    expect(result.stderr).toContain('Linking applications skipped: the database is busy');
+    expect(result.stderr).toContain('Interrupted:');
+  });
+
+  it('stops the link pass after three consecutive failures and resets on success', async () => {
+    await profile();
+    const ids = ['a1', 'a2', 'ok', 'b1', 'b2', 'b3', 'never'];
+    await seedCandidates(ids);
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const original = ApplicationsService.prototype.linkByUrl;
+    const linking = vi
+      .spyOn(ApplicationsService.prototype, 'linkByUrl')
+      .mockImplementation(async function (this: ApplicationsService, candidates) {
+        const id = candidates[0]?.applicationId ?? '';
+        if (id === 'ok' || id === 'never') return original.call(this, candidates);
+        return [{ applicationId: id, outcome: 'error', error: new Error('read-only') }];
+      });
+    const result = await cli('scrape', '--source', 'fake-alpha');
+    expect(result.exitCode).toBe(0);
+    expect(linking).toHaveBeenCalledTimes(6);
+    expect(result.stdout).toContain('Linked application ok to job offer ok');
+    expect(result.stderr.match(/failed: read-only/g)).toHaveLength(5);
+    expect(result.stderr).toContain('Linking applications stopped after 3 consecutive failures.');
+    expect(
+      (await db.prisma.application.findUniqueOrThrow({ where: { id: 'never' } })).jobOfferId,
+    ).toBeNull();
+  });
+
   it('scrapes two sources with details and reports cross-source duplicates', async () => {
     await profile();
     const detail = vi.spyOn(FakeJobProvider.prototype, 'fetchDetail');

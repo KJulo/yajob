@@ -28,6 +28,9 @@ import {
   rejectUnsafeTextChars,
 } from '../../profile-helpers.js';
 
+/** Consecutive per-application failures that stop the link pass (e.g. a read-only database). */
+const MAX_CONSECUTIVE_LINK_FAILURES = 3;
+
 interface Options {
   source?: string[];
   profile?: string;
@@ -247,6 +250,8 @@ export class ScrapeCommand extends CommandRunner {
    * failures are warnings. Returns whether an abort left candidates unprocessed.
    */
   private async linkApplications(isAborted: () => boolean): Promise<boolean> {
+    // Candidates not yet processed; undefined until they are read.
+    let remaining: number | undefined;
     try {
       const applications = await this.applications.unlinkedUrlKeys();
       const offers = await this.offers.findByCanonicalUrls(
@@ -256,15 +261,29 @@ export class ScrapeCommand extends CommandRunner {
         const matches = offers.get(row.canonicalUrl);
         return matches?.length ? [{ applicationId: row.id, offers: matches }] : [];
       });
+      remaining = candidates.length;
+      let failures = 0;
       for (const candidate of candidates) {
         if (isAborted()) return true;
         const [result] = await this.applications.linkByUrl([candidate]);
+        if (result?.outcome === 'error' && result.error instanceof DatabaseBusyError)
+          throw result.error;
+        remaining -= 1;
         if (result?.outcome === 'error') {
-          if (result.error instanceof DatabaseBusyError) throw result.error;
           this.output.warn(
             `Linking application ${escapeTerminalText(candidate.applicationId)} failed: ${escapeTerminalText(result.error instanceof Error ? result.error.message : String(result.error))}`,
           );
-        } else if (result?.outcome === 'linked' && result.offer) {
+          failures += 1;
+          if (failures >= MAX_CONSECUTIVE_LINK_FAILURES) {
+            this.output.warn(
+              `Linking applications stopped after ${String(MAX_CONSECUTIVE_LINK_FAILURES)} consecutive failures.`,
+            );
+            return isAborted() && remaining > 0;
+          }
+          continue;
+        }
+        failures = 0;
+        if (result?.outcome === 'linked' && result.offer) {
           const { applicationId, offer } = result;
           this.output.line(
             `Linked application ${escapeTerminalText(applicationId)} to job offer ${escapeTerminalText(offer.id)}: ${escapeTerminalText(offer.title)} at ${escapeTerminalText(offer.company)}`,
@@ -280,6 +299,8 @@ export class ScrapeCommand extends CommandRunner {
         this.output.warn(
           `Linking applications failed: ${escapeTerminalText(error instanceof Error ? error.message : String(error))}`,
         );
+      // An interrupt during a failed pass still counts when work was left undone.
+      return isAborted() && (remaining === undefined || remaining > 0);
     }
     return false;
   }
