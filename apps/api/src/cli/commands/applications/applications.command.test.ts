@@ -62,6 +62,75 @@ describe('commands', () => {
     );
     expect(line).toHaveBeenCalledWith('Application app: saved → applied');
   });
+  it.each([false, true])('prints a created application with offer owner: %s', async (hasOwner) => {
+    const offer = {
+      id: 'offer',
+      url: 'https://example.com/job',
+      title: 'Dev',
+      company: 'Acme',
+      source: 'board',
+    };
+    const application = {
+      id: 'app',
+      url: offer.url,
+      jobOfferId: hasOwner ? null : offer.id,
+      title: offer.title,
+      company: offer.company,
+      status: 'applied',
+    };
+    const apply = vi.fn().mockResolvedValue({
+      kind: 'created',
+      application,
+      ...(hasOwner && { offerOwner: { id: 'old', status: 'withdrawn' } }),
+    });
+    const line = vi.fn();
+    const command = new ApplyCommand(
+      { apply } as unknown as ApplicationsService,
+      { findById: vi.fn().mockResolvedValue(offer) } as unknown as JobOfferQueryService,
+      { line } as unknown as CliOutput,
+    );
+    await command.run(['offer']);
+    expect(line).toHaveBeenNthCalledWith(
+      1,
+      `Created application app (applied): ${hasOwner ? offer.url : 'Dev at Acme'}`,
+    );
+    if (hasOwner)
+      expect(line).toHaveBeenNthCalledWith(
+        2,
+        'Not linked: job offer offer belongs to the earlier application old (withdrawn).',
+      );
+    expect(line).toHaveBeenCalledTimes(hasOwner ? 2 : 1);
+  });
+  it('prints the status kept after linking', async () => {
+    const offer = {
+      id: 'offer',
+      url: 'https://example.com/job',
+      title: 'Dev',
+      company: 'Acme',
+      source: 'board',
+    };
+    const apply = vi.fn().mockResolvedValue({
+      kind: 'linked',
+      application: { ...offer, id: 'app', jobOfferId: offer.id, status: 'interviewing' },
+      statusKept: 'interviewing',
+    });
+    const line = vi.fn();
+    const command = new ApplyCommand(
+      { apply } as unknown as ApplicationsService,
+      { findById: vi.fn().mockResolvedValue(offer) } as unknown as JobOfferQueryService,
+      { line } as unknown as CliOutput,
+    );
+    await command.run(['offer']);
+    expect(line).toHaveBeenNthCalledWith(
+      1,
+      'Linked existing application app to job offer offer: Dev at Acme',
+    );
+    expect(line).toHaveBeenNthCalledWith(
+      2,
+      'Application app stays interviewing; it cannot move to applied.',
+    );
+    expect(line).toHaveBeenCalledTimes(2);
+  });
   it.each([
     [new ApplicationNotFoundError('app'), 'No application with id "app".'],
     [

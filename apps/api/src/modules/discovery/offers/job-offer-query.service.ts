@@ -173,11 +173,11 @@ export class JobOfferQueryService {
     const trimmed = url.replace(/^[\x09\x0a\x0d\x20]+|[\x09\x0a\x0d\x20]+$/g, '');
     const key = canonicalJobUrl(trimmed);
     let href = trimmed;
-    let origin: string | undefined;
+    let prefix: string | undefined;
     try {
       const parsed = new URL(trimmed);
       href = parsed.href;
-      if (key !== null) origin = parsed.origin;
+      if (key !== null) prefix = `${parsed.origin}${new URL(key).pathname}`;
     } catch {
       /* Exact matching remains available. */
     }
@@ -185,7 +185,7 @@ export class JobOfferQueryService {
       where: {
         OR: [
           { url: { in: [trimmed, href] } },
-          ...(origin ? [{ url: { startsWith: origin } }] : []),
+          ...(prefix ? [{ url: { startsWith: prefix } }] : []),
         ],
       },
       select: { id: true, url: true, title: true, company: true, source: true, firstSeenAt: true },
