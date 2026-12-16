@@ -3,8 +3,6 @@ import {
   canonicalJobUrlKey,
   CANONICAL_URL_NO_KEY,
   CANONICAL_URL_VERSION,
-  staleCanonicalUrlConditions,
-  staleJobUrlPrefixes,
   trimAsciiWhitespace,
 } from '../../../http/index.js';
 
@@ -17,6 +15,7 @@ import {
   type SalaryPeriod,
   type WorkMode,
 } from '../../../database/index.js';
+import { JobOfferStore } from '../deduplication/job-offer.store.js';
 
 export interface JobOfferQueryFilter {
   /** Provider source ids to include. Empty or omitted matches all sources. */
@@ -169,7 +168,10 @@ function matchesAnyKeyword(
  */
 @Injectable()
 export class JobOfferQueryService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly store: JobOfferStore,
+  ) {}
 
   async findById(id: string): Promise<JobOfferSnapshot | null> {
     return this.prisma.jobOffer.findUnique({
@@ -183,96 +185,60 @@ export class JobOfferQueryService {
   }
 
   async findAllByUrl(url: string): Promise<JobOfferSnapshot[]> {
-    const trimmed = trimAsciiWhitespace(url);
-    const key = canonicalJobUrlKey(trimmed);
-    let href = trimmed;
     try {
-      href = new URL(trimmed).href;
-    } catch {
-      /* Exact matching remains available. */
+      const trimmed = trimAsciiWhitespace(url);
+      const key = canonicalJobUrlKey(trimmed);
+      let href = trimmed;
+      try {
+        href = new URL(trimmed).href;
+      } catch {
+        /* Exact matching remains available. */
+      }
+      if (key !== null) {
+        await this.store.repairCanonicalUrls();
+      }
+      const where: Prisma.JobOfferWhereInput =
+        key === null ? { url: { in: [trimmed, href] } } : { canonicalUrl: key };
+      const rows = await this.prisma.jobOffer.findMany({
+        where,
+        select: {
+          id: true,
+          url: true,
+          title: true,
+          company: true,
+          source: true,
+          firstSeenAt: true,
+        },
+      });
+      return rows
+        .sort(
+          (a, b) =>
+            a.firstSeenAt.getTime() - b.firstSeenAt.getTime() ||
+            (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+        )
+        .map(({ id, url: offerUrl, title, company, source }) => ({
+          id,
+          url: offerUrl,
+          title,
+          company,
+          source,
+        }));
+    } catch (error) {
+      if (isPrismaOrDriverError(error) && isDatabaseContention(error))
+        throw new DatabaseBusyError(error);
+      throw error;
     }
-    const prefixes = staleJobUrlPrefixes(trimmed);
-    const stale =
-      key === null
-        ? null
-        : await this.prisma.jobOffer.findFirst({
-            where: {
-              OR: staleCanonicalUrlConditions(),
-            },
-            select: { id: true },
-          });
-    const select = {
-      id: true,
-      url: true,
-      canonicalUrl: true,
-      title: true,
-      company: true,
-      source: true,
-      firstSeenAt: true,
-    } satisfies Prisma.JobOfferSelect;
-    const where: Prisma.JobOfferWhereInput =
-      key !== null && stale === null
-        ? { canonicalUrl: key }
-        : {
-            OR: [
-              { url: { in: [trimmed, href] } },
-              ...(key === null ? [] : [{ canonicalUrl: key }]),
-              ...(stale === null || prefixes.length === 0
-                ? []
-                : [
-                    {
-                      AND: [
-                        {
-                          OR: staleCanonicalUrlConditions(),
-                        },
-                        { OR: prefixes.map((prefix) => ({ url: { startsWith: prefix } })) },
-                      ],
-                    },
-                  ]),
-            ],
-          };
-    const rows = await this.prisma.jobOffer.findMany({ where, select });
-    const sorted = rows
-      .filter(
-        (row) =>
-          row.url === trimmed ||
-          row.url === href ||
-          (key !== null && (row.canonicalUrl === key || canonicalJobUrlKey(row.url) === key)),
-      )
-      .sort(
-        (a, b) =>
-          a.firstSeenAt.getTime() - b.firstSeenAt.getTime() ||
-          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-      );
-    const seen = new Set<string>();
-    return sorted
-      .filter((row) => {
-        if (seen.has(row.id)) return false;
-        seen.add(row.id);
-        return true;
-      })
-      .map(({ id, url: offerUrl, title, company, source }) => ({
-        id,
-        url: offerUrl,
-        title,
-        company,
-        source,
-      }));
   }
 
-  /** Batch indexed keys; use the same stale URL-prefix fallback as findAllByUrl. */
+  /** Batch indexed canonical-URL lookups after repairing any stale offer keys. */
   async findByCanonicalUrls(keys: readonly string[]): Promise<Map<string, JobOfferSnapshot[]>> {
     try {
       const wanted = [...new Set(keys)].filter(
         (key) => key.startsWith(`${CANONICAL_URL_VERSION}:`) && key !== CANONICAL_URL_NO_KEY,
       );
-      const wantedSet = new Set(wanted);
       const result = new Map<string, JobOfferSnapshot[]>();
       if (!wanted.length) return result;
-      const stale = await this.prisma.jobOffer.findFirst({
-        where: { OR: staleCanonicalUrlConditions() },
-        select: { id: true },
-      });
+      await this.store.repairCanonicalUrls();
       const matches: {
         key: string;
         id: string;
@@ -284,24 +250,8 @@ export class JobOfferQueryService {
       }[] = [];
       for (let offset = 0; offset < wanted.length; offset += 200) {
         const chunk = wanted.slice(offset, offset + 200);
-        const prefixes = stale
-          ? chunk.flatMap((key) => staleJobUrlPrefixes(key.slice(CANONICAL_URL_VERSION.length + 1)))
-          : [];
         const rows = await this.prisma.jobOffer.findMany({
-          where:
-            stale && prefixes.length
-              ? {
-                  OR: [
-                    { canonicalUrl: { in: chunk } },
-                    {
-                      AND: [
-                        { OR: staleCanonicalUrlConditions() },
-                        { OR: prefixes.map((prefix) => ({ url: { startsWith: prefix } })) },
-                      ],
-                    },
-                  ],
-                }
-              : { canonicalUrl: { in: chunk } },
+          where: { canonicalUrl: { in: chunk } },
           select: {
             id: true,
             url: true,
@@ -313,10 +263,7 @@ export class JobOfferQueryService {
           },
         });
         for (const row of rows) {
-          const key = row.canonicalUrl?.startsWith(`${CANONICAL_URL_VERSION}:`)
-            ? row.canonicalUrl
-            : canonicalJobUrlKey(row.url);
-          if (key && wantedSet.has(key) && chunk.includes(key)) matches.push({ ...row, key });
+          if (row.canonicalUrl !== null) matches.push({ ...row, key: row.canonicalUrl });
         }
       }
       matches.sort(

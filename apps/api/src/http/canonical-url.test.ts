@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  canonicalJobUrl,
-  canonicalJobUrlKey,
-  canonicalUrlVersionBounds,
-  staleJobUrlPrefixes,
-} from './canonical-url.js';
+import { canonicalJobUrl, canonicalJobUrlKey, canonicalUrlVersionBounds } from './canonical-url.js';
 
 describe('canonicalJobUrl', () => {
   it('removes fragments and tracking segments while preserving other parameters', () => {
@@ -114,16 +109,5 @@ describe('listing anchors and URL normalization', () => {
     );
     expect(canonicalJobUrlKey('https://x.test/a')).toBe('v1:https://x.test/a');
     expect(canonicalJobUrlKey('invalid')).toBeNull();
-  });
-});
-
-describe('staleJobUrlPrefixes', () => {
-  it('cuts paths before escapable characters and adds the default port', () => {
-    expect(staleJobUrlPrefixes('https://x.com/jobs/~dev')).toEqual([
-      'https://x.com/jobs/',
-      'https://x.com:443/jobs/',
-    ]);
-    expect(staleJobUrlPrefixes('http://x.com:8080/a/b/')).toEqual(['http://x.com:8080/a/b']);
-    expect(staleJobUrlPrefixes('garbage')).toEqual([]);
   });
 });

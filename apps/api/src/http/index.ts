@@ -32,7 +32,6 @@ export {
   canonicalJobUrlKey,
   canonicalUrlVersionBounds,
   staleCanonicalUrlConditions,
-  staleJobUrlPrefixes,
   CANONICAL_URL_VERSION,
   CANONICAL_URL_NO_KEY,
   LISTING_PATH_SEGMENTS,

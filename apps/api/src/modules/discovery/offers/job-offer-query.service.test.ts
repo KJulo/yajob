@@ -3,7 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestDatabase, type TestDatabase } from '../../../../test/database.js';
 import { testConfigModule } from '../../../../test/fake-job-provider.js';
-import { DatabaseModule, Prisma, PrismaService } from '../../../database/index.js';
+import {
+  DatabaseBusyError,
+  DatabaseModule,
+  Prisma,
+  PrismaService,
+} from '../../../database/index.js';
+import { canonicalJobUrlKey } from '../../../http/index.js';
+import { JobOfferStore } from '../deduplication/job-offer.store.js';
 import { JobOfferQueryService } from './job-offer-query.service.js';
 
 const T1 = new Date('2026-12-01T10:00:00.000Z');
@@ -21,13 +28,14 @@ describe('JobOfferQueryService', () => {
     database = await createTestDatabase();
     moduleRef = await Test.createTestingModule({
       imports: [testConfigModule({ DATABASE_URL: database.url }), DatabaseModule],
-      providers: [JobOfferQueryService],
+      providers: [JobOfferStore, JobOfferQueryService],
     }).compile();
     await moduleRef.init();
     service = moduleRef.get(JobOfferQueryService);
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await moduleRef.close();
     await database.cleanup();
   });
@@ -162,18 +170,34 @@ describe('JobOfferQueryService', () => {
     });
   });
 
-  it('omits the stale fallback when all offers have current keys', async () => {
+  it('performs no write and queries the canonical index directly when no offers are stale', async () => {
     await seedOffer({
       id: 'indexed',
       url: 'https://example.test/jobs/1?utm_x=y',
       canonicalUrl: 'v1:https://example.test/jobs/1',
+      updatedAt: T1,
     });
-    const delegate = moduleRef.get(PrismaService).jobOffer;
-    const spy = vi.spyOn(delegate, 'findMany');
-    expect(await service.findByUrl('https://example.test/jobs/1')).toMatchObject({ id: 'indexed' });
-    expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy.mock.calls.map(([args]) => args?.where)).toEqual([
+    await seedOffer({
+      id: 'non-http',
+      url: 'mailto:jobs@example.test',
+      canonicalUrl: 'v1:',
+      updatedAt: T2,
+    });
+    const prisma = moduleRef.get(PrismaService);
+    const transactionSpy = vi.spyOn(prisma, '$transaction');
+    const findManySpy = vi.spyOn(prisma.jobOffer, 'findMany');
+    expect(await service.findAllByUrl('https://example.test/jobs/1')).toMatchObject([
+      { id: 'indexed' },
+    ]);
+    expect(transactionSpy).not.toHaveBeenCalled();
+    expect(findManySpy).toHaveBeenCalledTimes(1);
+    expect(findManySpy.mock.calls.map(([args]) => args?.where)).toEqual([
       { canonicalUrl: 'v1:https://example.test/jobs/1' },
+    ]);
+    const rows = await database.prisma.jobOffer.findMany({ orderBy: { id: 'asc' } });
+    expect(rows.map((row) => [row.id, row.updatedAt.getTime()])).toEqual([
+      ['indexed', T1.getTime()],
+      ['non-http', T2.getTime()],
     ]);
   });
 
@@ -183,13 +207,180 @@ describe('JobOfferQueryService', () => {
     const spy = vi.spyOn(delegate, 'findMany');
     expect(await service.findByUrl('mailto:jobs@example.test')).toMatchObject({ id: 'mail' });
     expect(spy.mock.calls.map(([args]) => args?.where)).toEqual([
-      { OR: [{ url: { in: ['mailto:jobs@example.test', 'mailto:jobs@example.test'] } }] },
+      { url: { in: ['mailto:jobs@example.test', 'mailto:jobs@example.test'] } },
     ]);
   });
 
-  it('keeps the exact URL lookup while stale offers remain', async () => {
-    await seedOffer({ id: 'legacy', url: 'https://user@x.test/jobs/1' });
+  it('repairs stale offers before looking them up by canonical key', async () => {
+    await seedOffer({
+      id: 'legacy',
+      url: 'https://user@x.test/jobs/1',
+      canonicalUrl: null,
+      updatedAt: T1,
+    });
     expect(await service.findByUrl('https://user@x.test/jobs/1')).toMatchObject({ id: 'legacy' });
+    expect(
+      await database.prisma.jobOffer.findUniqueOrThrow({ where: { id: 'legacy' } }),
+    ).toMatchObject({
+      canonicalUrl: 'v1:https://x.test/jobs/1',
+      updatedAt: T1,
+    });
+  });
+
+  describe('rare URL spellings', () => {
+    const rareCases = [
+      {
+        label: 'userinfo',
+        stored: 'https://user:pw@www.getonbrd.com/jobs/programming/backend-acme',
+        lookup: 'https://www.getonbrd.com/jobs/programming/backend-acme',
+        key: 'v1:https://www.getonbrd.com/jobs/programming/backend-acme',
+      },
+      {
+        label: 'escape case',
+        stored: 'https://example.com/jobs/dise%c3%b1ador',
+        lookup: 'https://example.com/jobs/dise%C3%B1ador',
+        key: 'v1:https://example.com/jobs/dise%C3%B1ador',
+      },
+      {
+        label: 'escaped unreserved letters',
+        stored: 'https://example.com/jobs/%64ev-123',
+        lookup: 'https://example.com/jobs/dev-123',
+        key: 'v1:https://example.com/jobs/dev-123',
+      },
+      {
+        label: 'Unicode host',
+        stored: 'https://bücher.example/jobs/1',
+        lookup: 'https://xn--bcher-kva.example/jobs/1',
+        key: 'v1:https://xn--bcher-kva.example/jobs/1',
+      },
+      {
+        label: 'raw non-ASCII path',
+        stored: 'https://example.com/empleos/diseñador-1',
+        lookup: 'https://example.com/empleos/dise%C3%B1ador-1',
+        key: 'v1:https://example.com/empleos/dise%C3%B1ador-1',
+      },
+    ] as const;
+
+    describe.each(rareCases)('$label', ({ stored, lookup, key }) => {
+      it.each([
+        ['stale (canonicalUrl NULL)', null],
+        ['keyed (current canonicalUrl)', key],
+      ] as const)('findAllByUrl matches when stored row is %s', async (_state, initialKey) => {
+        await seedOffer({ id: 'rare', url: stored, canonicalUrl: initialKey, updatedAt: T1 });
+        expect(await service.findAllByUrl(lookup)).toMatchObject([{ id: 'rare', url: stored }]);
+        const row = await database.prisma.jobOffer.findUniqueOrThrow({ where: { id: 'rare' } });
+        expect(row.canonicalUrl).toBe(key);
+        expect(row.updatedAt).toEqual(T1);
+      });
+
+      it.each([
+        ['stale (canonicalUrl NULL)', null],
+        ['keyed (current canonicalUrl)', key],
+      ] as const)(
+        'findByCanonicalUrls matches when stored row is %s',
+        async (_state, initialKey) => {
+          await seedOffer({ id: 'rare', url: stored, canonicalUrl: initialKey, updatedAt: T1 });
+          const lookupKey = canonicalJobUrlKey(lookup);
+          expect(lookupKey).toBe(key);
+          const result = await service.findByCanonicalUrls([key]);
+          expect(result.get(key)).toMatchObject([{ id: 'rare', url: stored }]);
+          const row = await database.prisma.jobOffer.findUniqueOrThrow({ where: { id: 'rare' } });
+          expect(row.canonicalUrl).toBe(key);
+          expect(row.updatedAt).toEqual(T1);
+        },
+      );
+    });
+  });
+
+  describe('ordering of stale and keyed matching offers', () => {
+    it.each(['findAllByUrl', 'findByCanonicalUrls'] as const)(
+      '%s orders matching offers by firstSeenAt asc, then id asc',
+      async (method) => {
+        const url = 'https://example.com/jobs/ordered';
+        const key = `v1:${url}`;
+        await seedOffer({
+          id: 'early-b',
+          url: `${url}?utm_source=stale`,
+          canonicalUrl: null,
+          firstSeenAt: T1,
+        });
+        await seedOffer({
+          id: 'early-a',
+          url,
+          canonicalUrl: key,
+          firstSeenAt: T1,
+        });
+        await seedOffer({
+          id: 'late-a',
+          url: `${url}?utm_medium=stale`,
+          canonicalUrl: null,
+          firstSeenAt: T2,
+        });
+        const matches =
+          method === 'findAllByUrl'
+            ? await service.findAllByUrl(url)
+            : ((await service.findByCanonicalUrls([key])).get(key) ?? []);
+        expect(matches.map((offer) => offer.id)).toEqual(['early-a', 'early-b', 'late-a']);
+      },
+    );
+  });
+
+  describe('database contention handling', () => {
+    const contentionErrors = [
+      new Prisma.PrismaClientKnownRequestError('Unable to start a transaction in the given time', {
+        code: 'P2028',
+        clientVersion: '7.10.1',
+      }),
+      new Prisma.PrismaClientKnownRequestError('busy', {
+        code: 'P1008',
+        clientVersion: '7.10.1',
+        meta: { driverAdapterError: { cause: { originalCode: 'SQLITE_BUSY' } } },
+      }),
+    ];
+
+    const nonContentionErrors = [
+      new Prisma.PrismaClientKnownRequestError('Transaction already closed: ...', {
+        code: 'P2028',
+        clientVersion: '7.10.1',
+      }),
+      new Prisma.PrismaClientKnownRequestError('corrupt', {
+        code: 'P1008',
+        clientVersion: '7.10.1',
+        meta: { driverAdapterError: { cause: { originalCode: 'SQLITE_CORRUPT' } } },
+      }),
+      new Error('unexpected failure'),
+    ];
+
+    it.each(contentionErrors)(
+      'maps contention errors from repairCanonicalUrls to DatabaseBusyError: %o',
+      async (original) => {
+        const store = moduleRef.get(JobOfferStore);
+        vi.spyOn(store, 'repairCanonicalUrls').mockRejectedValue(original);
+        const byUrlError: unknown = await service
+          .findAllByUrl('https://example.com/jobs/1')
+          .catch((error: unknown) => error);
+        expect(byUrlError).toBeInstanceOf(DatabaseBusyError);
+        expect((byUrlError as DatabaseBusyError).cause).toBe(original);
+
+        const byKeyError: unknown = await service
+          .findByCanonicalUrls(['v1:https://example.com/jobs/1'])
+          .catch((error: unknown) => error);
+        expect(byKeyError).toBeInstanceOf(DatabaseBusyError);
+        expect((byKeyError as DatabaseBusyError).cause).toBe(original);
+      },
+    );
+
+    it.each(nonContentionErrors)(
+      'propagates non-contention errors from repairCanonicalUrls as is: %o',
+      async (original) => {
+        const store = moduleRef.get(JobOfferStore);
+        vi.spyOn(store, 'repairCanonicalUrls').mockRejectedValue(original);
+        await expect(service.findAllByUrl('https://example.com/jobs/1')).rejects.toBe(original);
+        await expect(service.findByCanonicalUrls(['v1:https://example.com/jobs/1'])).rejects.toBe(
+          original,
+        );
+      },
+    );
   });
 
   it('finds stale URLs with unreserved escapes in the raw path', async () => {

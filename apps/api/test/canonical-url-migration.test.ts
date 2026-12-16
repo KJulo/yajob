@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import type { Env } from '../src/config/env.js';
 import type { PrismaService } from '../src/database/index.js';
 import { ApplicationsService } from '../src/modules/applications/index.js';
-import { JobOfferQueryService } from '../src/modules/discovery/index.js';
+import { JobOfferQueryService, JobOfferStore } from '../src/modules/discovery/index.js';
 import { applyMigrations, createTestDatabase } from './database.js';
 
 it('preserves and finds rows created before the canonical URL migration', async () => {
@@ -23,8 +23,16 @@ it('preserves and finds rows created before the canonical URL migration', async 
     expect(application.canonicalUrl).toBeNull();
     const prisma = db.prisma as unknown as PrismaService;
     expect(
-      await new JobOfferQueryService(prisma).findByUrl('https://example.test/jobs/1'),
+      await new JobOfferQueryService(prisma, new JobOfferStore(prisma)).findByUrl(
+        'https://example.test/jobs/1',
+      ),
     ).toMatchObject({ id: 'old-offer' });
+    expect(
+      await db.prisma.jobOffer.findUniqueOrThrow({ where: { id: 'old-offer' } }),
+    ).toMatchObject({
+      canonicalUrl: 'v1:https://example.test/jobs/1',
+      updatedAt: new Date(0),
+    });
     const config = { get: () => 7 } as unknown as ConfigService<Env, true>;
     const service = new ApplicationsService(prisma, config);
     await service.apply({ url: 'https://example.test/jobs/3', status: 'saved' });
