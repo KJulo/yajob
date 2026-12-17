@@ -34,6 +34,7 @@ describe('ApplicationsService', () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     await db.cleanup();
   });
@@ -92,18 +93,23 @@ describe('ApplicationsService', () => {
               return applications.addNote(existing.id, text);
           }
         };
-        if (expected === null) {
-          await expect(act()).rejects.toMatchObject({ field: 'note' });
-          expect(transaction).not.toHaveBeenCalled();
-          expect(await db.prisma.application.findMany({ orderBy: { id: 'asc' } })).toEqual(before);
-          expect(await db.prisma.applicationEvent.count()).toBe(events);
-        } else {
-          await act();
-          expect(
-            await db.prisma.applicationEvent.count({ where: { note: expected } }),
-          ).toBeGreaterThan(0);
+        try {
+          if (expected === null) {
+            await expect(act()).rejects.toMatchObject({ field: 'note' });
+            expect(transaction).not.toHaveBeenCalled();
+            expect(await db.prisma.application.findMany({ orderBy: { id: 'asc' } })).toEqual(
+              before,
+            );
+            expect(await db.prisma.applicationEvent.count()).toBe(events);
+          } else {
+            await act();
+            expect(
+              await db.prisma.applicationEvent.count({ where: { note: expected } }),
+            ).toBeGreaterThan(0);
+          }
+        } finally {
+          transaction.mockRestore();
         }
-        transaction.mockRestore();
       }
     }
   });
@@ -119,7 +125,6 @@ describe('ApplicationsService', () => {
       field: 'delayMs',
       message: 'The follow-up date is out of range.',
     });
-    vi.useRealTimers();
   });
 
   it('links a repost when the older offer belongs to a withdrawn application', async () => {

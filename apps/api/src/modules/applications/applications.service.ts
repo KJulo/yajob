@@ -150,7 +150,7 @@ const EVENT_ORDER = [
 // eslint-disable-next-line no-control-regex -- the ASCII whitespace range, tab to carriage return.
 const BLANK = /^[\x09-\x0d\x20]*$/;
 
-/** Rejects a missing, empty or blank required text. */
+/** Normalizes line endings and ASCII edges, rejecting blank or unsafe notes except LF and TAB. */
 function normalizeNote(value: string | null | undefined): string | null {
   if (value == null) return null;
   const note = trimAsciiWhitespace(value.replace(/\r\n?/g, '\n'));
@@ -164,6 +164,7 @@ function normalizeNote(value: string | null | undefined): string | null {
   return note;
 }
 
+/** Rejects a missing, empty or blank required text. */
 function requireText(field: string, value: string): string {
   if (typeof value !== 'string' || BLANK.test(value)) {
     throw new InvalidApplicationInputError(field, `The ${field} cannot be empty.`);
