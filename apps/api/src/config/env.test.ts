@@ -185,6 +185,130 @@ describe('validateEnv', () => {
     expect(validateEnv({ ENABLED_JOB_SOURCES: value }).ENABLED_JOB_SOURCES).toEqual(expected);
   });
 
+  it.each([
+    '127.0.0.1',
+    '0.0.0.0',
+    '192.168.1.10',
+    '::1',
+    '[::1]',
+    '::',
+    '[::]',
+    'fe80::1',
+    '[fe80::1]',
+    '::ffff:127.0.0.1',
+    '[::ffff:127.0.0.1]',
+  ])('accepts %s as PUBLISH_ADDRESS', (address) => {
+    expect(validateEnv({ PUBLISH_ADDRESS: address }).PUBLISH_ADDRESS).toBe(address);
+  });
+
+  it.each([
+    '',
+    '   ',
+    'localhost',
+    'example.com',
+    '[127.0.0.1]',
+    '[::1',
+    '::1]',
+    '[]',
+    '127.0.0.1:3001',
+    '[::1]:3001',
+    'http://127.0.0.1',
+    ' 127.0.0.1 ',
+  ])('rejects invalid PUBLISH_ADDRESS=%j', (address) => {
+    expect(() => validateEnv({ PUBLISH_ADDRESS: address })).toThrow(
+      /^Invalid environment configuration:[\s\S]*PUBLISH_ADDRESS/,
+    );
+  });
+
+  it('accepts AUTH_USERNAME and AUTH_PASSWORD verbatim without trimming', () => {
+    const parsed = validateEnv({
+      AUTH_USERNAME: ' alíce ',
+      AUTH_PASSWORD: ' p@ss:wörd:🔑 ',
+    });
+    expect(parsed.AUTH_USERNAME).toBe(' alíce ');
+    expect(parsed.AUTH_PASSWORD).toBe(' p@ss:wörd:🔑 ');
+  });
+
+  it('requires AUTH_USERNAME and AUTH_PASSWORD together without leaking values', () => {
+    const userSecret = 'super-secret-user-sentinel';
+    const passSecret = 'super-secret-pass-sentinel';
+
+    for (const [input, expectedVar] of [
+      [{ AUTH_USERNAME: userSecret }, 'AUTH_PASSWORD'],
+      [{ AUTH_PASSWORD: passSecret }, 'AUTH_USERNAME'],
+      [{ AUTH_USERNAME: '', AUTH_PASSWORD: passSecret }, 'AUTH_USERNAME'],
+      [{ AUTH_USERNAME: '   ', AUTH_PASSWORD: passSecret }, 'AUTH_USERNAME'],
+      [{ AUTH_USERNAME: userSecret, AUTH_PASSWORD: '' }, 'AUTH_PASSWORD'],
+      [{ AUTH_USERNAME: userSecret, AUTH_PASSWORD: '   ' }, 'AUTH_PASSWORD'],
+      [{ AUTH_USERNAME: `${userSecret}:bad`, AUTH_PASSWORD: passSecret }, 'AUTH_USERNAME'],
+      [{ AUTH_USERNAME: `${userSecret}\n`, AUTH_PASSWORD: passSecret }, 'AUTH_USERNAME'],
+      [{ AUTH_USERNAME: `${userSecret}\r`, AUTH_PASSWORD: passSecret }, 'AUTH_USERNAME'],
+      [{ AUTH_USERNAME: `${userSecret}\0`, AUTH_PASSWORD: passSecret }, 'AUTH_USERNAME'],
+      [{ AUTH_USERNAME: `${userSecret}\t`, AUTH_PASSWORD: passSecret }, 'AUTH_USERNAME'],
+      [{ AUTH_USERNAME: `${userSecret}\u007f`, AUTH_PASSWORD: passSecret }, 'AUTH_USERNAME'],
+      [{ AUTH_USERNAME: `${userSecret}\u0085`, AUTH_PASSWORD: passSecret }, 'AUTH_USERNAME'],
+      [{ AUTH_USERNAME: userSecret, AUTH_PASSWORD: `${passSecret}\n` }, 'AUTH_PASSWORD'],
+      [{ AUTH_USERNAME: userSecret, AUTH_PASSWORD: `${passSecret}\r` }, 'AUTH_PASSWORD'],
+      [{ AUTH_USERNAME: userSecret, AUTH_PASSWORD: `${passSecret}\0` }, 'AUTH_PASSWORD'],
+      [{ AUTH_USERNAME: userSecret, AUTH_PASSWORD: `${passSecret}\t` }, 'AUTH_PASSWORD'],
+      [{ AUTH_USERNAME: userSecret, AUTH_PASSWORD: `${passSecret}\u007f` }, 'AUTH_PASSWORD'],
+      [{ AUTH_USERNAME: userSecret, AUTH_PASSWORD: `${passSecret}\u0085` }, 'AUTH_PASSWORD'],
+    ] as const) {
+      let caught: unknown;
+      try {
+        validateEnv(input);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      const message = (caught as Error).message;
+      expect(message).toContain(expectedVar);
+      expect(message).not.toContain(userSecret);
+      expect(message).not.toContain(passSecret);
+    }
+  });
+
+  it('validates AUTH_EXPECTED against AUTH_USERNAME and AUTH_PASSWORD', () => {
+    // Unset and empty both allow running without credentials.
+    expect(validateEnv({}).AUTH_EXPECTED).toBeUndefined();
+    expect(validateEnv({ AUTH_EXPECTED: '' }).AUTH_EXPECTED).toBe('');
+
+    // Non-empty with both credentials passes.
+    expect(
+      validateEnv({
+        AUTH_EXPECTED: 'yesyes',
+        AUTH_USERNAME: 'alice',
+        AUTH_PASSWORD: 'secret',
+      }),
+    ).toMatchObject({
+      AUTH_EXPECTED: 'yesyes',
+      AUTH_USERNAME: 'alice',
+      AUTH_PASSWORD: 'secret',
+    });
+
+    // Non-empty with neither credential fails with guidance pointing to root .env.
+    expect(() => validateEnv({ AUTH_EXPECTED: 'yesyes' })).toThrow(
+      /AUTH_EXPECTED[\s\S]*\.env|Compose saw credentials[\s\S]*\.env/,
+    );
+
+    // Non-empty with only one credential reports the existing pair error (not the missing-both error).
+    for (const [input, missingVar] of [
+      [{ AUTH_EXPECTED: 'yes', AUTH_USERNAME: 'alice' }, 'AUTH_PASSWORD'],
+      [{ AUTH_EXPECTED: 'yes', AUTH_PASSWORD: 'secret' }, 'AUTH_USERNAME'],
+    ] as const) {
+      let caught: unknown;
+      try {
+        validateEnv(input);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      const message = (caught as Error).message;
+      expect(message).toContain(missingVar);
+      expect(message).not.toContain('AUTH_EXPECTED');
+    }
+  });
+
   it('ignores variables it does not know', () => {
     expect(validateEnv({ PATH: '/usr/bin' })).not.toHaveProperty('PATH');
   });

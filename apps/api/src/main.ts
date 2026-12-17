@@ -8,6 +8,7 @@ import { Logger } from 'nestjs-pino';
 
 import { AppModule } from './app.module.js';
 import type { Env } from './config/env.js';
+import { shouldWarnUnauthenticatedExposure } from './config/host.js';
 
 const CONTEXT = 'Bootstrap';
 
@@ -59,6 +60,20 @@ async function start(app: INestApplication, config: ConfigService<Env, true>): P
 
   const address = host.includes(':') ? `[${host}]` : host;
   logger.log(`YaJob API listening on http://${address}:${String(port)}${API_BASE_PATH}`, CONTEXT);
+
+  if (
+    shouldWarnUnauthenticatedExposure({
+      HOST: host,
+      PUBLISH_ADDRESS: config.get('PUBLISH_ADDRESS', { infer: true }),
+      AUTH_USERNAME: config.get('AUTH_USERNAME', { infer: true }),
+      AUTH_PASSWORD: config.get('AUTH_PASSWORD', { infer: true }),
+    })
+  ) {
+    logger.warn(
+      'YaJob API is exposed without authentication: anyone who can reach this port can read and change your data (the Host allowlist does not stop them because a client can send "Host: localhost"). Set AUTH_USERNAME and AUTH_PASSWORD to require HTTP Basic authentication.',
+      CONTEXT,
+    );
+  }
 }
 
 bootstrap().catch(() => {

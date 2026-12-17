@@ -23,12 +23,18 @@ const FILE_DESCRIPTORS: Record<LogDestination, number> = { stdout: 1, stderr: 2 
 export function createLoggerOptions(
   env: Pick<Env, 'NODE_ENV' | 'LOG_LEVEL'>,
   destination: LogDestination = 'stdout',
+  logFile?: string,
 ): Params {
   const pretty = env.NODE_ENV === 'development';
-  const fd = FILE_DESCRIPTORS[destination];
+  const dest: number | string = logFile ?? FILE_DESCRIPTORS[destination];
   const options: PinoHttpOptions = {
     level: env.LOG_LEVEL,
-    redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
+    redact: [
+      'req.headers.authorization',
+      'req.headers["proxy-authorization"]',
+      'req.headers.cookie',
+      'res.headers["set-cookie"]',
+    ],
     // Failed requests are logged at error and the rest at info, except successful (2xx) health
     // checks: container healthchecks poll them, so they go to debug instead of flooding the logs.
     customLogLevel: (req, res, error) => {
@@ -45,7 +51,7 @@ export function createLoggerOptions(
             singleLine: true,
             translateTime: 'SYS:HH:MM:ss.l',
             ignore: 'pid,hostname',
-            destination: fd,
+            destination: dest,
           },
         },
       }),
@@ -55,12 +61,12 @@ export function createLoggerOptions(
   const stream =
     pretty && destination === 'stderr'
       ? pinoPretty({
-          destination: fd,
+          destination: dest,
           sync: true,
           singleLine: true,
           translateTime: 'SYS:HH:MM:ss.l',
           ignore: 'pid,hostname',
         })
-      : pino.destination({ dest: fd, sync: true });
+      : pino.destination({ dest, sync: true });
   return { pinoHttp: [options, stream] };
 }

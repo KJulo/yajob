@@ -1,6 +1,7 @@
 import { type JobSource, JobSourceSchema } from '@yajob/shared';
 import { z } from 'zod';
 
+import { hasControlChars } from '../text/unsafe-chars.js';
 import { configuredHostname, isWildcardHost, parseOrigin } from './host.js';
 import { DEFAULT_DATABASE_URL, sqliteUrlProblem } from './database-url.js';
 import {
@@ -109,11 +110,21 @@ const sourceOverrides = z
   )
   .default({});
 
+const ipv4Schema = z.ipv4();
+const ipv6Schema = z.ipv6();
+
+function isValidPublishAddress(value: string): boolean {
+  if (value.startsWith('[') && value.endsWith(']')) {
+    return ipv6Schema.safeParse(value.slice(1, -1)).success;
+  }
+  return ipv4Schema.safeParse(value).success || ipv6Schema.safeParse(value).success;
+}
+
 /**
  * Environment variables the API reads. Every variable has a default, so the API runs with zero
  * configuration; `.env.example` documents them. Invalid values stop the API at startup.
  */
-export const envSchema = z.object({
+const baseEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   /**
    * Interface to listen on. `127.0.0.1` keeps the API reachable from this machine only; set
@@ -122,6 +133,57 @@ export const envSchema = z.object({
   HOST: z
     .union([z.ipv4(), z.ipv6(), z.hostname()], { error: 'Must be an IP address or a hostname' })
     .default('127.0.0.1'),
+  /**
+   * Host IP address Docker publishes the API port on (IPv4, or IPv6 with or without brackets).
+   * Tells the API whether its published port is exposed beyond loopback.
+   */
+  PUBLISH_ADDRESS: z
+    .string({ error: 'Must be an IPv4 or IPv6 address' })
+    .refine(isValidPublishAddress, { error: 'Must be an IPv4 or IPv6 address' })
+    .optional(),
+  /**
+   * Optional HTTP Basic authentication credentials. Both must be set together or both left unset.
+   * Values are used verbatim (no trimming) and never included in error messages.
+   */
+  AUTH_USERNAME: z
+    .string({ error: 'AUTH_USERNAME must be a string' })
+    .superRefine((value, context) => {
+      if (value.trim().length === 0) {
+        context.addIssue({
+          code: 'custom',
+          message: 'AUTH_USERNAME must not be empty or whitespace-only',
+        });
+      }
+      if (value.includes(':')) {
+        context.addIssue({ code: 'custom', message: 'AUTH_USERNAME must not contain ":"' });
+      }
+      if (hasControlChars(value)) {
+        context.addIssue({
+          code: 'custom',
+          message: 'AUTH_USERNAME must not contain control characters',
+        });
+      }
+    })
+    .optional(),
+  AUTH_PASSWORD: z
+    .string({ error: 'AUTH_PASSWORD must be a string' })
+    .superRefine((value, context) => {
+      if (value.trim().length === 0) {
+        context.addIssue({
+          code: 'custom',
+          message: 'AUTH_PASSWORD must not be empty or whitespace-only',
+        });
+      }
+      if (hasControlChars(value)) {
+        context.addIssue({
+          code: 'custom',
+          message: 'AUTH_PASSWORD must not contain control characters',
+        });
+      }
+    })
+    .optional(),
+  /** Internal to docker-compose.yml: non-empty when Compose saw AUTH_* credentials. */
+  AUTH_EXPECTED: z.string().optional(),
   ALLOWED_HOSTS: z
     .string()
     .optional()
@@ -250,6 +312,36 @@ export const envSchema = z.object({
    * an extra request paced at ≥ 30 s.
    */
   LINKEDIN_FETCH_DETAIL: booleanFlag(false),
+});
+
+export const envSchema = baseEnvSchema.superRefine((env, context) => {
+  if (env.AUTH_USERNAME !== undefined && env.AUTH_PASSWORD === undefined) {
+    context.addIssue({
+      code: 'custom',
+      path: ['AUTH_PASSWORD'],
+      message: 'AUTH_PASSWORD must be set when AUTH_USERNAME is set',
+    });
+  }
+  if (env.AUTH_PASSWORD !== undefined && env.AUTH_USERNAME === undefined) {
+    context.addIssue({
+      code: 'custom',
+      path: ['AUTH_USERNAME'],
+      message: 'AUTH_USERNAME must be set when AUTH_PASSWORD is set',
+    });
+  }
+  if (
+    env.AUTH_EXPECTED !== undefined &&
+    env.AUTH_EXPECTED !== '' &&
+    env.AUTH_USERNAME === undefined &&
+    env.AUTH_PASSWORD === undefined
+  ) {
+    context.addIssue({
+      code: 'custom',
+      path: ['AUTH_EXPECTED'],
+      message:
+        'Docker Compose saw credentials that did not reach the container; put AUTH_USERNAME and AUTH_PASSWORD in the .env file next to docker-compose.yml',
+    });
+  }
 });
 
 export type Env = z.infer<typeof envSchema>;

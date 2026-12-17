@@ -12,8 +12,10 @@ Clone it, run it, and own your job hunt: no accounts, no SaaS, and no data leavi
 unless you decide so.
 
 > [!WARNING]
-> YaJob is in **early development**. The foundations are being built and there is nothing usable
-> yet. Follow the [roadmap](#roadmap) or [contribute](CONTRIBUTING.md).
+> YaJob is in **early development**. Job discovery, application tracking, the REST API, the CLI and
+> Docker self-hosting are usable today, while the web dashboard and CV tailoring are still planned.
+> Follow the [self-hosting guide](docs/self-hosting.md), the [roadmap](#roadmap) or
+> [contribute](CONTRIBUTING.md).
 
 ## Why self-hosted?
 
@@ -60,59 +62,19 @@ pnpm build
 
 ## Run with Docker
 
-With Docker and Compose installed, start the API and use the CLI:
+With Docker Engine and Compose 2.24 or later installed (no Node.js or pnpm needed):
 
 ```sh
-docker compose up -d
-docker compose run --rm api yajob profile list
-```
-
-On a new volume, start the server once and wait until it is healthy before using the CLI. After
-updating the image, run `docker compose up -d` first and wait until it is healthy so the server
-applies database migrations before CLI commands run.
-
-Compose names the volume `<project>_yajob-data` (for example `yajob_yajob-data`) and stores
-SQLite at `/data/yajob.db`. `docker compose down -v` deletes the volume and its data.
-
-Back up the database safely while the API is running:
-
-```sh
-docker compose exec -T api backup > yajob-backup.db
-```
-
-When the API is stopped, use `docker compose run --rm -T api backup > yajob-backup.db` instead.
-Do not copy `yajob.db` directly while the API is running. A failed backup can leave an empty or
-partial file, so check the command's exit code.
-
-The backup and restore commands need a POSIX shell such as bash or zsh. On Windows, use WSL or
-Git Bash: PowerShell redirection corrupts binary data.
-
-To restore a backup, replacing the current data, the API must be stopped and no other
-`docker compose run` command (for example a scrape) may be running, because it would keep writing
-to the old file:
-
-```sh
-docker compose stop api
-docker compose run --rm -T api restore < yajob-backup.db
+git clone https://github.com/KJulo/yajob.git
+cd yajob
 docker compose up -d --wait
+docker compose exec api yajob profile list
 ```
 
-Every restore keeps the previous database as `yajob.db.before-restore-<timestamp>` in the volume
-(never deleting earlier copies). List kept copies with `docker compose run --rm api ls -la /data`
-and remove ones you no longer need with
-`docker compose run --rm api sh -c 'rm -f /data/yajob.db.before-restore-<timestamp>*'`. An older
-backup is migrated on start. Restoring a backup from a newer version is not supported.
-
-Without `-v`, `docker run` gives each container its own anonymous volume, and `--rm` deletes it.
-To use a named volume explicitly:
-
-```sh
-docker run -d --init -p 127.0.0.1:3001:3001 -v yajob-data:/data <image>
-```
-
-The Compose port mapping exposes the API only on `127.0.0.1` by default. The API has no
-authentication; `docker run -p 3001:3001` publishes it on every interface and exposes your data
-to the network. A full self-hosting guide is planned in YAJ-35.
+By default Compose binds the API to `127.0.0.1:3001` with a persistent SQLite volume. Read the
+[self-hosting guide](docs/self-hosting.md) for creating a search profile, scraping offers,
+configuring optional HTTP Basic authentication and TLS, backups, restores, upgrades and
+troubleshooting.
 
 ## Roadmap
 

@@ -47,6 +47,7 @@ export const JobsListInputSchema = z.object({
   cursor: z.string().min(1).optional(),
 });
 const errors = {
+  UNAUTHORIZED: {},
   NOT_FOUND: { data: z.object({ resource: z.enum(['profile', 'job']) }) },
   SERVICE_UNAVAILABLE: {},
 };

@@ -37,6 +37,7 @@ const contact = z.object({
   createdAt: date,
 });
 const errors = {
+  UNAUTHORIZED: {},
   BAD_REQUEST: {},
   NOT_FOUND: { data: z.object({ resource: z.enum(['application', 'job']) }) },
   CONFLICT: {
