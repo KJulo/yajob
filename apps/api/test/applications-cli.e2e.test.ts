@@ -425,9 +425,7 @@ describe('application CLI', () => {
       'No application with id "missing".',
     );
     expect((await yajob('status', application.id, 'bogus')).stderr).toContain('Invalid status');
-    expect((await yajob('note', application.id, 'bad\ntext')).stderr).toContain(
-      'The note cannot contain',
-    );
+    expect((await yajob('note', application.id, 'bad\ntext')).exitCode).toBe(0);
   });
 
   it('lists by status and activity and reports empty results', async () => {

@@ -9,6 +9,7 @@ import {
 } from '../../http/index.js';
 
 import type { Env } from '../../config/env.js';
+import { hasUnsafeTextChars, trimAsciiWhitespace } from '../../text/unsafe-chars.js';
 
 import {
   type Application,
@@ -150,6 +151,19 @@ const EVENT_ORDER = [
 const BLANK = /^[\x09-\x0d\x20]*$/;
 
 /** Rejects a missing, empty or blank required text. */
+function normalizeNote(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  const note = trimAsciiWhitespace(value.replace(/\r\n?/g, '\n'));
+  if (note.trim() === '')
+    throw new InvalidApplicationInputError('note', 'The note cannot be empty.');
+  if (hasUnsafeTextChars(note.replace(/[\n\t]/g, '')))
+    throw new InvalidApplicationInputError(
+      'note',
+      'The note cannot contain invisible or control characters.',
+    );
+  return note;
+}
+
 function requireText(field: string, value: string): string {
   if (typeof value !== 'string' || BLANK.test(value)) {
     throw new InvalidApplicationInputError(field, `The ${field} cannot be empty.`);
@@ -247,6 +261,7 @@ export class ApplicationsService {
 
   async apply(input: ApplyInput): Promise<ApplyResult> {
     return this.busyAware(async () => {
+      const note = normalizeNote(input.note);
       const url = requireText('url', input.url);
       const status = input.status;
       if (!INITIAL_STATUSES.includes(status))
@@ -321,8 +336,8 @@ export class ApplicationsService {
               statusChange = { from: changed.previousStatus, to: status };
             } else statusKept = application.status;
           }
-          if (input.note !== undefined && input.note !== null) {
-            await this.addNoteInTx(tx, application.id, requireText('note', input.note));
+          if (note !== null) {
+            await this.addNoteInTx(tx, application.id, note);
             application = await tx.application.findUniqueOrThrow({ where: { id: application.id } });
           }
           return {
@@ -333,8 +348,6 @@ export class ApplicationsService {
           };
         }
         if (sameUrl[0]) throw new DuplicateApplicationError('url', sameUrl[0].id);
-        const note =
-          input.note === undefined || input.note === null ? null : requireText('note', input.note);
         const jobOfferId = offer && !owner ? offer.jobOfferId : null;
         const application = await this.createInTx(
           tx,
@@ -516,6 +529,7 @@ export class ApplicationsService {
   /** Creates an application with its `created` event, plus a `note` event when `note` is given. */
   async create(input: CreateApplicationInput): Promise<Application> {
     return this.busyAware(async () => {
+      const note = normalizeNote(input.note);
       const url = requireText('url', input.url);
       const status = input.status ?? ApplicationStatus.saved;
       if (!INITIAL_STATUSES.includes(status)) {
@@ -528,8 +542,6 @@ export class ApplicationsService {
         input.jobOfferId === undefined || input.jobOfferId === null
           ? null
           : requireText('job offer id', input.jobOfferId);
-      const note =
-        input.note === undefined || input.note === null ? null : requireText('note', input.note);
       // An insert is a write from the first statement, so `create` follows the write-first rule.
       return this.prisma.$transaction(
         (tx) => this.createInTx(tx, input, url, status, jobOfferId, note),
@@ -549,10 +561,7 @@ export class ApplicationsService {
     options: { readonly note?: string | null } = {},
   ): Promise<{ application: Application; previousStatus: ApplicationStatus }> {
     return this.busyAware(async () => {
-      const note =
-        options.note === undefined || options.note === null
-          ? null
-          : requireText('note', options.note);
+      const note = normalizeNote(options.note);
       return this.prisma.$transaction(
         (tx) => this.changeStatusInTx(tx, id, to, note),
         TRANSACTION_OPTIONS,
@@ -563,7 +572,9 @@ export class ApplicationsService {
   /** Records a `note` event. */
   async addNote(id: string, text: string): Promise<ApplicationEvent> {
     return this.busyAware(async () => {
-      const note = requireText('note', text);
+      const note = normalizeNote(text);
+      if (note === null)
+        throw new InvalidApplicationInputError('note', 'The note cannot be empty.');
       return this.prisma.$transaction((tx) => this.addNoteInTx(tx, id, note), TRANSACTION_OPTIONS);
     });
   }
@@ -626,7 +637,11 @@ export class ApplicationsService {
           throw new FollowUpOnFinalApplicationError(id, current.status);
         const now = await this.nextEventTime(tx, id);
         const followUpAt = delayMs === null ? null : new Date(now.getTime() + delayMs);
-        if (followUpAt !== null && Number.isNaN(followUpAt.getTime()))
+        if (
+          followUpAt !== null &&
+          (Number.isNaN(followUpAt.getTime()) ||
+            followUpAt.getTime() > Date.parse('9999-12-31T23:59:59.999Z'))
+        )
           throw new InvalidApplicationInputError('delayMs', 'The follow-up date is out of range.');
         return tx.application.update({
           where: { id },

@@ -13,7 +13,6 @@ import { mapRestError } from './errors.js';
 
 interface Response {
   setHeader(name: string, value: string): unknown;
-  status(code: number): unknown;
 }
 const serialize = (row: Application) => ({
   id: row.id,

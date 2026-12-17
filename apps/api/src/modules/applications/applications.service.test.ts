@@ -56,6 +56,72 @@ describe('ApplicationsService', () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 
+  it('normalizes and validates notes at every entry point before opening a transaction', async () => {
+    const cases: [string, string | null][] = [
+      [' \r\nHello\rWorld\tthere\n ', 'Hello\nWorld\tthere'],
+      ['\u00a0', null],
+      ['text\u001btext', null],
+      ['text\u202etext', null],
+      ['text\u2028text', null],
+    ];
+    for (const [index, [text, expected]] of cases.entries()) {
+      for (const entry of ['apply-created', 'apply-linked', 'create', 'status', 'note']) {
+        const suffix = `${entry}-${String(index)}`;
+        const url = `https://example.com/${suffix}`;
+        const existing = await applications.create({ url });
+        const offer = entry === 'apply-linked' ? await seedOffer(suffix) : null;
+        const before = await db.prisma.application.findMany({ orderBy: { id: 'asc' } });
+        const events = await db.prisma.applicationEvent.count();
+        const transaction = vi.spyOn(db.prisma, '$transaction');
+        const act = () => {
+          switch (entry) {
+            case 'apply-created':
+              return applications.apply({ url: `${url}-new`, status: 'saved', note: text });
+            case 'apply-linked':
+              return applications.apply({
+                url,
+                status: 'saved',
+                note: text,
+                offer: { jobOfferId: offer?.id ?? '' },
+              });
+            case 'create':
+              return applications.create({ url: `${url}-new`, note: text });
+            case 'status':
+              return applications.changeStatus(existing.id, 'applied', { note: text });
+            default:
+              return applications.addNote(existing.id, text);
+          }
+        };
+        if (expected === null) {
+          await expect(act()).rejects.toMatchObject({ field: 'note' });
+          expect(transaction).not.toHaveBeenCalled();
+          expect(await db.prisma.application.findMany({ orderBy: { id: 'asc' } })).toEqual(before);
+          expect(await db.prisma.applicationEvent.count()).toBe(events);
+        } else {
+          await act();
+          expect(
+            await db.prisma.applicationEvent.count({ where: { note: expected } }),
+          ).toBeGreaterThan(0);
+        }
+        transaction.mockRestore();
+      }
+    }
+  });
+
+  it('accepts the last four-digit follow-up date and rejects the next millisecond', async () => {
+    const row = await applications.create({ url: 'https://example.com/boundary' });
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('9999-12-31T23:59:59.997Z'));
+    expect((await applications.setFollowUp(row.id, 2)).followUpAt?.toISOString()).toBe(
+      '9999-12-31T23:59:59.999Z',
+    );
+    await expect(applications.setFollowUp(row.id, 3)).rejects.toMatchObject({
+      field: 'delayMs',
+      message: 'The follow-up date is out of range.',
+    });
+    vi.useRealTimers();
+  });
+
   it('links a repost when the older offer belongs to a withdrawn application', async () => {
     const x = await seedOffer('repost-x');
     const y = await db.prisma.jobOffer.create({

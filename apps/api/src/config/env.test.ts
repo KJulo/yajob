@@ -29,6 +29,7 @@ describe('validateEnv', () => {
       NODE_ENV: 'development',
       HOST: '127.0.0.1',
       ALLOWED_HOSTS: [],
+      ALLOWED_ORIGINS: [],
       PORT: 3001,
       LOG_LEVEL: 'info',
       DATABASE_URL: 'file:./data/yajob.db',
@@ -56,6 +57,7 @@ describe('validateEnv', () => {
       NODE_ENV: 'production',
       HOST: '0.0.0.0',
       ALLOWED_HOSTS: [],
+      ALLOWED_ORIGINS: [],
       PORT: 8080,
       LOG_LEVEL: 'debug',
       DATABASE_URL: 'file:/var/lib/yajob/yajob.db',
@@ -79,6 +81,50 @@ describe('validateEnv', () => {
     ]);
     for (const value of ['api.local:3001', 'https://api.local', '*', '0.0.0.0', '::'])
       expect(() => validateEnv({ ALLOWED_HOSTS: value })).toThrow();
+  });
+
+  it.each([
+    '0',
+    '0x0',
+    '00.0.0.0',
+    '0.0',
+    '0.0.0.0',
+    '::',
+    '0:0:0:0:0:0:0:0',
+    '::0',
+    '::ffff:0.0.0.0',
+    '::ffff:0:0',
+    '999.1',
+  ])('rejects normalized invalid host %s', (host) => {
+    expect(() => validateEnv({ ALLOWED_HOSTS: host })).toThrow(host);
+  });
+
+  it('normalizes allowed hosts and origins', () => {
+    expect(
+      validateEnv({
+        ALLOWED_HOSTS: 'EXAMPLE.COM, 127.1',
+        ALLOWED_ORIGINS: ' HTTP://Example.com:80/, https://example.com:444 ',
+      }),
+    ).toMatchObject({
+      ALLOWED_HOSTS: ['example.com', '127.0.0.1'],
+      ALLOWED_ORIGINS: ['http://example.com', 'https://example.com:444'],
+    });
+  });
+
+  it.each([
+    '*',
+    'null',
+    'http://*.example.com',
+    'http://0',
+    'http://[::]',
+    'http://[::ffff:0.0.0.0]',
+    'ftp://example.com',
+    'http://user@example.com',
+    'http://example.com/path',
+    'http://example.com?',
+    'http://example.com#x',
+  ])('rejects invalid origin %s', (origin) => {
+    expect(() => validateEnv({ ALLOWED_ORIGINS: origin })).toThrow(origin);
   });
 
   it.each([

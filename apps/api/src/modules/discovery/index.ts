@@ -89,4 +89,4 @@ export {
   hasUnsafeTextChars,
   trimAsciiWhitespace,
   UNSAFE_TEXT_CHAR,
-} from './shared/unsafe-chars.js';
+} from '../../text/unsafe-chars.js';

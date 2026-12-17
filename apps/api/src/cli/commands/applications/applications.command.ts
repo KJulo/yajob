@@ -8,6 +8,7 @@ import {
   ApplicationStatus,
   DuplicateApplicationError,
   InvalidStatusTransitionError,
+  InvalidApplicationInputError,
   JobOfferNotFoundError,
 } from '../../../modules/applications/index.js';
 import { JobOfferQueryService, trimAsciiWhitespace } from '../../../modules/discovery/index.js';
@@ -27,12 +28,6 @@ function parseStatus(value: string): ApplicationStatus {
       `Invalid status "${escapeTerminalText(value)}". Use: ${statuses.join(', ')}.`,
     );
   return value as ApplicationStatus;
-}
-function parseNote(value: string): string {
-  const note = trimAsciiWhitespace(value);
-  rejectUnsafeTextChars(note, 'The note');
-  if (!note) throw new CliError('The note cannot be empty.');
-  return note;
 }
 function applicationTarget(application: {
   jobOfferId: string | null;
@@ -76,7 +71,7 @@ export class ApplyCommand extends CommandRunner {
     const status = options.status ?? 'applied';
     if (status !== 'saved' && status !== 'applied')
       throw new CliError('Initial status must be saved or applied.');
-    const note = options.note === undefined ? undefined : parseNote(options.note);
+    const note = options.note;
     if (value.includes('://')) {
       rejectUnsafeTextChars(value, 'The URL');
       try {
@@ -117,6 +112,8 @@ export class ApplyCommand extends CommandRunner {
           );
       }
     } catch (error) {
+      if (error instanceof InvalidApplicationInputError && error.field === 'note')
+        throw new CliError(error.message);
       if (error instanceof DuplicateApplicationError) {
         if (error.reason === 'offer')
           throw new CliError(
@@ -173,7 +170,7 @@ export class StatusCommand extends CommandRunner {
   async run(args: string[], options: { note?: string } = {}): Promise<void> {
     const id = trimAsciiWhitespace(args[0] ?? '');
     const status = parseStatus(args[1] ?? '');
-    const note = options.note === undefined ? undefined : parseNote(options.note);
+    const note = options.note;
     try {
       const updated = await this.applications.changeStatus(id, status, {
         ...(note !== undefined && { note }),
@@ -182,6 +179,8 @@ export class StatusCommand extends CommandRunner {
         `Application ${escapeTerminalText(id)}: ${updated.previousStatus} → ${updated.application.status}`,
       );
     } catch (error) {
+      if (error instanceof InvalidApplicationInputError && error.field === 'note')
+        throw new CliError(error.message);
       if (error instanceof ApplicationNotFoundError) throw missingApplication(id);
       if (error instanceof InvalidStatusTransitionError) {
         const allowed = Object.hasOwn(ALLOWED_TRANSITIONS, error.from)
@@ -214,10 +213,12 @@ export class NoteCommand extends CommandRunner {
   }
   async run(args: string[]): Promise<void> {
     const id = trimAsciiWhitespace(args[0] ?? '');
-    const note = parseNote(args.slice(1).join(' '));
+    const note = args.slice(1).join(' ');
     try {
       await this.applications.addNote(id, note);
     } catch (error) {
+      if (error instanceof InvalidApplicationInputError && error.field === 'note')
+        throw new CliError(error.message);
       if (error instanceof ApplicationNotFoundError) throw missingApplication(id);
       throw error;
     }

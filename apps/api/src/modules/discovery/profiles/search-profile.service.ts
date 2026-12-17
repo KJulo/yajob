@@ -21,7 +21,7 @@ import {
   hasControlChars,
   hasUnsafeTextChars,
   trimAsciiWhitespace,
-} from '../shared/unsafe-chars.js';
+} from '../../../text/unsafe-chars.js';
 
 const MAX_NAME_LENGTH = 80;
 

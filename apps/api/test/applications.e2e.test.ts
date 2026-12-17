@@ -4,6 +4,7 @@ import { connect } from 'node:net';
 import { Test } from '@nestjs/testing';
 import { ORPCModule } from '@orpc/nest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { runCli } from '../src/cli/run-cli.js';
 import { CoreModule } from '../src/core.module.js';
 import { DatabaseBusyError, Prisma, PrismaService } from '../src/database/index.js';
 import { ApplicationsModule, ApplicationsService } from '../src/modules/applications/index.js';
@@ -41,7 +42,11 @@ describe('applications REST', () => {
       imports: [
         CoreModule.forRoot({
           logDestination: 'stdout',
-          envDefaults: { HOST: 'api.example.local', ALLOWED_HOSTS: 'extra.example.local' },
+          envDefaults: {
+            HOST: 'api.example.local',
+            ALLOWED_HOSTS: 'extra.example.local,x',
+            ALLOWED_ORIGINS: 'http://localhost:3000,https://extra.example.local',
+          },
         }),
         ORPCModule.forRoot({}),
         DiscoveryModule,
@@ -220,6 +225,31 @@ describe('applications REST', () => {
       expect(responses?.['409']).toBeDefined();
     }
   });
+  it('stores or rejects the same note text through CLI and REST', async () => {
+    const row = await db.prisma.application.create({ data: { url: 'https://example.com/parity' } });
+    for (const [text, expected] of [
+      ['  hello\r\nworld\ragain\tend  ', 'hello\nworld\nagain\tend'],
+      ['\u00a0', null],
+      ['a\u001bb', null],
+      ['a\u202eb', null],
+      ['a\u2028b', null],
+    ] as const) {
+      const exitCode = await runCli(['note', row.id, text], {
+        streams: { out: vi.fn(), err: vi.fn() },
+      });
+      const response = await request(`/applications/${row.id}/notes`, 'POST', { text });
+      expect(exitCode === 0).toBe(expected !== null);
+      expect(response.status).toBe(expected === null ? 400 : 201);
+      if (expected !== null) {
+        expect(
+          await db.prisma.applicationEvent.count({
+            where: { applicationId: row.id, note: expected },
+          }),
+        ).toBe(2);
+      }
+    }
+  });
+
   it('guards hosts, origins and write content types including health', async () => {
     const raw = (
       host: string | null,
@@ -282,7 +312,19 @@ describe('applications REST', () => {
     expect(missingHost).toContain('"code":"FORBIDDEN"');
     for (const origin of ['https://evil.example', 'null'])
       expect((await raw('localhost', { origin })).status).toBe(403);
-    expect((await raw('localhost', { origin: 'http://EXTRA.example.local:123' })).status).toBe(200);
+    for (const [host, origin, status] of [
+      ['localhost:4321', 'http://localhost:4321', 200],
+      ['localhost:4321', 'http://localhost:4322', 403],
+      ['localhost', 'http://127.0.0.1', 403],
+      ['localhost', 'https://localhost', 200],
+      ['x:443', 'https://x', 200],
+      ['localhost', 'http://localhost:3000', 200],
+      ['localhost', 'https://extra.example.local', 200],
+      ['localhost', 'http://EXTRA.example.local:123', 403],
+      ['localhost', 'http://extra.example.local', 403],
+      ['evil.example', 'http://localhost:3000', 403],
+    ] as const)
+      expect((await raw(host, { origin })).status).toBe(status);
     const form = await raw('localhost', {
       method: 'POST',
       contentType: 'application/x-www-form-urlencoded',

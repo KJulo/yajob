@@ -1,7 +1,7 @@
 import { normalizeKeywords } from '@yajob/shared';
 import { z } from 'zod';
 
-import { hasUnsafeTextChars, trimAsciiWhitespace } from './unsafe-chars.js';
+import { hasUnsafeTextChars, trimAsciiWhitespace } from '../../../text/unsafe-chars.js';
 
 const MAX_KEYWORD_LENGTH = 100;
 
