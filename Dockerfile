@@ -17,10 +17,11 @@ RUN pnpm --filter @yajob/api deploy --prod --legacy --ignore-scripts /deploy \
     && cp apps/api/src/config/database-url.ts /deploy/src/config/database-url.ts
 
 # Deploy skips lifecycle scripts; copy the installed native addon and Prisma engine.
-RUN node docker/copy-runtime-dependencies.mjs
+RUN node docker/copy-runtime-dependencies.mjs && node docker/prune-runtime-dependencies.mjs
 
 FROM base AS runtime
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=3001 DATABASE_URL=file:/data/yajob.db
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=3001 DATABASE_URL=file:/data/yajob.db \
+    CHECKPOINT_DISABLE=1 PRISMA_HIDE_UPDATE_MESSAGE=1
 WORKDIR /app
 COPY --from=build --chown=node:node /deploy/node_modules ./node_modules
 COPY --from=build --chown=node:node /deploy/dist ./dist
@@ -29,6 +30,7 @@ COPY --from=build --chown=node:node /deploy/prisma.config.ts /deploy/package.jso
 COPY --from=build --chown=node:node /deploy/src/config/database-url.ts ./src/config/database-url.ts
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint
 COPY docker/yajob /usr/local/bin/yajob
+COPY docker/backup /usr/local/bin/backup
 RUN mkdir -p /data && chown node:node /data
 VOLUME /data
 USER node

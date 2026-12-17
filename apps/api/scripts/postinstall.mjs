@@ -15,9 +15,7 @@ const isWindows = process.platform === 'win32';
 const prismaBin = join(binDir, isWindows ? 'prisma.cmd' : 'prisma');
 
 if (!existsSync(prismaBin)) {
-  process.stdout.write(
-    'Prisma CLI not installed (production install): skipping prisma generate.\n',
-  );
+  process.stdout.write('Prisma CLI not found: skipping prisma generate.\n');
 } else {
   const result = spawnSync(prismaBin, ['generate'], {
     cwd: apiRoot,

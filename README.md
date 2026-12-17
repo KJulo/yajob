@@ -71,11 +71,39 @@ On a new volume, start the server once and wait until it is healthy before using
 updating the image, run `docker compose up -d` first and wait until it is healthy so the server
 applies database migrations before CLI commands run.
 
-SQLite is stored in the `yajob-data` Docker volume at `/data/yajob.db`. Back up your data by
-copying `yajob.db` from the volume while the application is stopped. The port mapping in
-`docker-compose.yml` exposes the API only on `127.0.0.1` by default. The API has no authentication;
-`docker run -p 3001:3001` publishes it on every interface and exposes your data to the network.
-A full self-hosting guide is planned in YAJ-35.
+Compose names the volume `<project>_yajob-data` (for example `yajob_yajob-data`) and stores
+SQLite at `/data/yajob.db`. `docker compose down -v` deletes the volume and its data.
+
+Back up the database safely while the API is running:
+
+```sh
+docker compose exec -T api backup > yajob-backup.db
+```
+
+When the API is stopped, use `docker compose run --rm -T api backup > yajob-backup.db` instead.
+Do not copy `yajob.db` directly while the API is running. A failed backup can leave an empty or
+partial file, so check the command's exit code.
+
+To restore a backup, replacing the current data:
+
+```sh
+docker compose stop api
+docker compose run --rm -T api sh -c 'cat > /data/restore.db && rm -f /data/yajob.db-journal /data/yajob.db-wal /data/yajob.db-shm && mv /data/restore.db /data/yajob.db' < yajob-backup.db
+docker compose up -d --wait
+```
+
+An older backup is migrated on start. Restoring a backup from a newer version is not supported.
+
+Without `-v`, `docker run` gives each container its own anonymous volume, and `--rm` deletes it.
+To use a named volume explicitly:
+
+```sh
+docker run -d --init -p 127.0.0.1:3001:3001 -v yajob-data:/data <image>
+```
+
+The Compose port mapping exposes the API only on `127.0.0.1` by default. The API has no
+authentication; `docker run -p 3001:3001` publishes it on every interface and exposes your data
+to the network. A full self-hosting guide is planned in YAJ-35.
 
 ## Roadmap
 
