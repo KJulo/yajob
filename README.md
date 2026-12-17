@@ -97,8 +97,11 @@ docker compose run --rm -T api restore < yajob-backup.db
 docker compose up -d --wait
 ```
 
-The previous database is kept as `yajob.db.before-restore` in the volume. An older backup is
-migrated on start. Restoring a backup from a newer version is not supported.
+Every restore keeps the previous database as `yajob.db.before-restore-<timestamp>` in the volume
+(never deleting earlier copies). List kept copies with `docker compose run --rm api ls -la /data`
+and remove ones you no longer need with
+`docker compose run --rm api sh -c 'rm -f /data/yajob.db.before-restore-<timestamp>*'`. An older
+backup is migrated on start. Restoring a backup from a newer version is not supported.
 
 Without `-v`, `docker run` gives each container its own anonymous volume, and `--rm` deletes it.
 To use a named volume explicitly:

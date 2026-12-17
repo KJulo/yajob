@@ -25,7 +25,7 @@ for _ in $(seq 1 60); do
       echo "Expected empty restore to exit 1, got $status" >&2
       exit 1
     fi
-    timeout 30s docker run --rm --name "${name}-restore" --network none -v "${restore_volume}:/data" "$image" node --disable-warning=ExperimentalWarning -e "const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync('/data/yajob.db', { readOnly: true }); if (db.prepare(\"SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('Application', 'SearchProfile')\").get().count !== 2) process.exit(1)"
+    timeout 30s docker run --rm --name "${name}-restore" --network none -v "${restore_volume}:/data" "$image" node --disable-warning=ExperimentalWarning -e "const { readdirSync } = require('node:fs'); const { DatabaseSync } = require('node:sqlite'); const files = readdirSync('/data'); if (files.length !== 1 || files[0] !== 'yajob.db') process.exit(1); const db = new DatabaseSync('/data/yajob.db', { readOnly: true }); if (db.prepare(\"SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('Application', 'SearchProfile')\").get().count !== 2) process.exit(1)"
     exit 0
   fi
   if [ "$(docker inspect -f '{{.State.Running}}' "$name")" != true ]; then

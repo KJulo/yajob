@@ -7,7 +7,37 @@ import { DatabaseSync } from 'node:sqlite';
 import { DEFAULT_DATABASE_URL, isInMemorySqlitePath, resolveSqlitePath } from '/app/dist/config/database-url.js';
 import { API_ROOT } from '/app/dist/config/paths.js';
 
+const suffixes = ['', '-journal', '-wal', '-shm'];
+const sidecarSuffixes = ['-journal', '-wal', '-shm'];
+
 let temporaryPath;
+let movedTemporary = false;
+
+function cleanupTemporary() {
+  if (!temporaryPath) return;
+  const targets = movedTemporary ? sidecarSuffixes : suffixes;
+  for (const suffix of targets) {
+    rmSync(temporaryPath + suffix, { force: true });
+  }
+}
+
+function uniquePreviousPath(path) {
+  let candidate;
+  do {
+    const timestamp = new Date().toISOString().replace(/[-:.]/g, '');
+    candidate = `${path}.before-restore-${timestamp}`;
+  } while (suffixes.some((suffix) => existsSync(candidate + suffix)));
+  return candidate;
+}
+
+function handleSignal(code) {
+  cleanupTemporary();
+  process.exit(code);
+}
+
+process.once('SIGINT', () => handleSignal(130));
+process.once('SIGTERM', () => handleSignal(143));
+
 try {
   if (process.stdin.isTTY) {
     throw new Error('Refusing to read a database from a terminal. Use: docker compose run --rm -T api restore < yajob-backup.db');
@@ -31,19 +61,18 @@ try {
     if (results.length !== 1 || results[0].integrity_check !== 'ok') {
       throw new Error('Backup failed integrity_check');
     }
-    const tables = database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('JobOffer', 'Application', '_prisma_migrations')").all();
-    if (tables.length !== 3) throw new Error('Backup is missing YaJob tables');
+    const tables = database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('JobOffer', '_prisma_migrations')").all();
+    if (tables.length !== 2) throw new Error('Backup is missing YaJob tables');
   } finally {
     database.close();
   }
 
-  const previousPath = `${path}.before-restore`;
-  const suffixes = ['', '-journal', '-wal', '-shm'];
-  const moved = [];
   const hadDatabase = existsSync(path);
+  let previousPath;
+  const moved = [];
   try {
     if (suffixes.some((suffix) => existsSync(path + suffix))) {
-      for (const suffix of suffixes) rmSync(previousPath + suffix, { force: true });
+      previousPath = uniquePreviousPath(path);
       for (const suffix of suffixes) {
         if (existsSync(path + suffix)) {
           renameSync(path + suffix, previousPath + suffix);
@@ -52,7 +81,7 @@ try {
       }
     }
     renameSync(temporaryPath, path);
-    temporaryPath = undefined;
+    movedTemporary = true;
   } catch (error) {
     for (const suffix of moved.reverse()) {
       try {
@@ -65,10 +94,14 @@ try {
     }
     throw error;
   }
-  console.error(`Restored database to ${path}${hadDatabase ? `; previous database kept at ${previousPath}` : ''}`);
+  const kept = hadDatabase ? `; previous database kept at ${previousPath}` : '';
+  console.error(
+    `Restored database to ${path}${kept}. If the API is still running, restart it because it keeps using the old file.`,
+  );
 } catch (error) {
   console.error(`Restore failed: ${error instanceof Error ? error.message : String(error)}`);
   process.exitCode = 1;
 } finally {
-  if (temporaryPath) rmSync(temporaryPath, { force: true });
+  cleanupTemporary();
+  temporaryPath = undefined;
 }
