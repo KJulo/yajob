@@ -11,8 +11,9 @@ services:
         required: false
     # Pin container-internal settings so copying apps/api/.env.example to .env cannot break
     # the container, and pass PUBLISH_ADDRESS so the API knows whether its port is exposed.
-    # Listing AUTH_* with no value passes through shell or --env-file values (as well as .env)
-    # while leaving unset variables unset.
+    # Listing AUTH_* with no value passes through shell values and whichever file Compose
+    # reads for interpolation (.env by default, or --env-file); note that --env-file
+    # other.env overrides .env unless --env-file .env is also passed (see docs/self-hosting.md).
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0

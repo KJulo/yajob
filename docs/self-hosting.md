@@ -70,6 +70,20 @@ To customize settings, create a `.env` file in the **repository root** (next to
 also be passed from your shell or via `docker compose --env-file`; all other variables are read only
 from the root `.env` file.
 
+> [!WARNING]
+> With `docker compose --env-file other.env`, Compose stops reading `.env` for interpolation, so the
+> empty `AUTH_USERNAME` and `AUTH_PASSWORD` entries in `docker-compose.yml` resolve to unset and
+> override credentials loaded from `.env`, starting the API without authentication. If you use
+> `--env-file`, either put `AUTH_USERNAME` and `AUTH_PASSWORD` in `other.env` or pass `.env` as
+> well:
+>
+> ```sh
+> docker compose --env-file .env --env-file other.env up -d --wait
+> ```
+>
+> Then confirm with the [`curl` check below](#verifying-authentication-with-curl) that a protected
+> endpoint returns `401`.
+
 > [!IMPORTANT]
 > Always wrap passwords in **single quotes** in `.env`, for example:
 >
@@ -93,24 +107,24 @@ Variables marked **Pinned by Compose** are set explicitly in `docker-compose.yml
 `apps/api/.env.example` to the root `.env` cannot accidentally move the database out of `/data` or
 break the container health check.
 
-| Variable                | Default               | Meaning                                                                                                                                                                               |
-| ----------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PUBLISH_ADDRESS`       | `127.0.0.1`           | Host IP address Compose publishes the API port on (IPv4, or IPv6 with or without brackets, e.g. `[::1]`). Also passed into the API so it knows whether it is exposed beyond loopback. |
-| `PUBLISH_PORT`          | `3001`                | Host TCP port Compose maps to container port `3001` (Compose only).                                                                                                                   |
-| `AUTH_USERNAME`         | unset                 | HTTP Basic auth username. Must be set together with `AUTH_PASSWORD`. Cannot be empty, whitespace-only, contain `:`, or contain control characters.                                    |
-| `AUTH_PASSWORD`         | unset                 | HTTP Basic auth password. Must be set together with `AUTH_USERNAME`. Cannot be empty, whitespace-only, or contain control characters.                                                 |
-| `ALLOWED_HOSTS`         | unset                 | Comma-separated extra trusted `Host` names or IP addresses (without ports). Required when reaching the API via a LAN hostname, LAN IP, or reverse proxy domain.                       |
-| `ALLOWED_ORIGINS`       | unset                 | Comma-separated extra trusted full origins (`http://...` or `https://...`). Does not enable CORS.                                                                                     |
-| `LOG_LEVEL`             | `info`                | Minimum log level: `fatal`, `error`, `warn`, `info`, `debug`, `trace`, `silent`.                                                                                                      |
-| `FOLLOW_UP_DAYS`        | `7`                   | Days after application activity before a follow-up reminder is due (`1`–`365`).                                                                                                       |
-| `ENABLED_JOB_SOURCES`   | unset                 | Comma-separated job sources to enable (e.g. `getonbrd,linkedin`). Unset enables all non-restricted sources.                                                                           |
-| `LINKEDIN_MAX_PAGES`    | `10`                  | Maximum LinkedIn listing pages per scrape (`1`–`100`).                                                                                                                                |
-| `LINKEDIN_FETCH_DETAIL` | `false`               | Fetch full LinkedIn posting details (`true` or `false`; each detail fetch takes ≥ 30 s).                                                                                              |
-| `HTTP_*`                | see example           | Outbound HTTP client pacing, timeouts, retries, and per-source overrides. See [`apps/api/.env.example`](../apps/api/.env.example).                                                    |
-| `NODE_ENV`              | `production`          | **Pinned by Compose.** Selects JSON logs in production.                                                                                                                               |
-| `HOST`                  | `0.0.0.0`             | **Pinned by Compose.** Listen interface inside the container.                                                                                                                         |
-| `PORT`                  | `3001`                | **Pinned by Compose.** Internal container port (change `PUBLISH_PORT` to change the host port).                                                                                       |
-| `DATABASE_URL`          | `file:/data/yajob.db` | **Pinned by Compose.** Keeps SQLite inside the persistent `/data` volume.                                                                                                             |
+| Variable                | Default               | Meaning                                                                                                                                                                                                                                                            |
+| ----------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PUBLISH_ADDRESS`       | `127.0.0.1`           | Host IP address Compose publishes the API port on (IPv4, or IPv6 with or without brackets, e.g. `[::1]`). Also passed into the API so it knows whether it is exposed beyond loopback. A Compose override that changes `ports` must set `PUBLISH_ADDRESS` to match. |
+| `PUBLISH_PORT`          | `3001`                | Host TCP port Compose maps to container port `3001` (Compose only).                                                                                                                                                                                                |
+| `AUTH_USERNAME`         | unset                 | HTTP Basic auth username. Must be set together with `AUTH_PASSWORD`. Cannot be empty, whitespace-only, contain `:`, or contain control characters.                                                                                                                 |
+| `AUTH_PASSWORD`         | unset                 | HTTP Basic auth password. Must be set together with `AUTH_USERNAME`. Cannot be empty, whitespace-only, or contain control characters.                                                                                                                              |
+| `ALLOWED_HOSTS`         | unset                 | Comma-separated extra trusted `Host` names or IP addresses (without ports). Required when reaching the API via a LAN hostname, LAN IP, or reverse proxy domain.                                                                                                    |
+| `ALLOWED_ORIGINS`       | unset                 | Comma-separated extra trusted full origins (`http://...` or `https://...`). Does not enable CORS.                                                                                                                                                                  |
+| `LOG_LEVEL`             | `info`                | Minimum log level: `fatal`, `error`, `warn`, `info`, `debug`, `trace`, `silent`.                                                                                                                                                                                   |
+| `FOLLOW_UP_DAYS`        | `7`                   | Days after application activity before a follow-up reminder is due (`1`–`365`).                                                                                                                                                                                    |
+| `ENABLED_JOB_SOURCES`   | unset                 | Comma-separated job sources to enable (e.g. `getonbrd,linkedin`). Unset enables all non-restricted sources.                                                                                                                                                        |
+| `LINKEDIN_MAX_PAGES`    | `10`                  | Maximum LinkedIn listing pages per scrape (`1`–`100`).                                                                                                                                                                                                             |
+| `LINKEDIN_FETCH_DETAIL` | `false`               | Fetch full LinkedIn posting details (`true` or `false`; each detail fetch takes ≥ 30 s).                                                                                                                                                                           |
+| `HTTP_*`                | see example           | Outbound HTTP client pacing, timeouts, retries, and per-source overrides. See [`apps/api/.env.example`](../apps/api/.env.example).                                                                                                                                 |
+| `NODE_ENV`              | `production`          | **Pinned by Compose.** Selects JSON logs in production.                                                                                                                                                                                                            |
+| `HOST`                  | `0.0.0.0`             | **Pinned by Compose.** Listen interface inside the container.                                                                                                                                                                                                      |
+| `PORT`                  | `3001`                | **Pinned by Compose.** Internal container port (change `PUBLISH_PORT` to change the host port).                                                                                                                                                                    |
+| `DATABASE_URL`          | `file:/data/yajob.db` | **Pinned by Compose.** Keeps SQLite inside the persistent `/data` volume.                                                                                                                                                                                          |
 
 Authentication only applies to the HTTP API; the `yajob` CLI runs in-process inside the container
 and is unaffected by `AUTH_USERNAME` and `AUTH_PASSWORD` (though it still validates them at
@@ -192,9 +206,11 @@ Then apply with `docker compose up -d --wait`. When publishing on a specific add
 ### Verifying authentication with `curl`
 
 Only `GET` and `HEAD` requests to `/api/v1/health` and `/api/v1/openapi.json` remain public; every
-other path, spelling, or method fails closed with `401 Unauthorized`. (The JSON body parser runs
-before the request guard and authentication check, so an unauthenticated write with malformed or
-oversized JSON receives `400` or `413` instead of `401`; no data is read or written.)
+other path under `/api/v1` (including other spellings, methods, and unknown paths) fails closed with
+`401 Unauthorized`. Paths outside `/api/v1` answer `404` without asking for credentials because
+nothing is served there. (The JSON body parser runs before the request guard and authentication
+check, so an unauthenticated write with malformed or oversized JSON receives `400` or `413` instead
+of `401`; no data is read or written.)
 
 ```sh
 # Health check stays public (200)
