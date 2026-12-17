@@ -143,6 +143,8 @@ transitions follow the application pipeline. The applications table is ordered b
 Its `--status` filter accepts comma-separated or repeated values, and `--since` filters by last
 activity using durations such as `30m`, `24h`, `7d`, or `2w`.
 
+Notes accept multiple lines and tabs; other invisible and control characters are rejected.
+
 ### Adding a command
 
 Commands use [nest-commander](https://nest-commander.jaymcdoniel.dev/). Each command is one Nest
@@ -197,6 +199,7 @@ once and the process exits with code 1.
 | `NODE_ENV`              | `development`          | `development` logs human-readable lines; anything else logs JSON.                                        |
 | `HOST`                  | `127.0.0.1`            | Interface to listen on. Use `0.0.0.0` to opt in to your network.                                         |
 | `ALLOWED_HOSTS`         | unset                  | Additional trusted host names or IP addresses, comma-separated without ports.                            |
+| `ALLOWED_ORIGINS`       | unset                  | Additional trusted HTTP or HTTPS origins, comma-separated. Does not enable CORS.                         |
 | `PORT`                  | `3001`                 | TCP port.                                                                                                |
 | `LOG_LEVEL`             | `info`                 | Minimum pino log level.                                                                                  |
 | `DATABASE_URL`          | `file:./data/yajob.db` | SQLite file. Relative paths resolve from `apps/api`.                                                     |
@@ -376,7 +379,7 @@ The default test suite skips this check. It stops after the first page and does 
 
 Setting `HOST` to a non-loopback address exposes the write endpoints without authentication. YAJ-35 adds authentication.
 
-Requests must use a trusted Host and, when present, a trusted Origin. Loopback names and a specific configured `HOST` are trusted; add any LAN name used to reach the API to `ALLOWED_HOSTS`, particularly when `HOST` is `0.0.0.0` or `::`. Write requests require `application/json`. Docker's loopback health check remains allowed when listening on `0.0.0.0`.
+Requests must use a trusted Host and, when present, a trusted Origin. Loopback names and a specific configured `HOST` are trusted; add any LAN name used to reach the API to `ALLOWED_HOSTS`, particularly when `HOST` is `0.0.0.0` or `::`. An Origin must match the request Host and port or be listed in `ALLOWED_ORIGINS`; for example, add `http://localhost:3000` for a web app on another port. The scheme of a same-host Origin is not compared because behind a TLS proxy the API only sees HTTP. A reverse proxy should preserve the Host header, and its public name must be in `ALLOWED_HOSTS`; if it rewrites Host, list the public origin in `ALLOWED_ORIGINS`. This setting does not enable CORS. Write requests require `application/json`. Docker's loopback health check remains allowed when listening on `0.0.0.0`.
 
 The API listens on `127.0.0.1` by default (`HOST` overrides it) and serves endpoints under `/api/v1`. `GET /jobs` accepts repeatable `source`, `keyword`, and `workMode` parameters, plus `since` (ISO 8601), `new`, `includeAll`, `profile`, `limit` (1–200, default 50), and `cursor`. Keywords match any term, ignoring case and accents. `GET /jobs/{id}` returns the full description and company URL.
 

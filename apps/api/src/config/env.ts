@@ -1,6 +1,7 @@
 import { type JobSource, JobSourceSchema } from '@yajob/shared';
 import { z } from 'zod';
 
+import { configuredHostname, isWildcardHost, parseOrigin } from './host.js';
 import { DEFAULT_DATABASE_URL, sqliteUrlProblem } from './database-url.js';
 import {
   HONEST_USER_AGENT,
@@ -131,13 +132,33 @@ export const envSchema = z.object({
         .filter(Boolean);
       const hostname = z.union([z.ipv4(), z.ipv6(), z.hostname()]);
       for (const host of hosts) {
-        if (!hostname.safeParse(host).success || host === '0.0.0.0' || host === '::')
+        const normalized = configuredHostname(host);
+        if (!hostname.safeParse(host).success || !normalized || isWildcardHost(normalized))
           context.addIssue({
             code: 'custom',
             message: `Invalid allowed host: ${JSON.stringify(host)}`,
           });
       }
-      return hosts;
+      return hosts.map((host) => configuredHostname(host) ?? host);
+    }),
+  ALLOWED_ORIGINS: z
+    .string()
+    .optional()
+    .transform((value, context) => {
+      const origins: string[] = [];
+      for (const item of (value ?? '')
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean)) {
+        const origin = parseOrigin(item);
+        if (!origin)
+          context.addIssue({
+            code: 'custom',
+            message: `Invalid allowed origin: ${JSON.stringify(item)}`,
+          });
+        else origins.push(origin.origin);
+      }
+      return origins;
     }),
   PORT: z.coerce.number({ error: 'Must be a port number' }).int().min(1).max(65_535).default(3001),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),

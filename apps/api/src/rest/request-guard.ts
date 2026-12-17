@@ -3,48 +3,32 @@ import { ConfigService } from '@nestjs/config';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Env } from '../config/env.js';
 
-function hostname(authority: string): string | null {
-  try {
-    if (/[\s/@?#\\]/.test(authority)) return null;
-    const url = new URL(`http://${authority}`);
-    return url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  } catch {
-    return null;
-  }
-}
-function configuredHostname(host: string): string | null {
-  return hostname(host.includes(':') ? `[${host}]` : host);
-}
+import { configuredHostname, hostname, isWildcardHost, parseOrigin } from '../config/host.js';
 
 @Injectable()
 export class RequestGuard implements NestMiddleware {
   private readonly allowed: Set<string>;
+  private readonly allowedOrigins: Set<string>;
   constructor(config: ConfigService<Env, true>) {
     const host = config.get('HOST', { infer: true });
+    this.allowedOrigins = new Set(config.get('ALLOWED_ORIGINS', { infer: true }));
     this.allowed = new Set(['localhost', '127.0.0.1', '::1']);
     for (const item of [...config.get('ALLOWED_HOSTS', { infer: true }), host]) {
       const name = configuredHostname(item);
-      if (name && name !== '0.0.0.0' && name !== '::') this.allowed.add(name);
+      if (name && !isWildcardHost(name)) this.allowed.add(name);
     }
   }
   use(req: IncomingMessage, res: ServerResponse, next: () => void): void {
     const host = req.headers.host && hostname(req.headers.host);
-    let originHost: string | null = null;
     const origin = req.headers.origin;
-    if (origin && origin !== 'null') {
+    const parsedOrigin = origin === undefined ? null : parseOrigin(origin);
+    let sameHost = false;
+    if (parsedOrigin && req.headers.host && host) {
       try {
-        const parsed = new URL(origin);
-        if (
-          (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-          !parsed.username &&
-          !parsed.password &&
-          parsed.pathname === '/' &&
-          !parsed.search &&
-          !parsed.hash
-        )
-          originHost = hostname(parsed.host);
+        sameHost =
+          parsedOrigin.host === new URL(`${parsedOrigin.protocol}//${req.headers.host}`).host;
       } catch {
-        /* Invalid origins are forbidden. */
+        // Invalid Host headers are rejected below.
       }
     }
     const reject = (status: number, code: string, message: string) => {
@@ -54,7 +38,8 @@ export class RequestGuard implements NestMiddleware {
     if (
       !host ||
       !this.allowed.has(host) ||
-      (origin !== undefined && (!originHost || !this.allowed.has(originHost)))
+      (origin !== undefined &&
+        (!parsedOrigin || (!sameHost && !this.allowedOrigins.has(parsedOrigin.origin))))
     ) {
       reject(403, 'FORBIDDEN', 'Forbidden');
       return;

@@ -29,7 +29,7 @@ import { JobProviderError } from '../providers/job-provider.errors.js';
 import { JobProviderRegistry } from '../providers/job-provider.registry.js';
 import { mergeJobDetail } from '../providers/merge-job-detail.js';
 import { KeywordSchema as keyword, uniqueIgnoringCase } from '../shared/keyword.schema.js';
-import { hasUnsafeTextChars, trimAsciiWhitespace } from '../shared/unsafe-chars.js';
+import { hasUnsafeTextChars, trimAsciiWhitespace } from '../../../text/unsafe-chars.js';
 import { createJobFilter, type JobFilter, type JobRejection } from './job-filter.js';
 import { ScrapeRunLateStartError, ScrapeRunStore } from './scrape-run.store.js';
 import {

@@ -30,7 +30,7 @@ export function hasControlChars(value: string): boolean {
   return CONTROL_CHAR.test(value);
 }
 
-export { trimAsciiWhitespace } from '../../../http/index.js';
+export { trimAsciiWhitespace } from '../http/index.js';
 
 /**
  * Rewrites control and invisible characters as `\uXXXX` (or `\u{XXXXX}` for non-BMP code points),
