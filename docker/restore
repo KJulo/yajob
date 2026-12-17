@@ -1,0 +1,74 @@
+#!/usr/bin/env -S node --disable-warning=ExperimentalWarning
+import { randomBytes } from 'node:crypto';
+import { existsSync, renameSync, rmSync } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { DEFAULT_DATABASE_URL, isInMemorySqlitePath, resolveSqlitePath } from '/app/dist/config/database-url.js';
+import { API_ROOT } from '/app/dist/config/paths.js';
+
+let temporaryPath;
+try {
+  if (process.stdin.isTTY) {
+    throw new Error('Refusing to read a database from a terminal. Use: docker compose run --rm -T api restore < yajob-backup.db');
+  }
+  const path = resolveSqlitePath(process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL, API_ROOT);
+  if (isInMemorySqlitePath(path)) throw new Error('Cannot restore an in-memory database');
+
+  temporaryPath = join(dirname(path), `.${basename(path)}.restore-${randomBytes(16).toString('hex')}`);
+  const file = await open(temporaryPath, 'wx', 0o600);
+  try {
+    for await (const chunk of process.stdin) await file.writeFile(chunk);
+    await file.sync();
+    if ((await file.stat()).size === 0) throw new Error('Backup is empty');
+  } finally {
+    await file.close();
+  }
+
+  const database = new DatabaseSync(temporaryPath, { readOnly: true });
+  try {
+    const results = database.prepare('PRAGMA integrity_check').all();
+    if (results.length !== 1 || results[0].integrity_check !== 'ok') {
+      throw new Error('Backup failed integrity_check');
+    }
+    const tables = database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('JobOffer', 'Application', '_prisma_migrations')").all();
+    if (tables.length !== 3) throw new Error('Backup is missing YaJob tables');
+  } finally {
+    database.close();
+  }
+
+  const previousPath = `${path}.before-restore`;
+  const suffixes = ['', '-journal', '-wal', '-shm'];
+  const moved = [];
+  const hadDatabase = existsSync(path);
+  try {
+    if (suffixes.some((suffix) => existsSync(path + suffix))) {
+      for (const suffix of suffixes) rmSync(previousPath + suffix, { force: true });
+      for (const suffix of suffixes) {
+        if (existsSync(path + suffix)) {
+          renameSync(path + suffix, previousPath + suffix);
+          moved.push(suffix);
+        }
+      }
+    }
+    renameSync(temporaryPath, path);
+    temporaryPath = undefined;
+  } catch (error) {
+    for (const suffix of moved.reverse()) {
+      try {
+        renameSync(previousPath + suffix, path + suffix);
+      } catch (rollbackError) {
+        console.error(
+          `Restore rollback failed for ${path + suffix}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`,
+        );
+      }
+    }
+    throw error;
+  }
+  console.error(`Restored database to ${path}${hadDatabase ? `; previous database kept at ${previousPath}` : ''}`);
+} catch (error) {
+  console.error(`Restore failed: ${error instanceof Error ? error.message : String(error)}`);
+  process.exitCode = 1;
+} finally {
+  if (temporaryPath) rmSync(temporaryPath, { force: true });
+}

@@ -18,7 +18,7 @@ try {
   }
   temporaryDirectory = mkdtempSync(join(tmpdir(), 'yajob-backup-'));
   const copy = join(temporaryDirectory, 'backup.db');
-  const database = new DatabaseSync(path, { readOnly: true });
+  const database = new DatabaseSync(path);
   try {
     database.exec('PRAGMA busy_timeout = 15000');
     database.prepare('VACUUM INTO ?').run(copy);

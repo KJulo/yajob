@@ -84,15 +84,21 @@ When the API is stopped, use `docker compose run --rm -T api backup > yajob-back
 Do not copy `yajob.db` directly while the API is running. A failed backup can leave an empty or
 partial file, so check the command's exit code.
 
-To restore a backup, replacing the current data:
+The backup and restore commands need a POSIX shell such as bash or zsh. On Windows, use WSL or
+Git Bash: PowerShell redirection corrupts binary data.
+
+To restore a backup, replacing the current data, the API must be stopped and no other
+`docker compose run` command (for example a scrape) may be running, because it would keep writing
+to the old file:
 
 ```sh
 docker compose stop api
-docker compose run --rm -T api sh -c 'cat > /data/restore.db && rm -f /data/yajob.db-journal /data/yajob.db-wal /data/yajob.db-shm && mv /data/restore.db /data/yajob.db' < yajob-backup.db
+docker compose run --rm -T api restore < yajob-backup.db
 docker compose up -d --wait
 ```
 
-An older backup is migrated on start. Restoring a backup from a newer version is not supported.
+The previous database is kept as `yajob.db.before-restore` in the volume. An older backup is
+migrated on start. Restoring a backup from a newer version is not supported.
 
 Without `-v`, `docker run` gives each container its own anonymous volume, and `--rm` deletes it.
 To use a named volume explicitly:
