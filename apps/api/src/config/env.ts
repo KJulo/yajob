@@ -182,6 +182,8 @@ const baseEnvSchema = z.object({
       }
     })
     .optional(),
+  /** Internal to docker-compose.yml: non-empty when Compose saw AUTH_* credentials. */
+  AUTH_EXPECTED: z.string().optional(),
   ALLOWED_HOSTS: z
     .string()
     .optional()
@@ -325,6 +327,19 @@ export const envSchema = baseEnvSchema.superRefine((env, context) => {
       code: 'custom',
       path: ['AUTH_USERNAME'],
       message: 'AUTH_USERNAME must be set when AUTH_PASSWORD is set',
+    });
+  }
+  if (
+    env.AUTH_EXPECTED !== undefined &&
+    env.AUTH_EXPECTED !== '' &&
+    env.AUTH_USERNAME === undefined &&
+    env.AUTH_PASSWORD === undefined
+  ) {
+    context.addIssue({
+      code: 'custom',
+      path: ['AUTH_EXPECTED'],
+      message:
+        'Docker Compose saw credentials that did not reach the container; put AUTH_USERNAME and AUTH_PASSWORD in the .env file next to docker-compose.yml',
     });
   }
 });

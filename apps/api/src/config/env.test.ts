@@ -268,6 +268,47 @@ describe('validateEnv', () => {
     }
   });
 
+  it('validates AUTH_EXPECTED against AUTH_USERNAME and AUTH_PASSWORD', () => {
+    // Unset and empty both allow running without credentials.
+    expect(validateEnv({}).AUTH_EXPECTED).toBeUndefined();
+    expect(validateEnv({ AUTH_EXPECTED: '' }).AUTH_EXPECTED).toBe('');
+
+    // Non-empty with both credentials passes.
+    expect(
+      validateEnv({
+        AUTH_EXPECTED: 'yesyes',
+        AUTH_USERNAME: 'alice',
+        AUTH_PASSWORD: 'secret',
+      }),
+    ).toMatchObject({
+      AUTH_EXPECTED: 'yesyes',
+      AUTH_USERNAME: 'alice',
+      AUTH_PASSWORD: 'secret',
+    });
+
+    // Non-empty with neither credential fails with guidance pointing to root .env.
+    expect(() => validateEnv({ AUTH_EXPECTED: 'yesyes' })).toThrow(
+      /AUTH_EXPECTED[\s\S]*\.env|Compose saw credentials[\s\S]*\.env/,
+    );
+
+    // Non-empty with only one credential reports the existing pair error (not the missing-both error).
+    for (const [input, missingVar] of [
+      [{ AUTH_EXPECTED: 'yes', AUTH_USERNAME: 'alice' }, 'AUTH_PASSWORD'],
+      [{ AUTH_EXPECTED: 'yes', AUTH_PASSWORD: 'secret' }, 'AUTH_USERNAME'],
+    ] as const) {
+      let caught: unknown;
+      try {
+        validateEnv(input);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      const message = (caught as Error).message;
+      expect(message).toContain(missingVar);
+      expect(message).not.toContain('AUTH_EXPECTED');
+    }
+  });
+
   it('ignores variables it does not know', () => {
     expect(validateEnv({ PATH: '/usr/bin' })).not.toHaveProperty('PATH');
   });

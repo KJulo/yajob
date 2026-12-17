@@ -66,34 +66,24 @@ A few things to keep in mind about the container and its data:
 By default YaJob needs no configuration and binds only to `127.0.0.1:3001`.
 
 To customize settings, create a `.env` file in the **repository root** (next to
-`docker-compose.yml`). `PUBLISH_ADDRESS`, `PUBLISH_PORT`, `AUTH_USERNAME`, and `AUTH_PASSWORD` can
-also be passed from your shell or via `docker compose --env-file`; all other variables are read only
-from the root `.env` file.
-
-> [!WARNING]
-> With `docker compose --env-file other.env`, Compose stops reading `.env` for interpolation, so the
-> empty `AUTH_USERNAME` and `AUTH_PASSWORD` entries in `docker-compose.yml` resolve to unset and
-> override credentials loaded from `.env`, starting the API without authentication. If you use
-> `--env-file`, either put `AUTH_USERNAME` and `AUTH_PASSWORD` in `other.env` or pass `.env` as
-> well:
->
-> ```sh
-> docker compose --env-file .env --env-file other.env up -d --wait
-> ```
->
-> Then confirm with the [`curl` check below](#verifying-authentication-with-curl) that a protected
-> endpoint returns `401`.
+`docker-compose.yml`). `PUBLISH_ADDRESS` and `PUBLISH_PORT` can also be passed from your shell or
+via `docker compose --env-file`. Credentials (`AUTH_USERNAME` and `AUTH_PASSWORD`) and all other
+variables are read only from the root `.env` file: if credentials are set only in your shell or
+only in another `--env-file`, the API refuses to start instead of running without authentication.
+With credentials in `.env`, passing another `--env-file` (for example to override `PUBLISH_PORT`)
+keeps authentication enabled.
 
 > [!IMPORTANT]
-> Always wrap passwords in **single quotes** in `.env`, for example:
+> Always wrap credentials in **single quotes** in `.env`, for example:
 >
 > ```dotenv
 > AUTH_PASSWORD='your-generated-password'
 > ```
 >
 > Docker Compose expands `$` in unquoted values (for example, an unquoted `pa$$w$HOME` arrives
-> modified inside the container). Single quotes pass the value through literally. Note also that
-> `AUTH_USERNAME` and `AUTH_PASSWORD` are used verbatim without trimming whitespace.
+> modified inside the container), and an unquoted `#` starts a comment and cuts the value. Single
+> quotes pass the value through literally. Note also that `AUTH_USERNAME` and `AUTH_PASSWORD` are
+> used verbatim without trimming whitespace.
 
 Apply any `.env` change by recreating the container:
 
@@ -125,6 +115,8 @@ break the container health check.
 | `HOST`                  | `0.0.0.0`             | **Pinned by Compose.** Listen interface inside the container.                                                                                                                                                                                                      |
 | `PORT`                  | `3001`                | **Pinned by Compose.** Internal container port (change `PUBLISH_PORT` to change the host port).                                                                                                                                                                    |
 | `DATABASE_URL`          | `file:/data/yajob.db` | **Pinned by Compose.** Keeps SQLite inside the persistent `/data` volume.                                                                                                                                                                                          |
+
+`AUTH_EXPECTED` is internal to `docker-compose.yml`; do not set it.
 
 Authentication only applies to the HTTP API; the `yajob` CLI runs in-process inside the container
 and is unaffected by `AUTH_USERNAME` and `AUTH_PASSWORD` (though it still validates them at
@@ -271,6 +263,7 @@ fails:
 ```sh
 #!/bin/sh
 set -eu
+umask 077
 
 cd /path/to/yajob
 mkdir -p /var/backups/yajob
@@ -343,6 +336,9 @@ docker compose run --rm -T api restore < yajob-backup-YYYYMMDD-HHMMSS.db
 docker compose up -d --build --wait
 ```
 
+`git checkout` leaves the repository in a detached `HEAD` state. Run `git switch main` before your
+next upgrade (`git pull`).
+
 ## 7. Troubleshooting and uninstalling
 
 ### `403 Forbidden`
@@ -374,6 +370,12 @@ PUBLISH_PORT=3002
 
 Then run `docker compose up -d --wait` and reach the API on `http://127.0.0.1:3002`.
 
+### Invalid `PUBLISH_ADDRESS`
+
+If `PUBLISH_ADDRESS` is set to a hostname or anything other than an IPv4 address or bracketed IPv6
+address (such as `[::1]`), `docker compose up` fails immediately with `invalid IP address` before a
+container is created. Fix `PUBLISH_ADDRESS` in `.env` and run `docker compose up -d --wait`.
+
 ### Container keeps restarting
 
 An invalid environment variable stops the API at startup with a list of problems. Inspect the logs:
@@ -382,9 +384,10 @@ An invalid environment variable stops the API at startup with a list of problems
 docker compose logs api
 ```
 
-Common causes: setting `AUTH_USERNAME` without `AUTH_PASSWORD` (or vice versa), leaving either empty
-or whitespace-only, putting `:` in `AUTH_USERNAME`, or setting `PUBLISH_ADDRESS` to a hostname
-instead of an IP address. Fix `.env` and run `docker compose up -d --wait`.
+Common causes: setting `AUTH_USERNAME` or `AUTH_PASSWORD` only in your shell or another `--env-file`
+instead of the `.env` file next to `docker-compose.yml`, setting one without the other, leaving
+either empty or whitespace-only, or putting `:` in `AUTH_USERNAME`. Fix `.env` and run
+`docker compose up -d --wait`.
 
 ### Uninstalling
 

@@ -2,8 +2,7 @@ services:
   api:
     build: .
     # Published on loopback by default. Set PUBLISH_ADDRESS, ALLOWED_HOSTS, AUTH_USERNAME and
-    # AUTH_PASSWORD in a root .env file (or the shell / --env-file for PUBLISH_* and AUTH_*) to
-    # expose the API beyond this machine (see docs/self-hosting.md).
+    # AUTH_PASSWORD in a root .env file to expose the API beyond this machine (see docs/self-hosting.md).
     ports:
       - '${PUBLISH_ADDRESS:-127.0.0.1}:${PUBLISH_PORT:-3001}:3001'
     env_file:
@@ -11,17 +10,16 @@ services:
         required: false
     # Pin container-internal settings so copying apps/api/.env.example to .env cannot break
     # the container, and pass PUBLISH_ADDRESS so the API knows whether its port is exposed.
-    # Listing AUTH_* with no value passes through shell values and whichever file Compose
-    # reads for interpolation (.env by default, or --env-file); note that --env-file
-    # other.env overrides .env unless --env-file .env is also passed (see docs/self-hosting.md).
+    # Credentials reach the container only through env_file (.env); AUTH_EXPECTED carries no
+    # secret value and is non-empty whenever Compose sees AUTH_* in the shell, .env or
+    # --env-file, so the API refuses to start if credentials were set outside .env.
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 3001
       DATABASE_URL: file:/data/yajob.db
       PUBLISH_ADDRESS: ${PUBLISH_ADDRESS:-127.0.0.1}
-      AUTH_USERNAME:
-      AUTH_PASSWORD:
+      AUTH_EXPECTED: ${AUTH_USERNAME:+yes}${AUTH_PASSWORD:+yes}
     volumes:
       - yajob-data:/data
     restart: unless-stopped

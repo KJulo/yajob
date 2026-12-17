@@ -194,22 +194,24 @@ them with zod at startup and refuses to start if one is invalid.
 Any startup failure (an invalid variable, a port already in use, a failing module hook) is logged
 once and the process exits with code 1.
 
-| Variable                | Default                | Description                                                                                                                        |
-| ----------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `NODE_ENV`              | `development`          | `development` logs human-readable lines; anything else logs JSON.                                                                  |
-| `HOST`                  | `127.0.0.1`            | Interface to listen on. Use `0.0.0.0` to opt in to your network.                                                                   |
-| `PUBLISH_ADDRESS`       | unset                  | Host IP address Docker publishes the API port on (IPv4, or IPv6 with or without brackets). Used to warn when exposed without auth. |
-| `AUTH_USERNAME`         | unset                  | Optional HTTP Basic auth username (must be set with `AUTH_PASSWORD`; no `:`, control chars, or whitespace-only; not trimmed).      |
-| `AUTH_PASSWORD`         | unset                  | Optional HTTP Basic auth password (must be set with `AUTH_USERNAME`; no control chars or whitespace-only; not trimmed).            |
-| `ALLOWED_HOSTS`         | unset                  | Additional trusted host names or IP addresses, comma-separated without ports.                                                      |
-| `ALLOWED_ORIGINS`       | unset                  | Additional trusted HTTP or HTTPS origins, comma-separated. Does not enable CORS.                                                   |
-| `PORT`                  | `3001`                 | TCP port.                                                                                                                          |
-| `LOG_LEVEL`             | `info`                 | Minimum pino log level.                                                                                                            |
-| `DATABASE_URL`          | `file:./data/yajob.db` | SQLite file. Relative paths resolve from `apps/api`.                                                                               |
-| `FOLLOW_UP_DAYS`        | `7`                    | Days after application activity before a follow-up is due (1–365).                                                                 |
-| `ENABLED_JOB_SOURCES`   | unset                  | Comma-separated job sources to enable. Unset: every source except the opt-in restricted ones.                                      |
-| `LINKEDIN_MAX_PAGES`    | `10`                   | Maximum LinkedIn listing pages (10 cards each) per search run before stopping as partial (`1`–`100`).                              |
-| `LINKEDIN_FETCH_DETAIL` | `false`                | Enable LinkedIn `fetchDetail()` requests (off by default; each detail fetch costs an extra ≥ 30 s call).                           |
+| Variable                | Default                | Description                                                                                                                                                                                  |
+| ----------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`              | `development`          | `development` logs human-readable lines; anything else logs JSON.                                                                                                                            |
+| `HOST`                  | `127.0.0.1`            | Interface to listen on. Use `0.0.0.0` to opt in to your network.                                                                                                                             |
+| `PUBLISH_ADDRESS`       | unset                  | Host IP address Docker publishes the API port on (IPv4, or IPv6 with or without brackets). Used to warn when exposed without auth.                                                           |
+| `AUTH_USERNAME`         | unset                  | Optional HTTP Basic auth username (must be set with `AUTH_PASSWORD`; no `:`, control chars, or whitespace-only; not trimmed; wrap in single quotes in `.env` so `#` does not cut the value). |
+| `AUTH_PASSWORD`         | unset                  | Optional HTTP Basic auth password (must be set with `AUTH_USERNAME`; no control chars or whitespace-only; not trimmed; wrap in single quotes in `.env` so `#` does not cut the value).       |
+| `ALLOWED_HOSTS`         | unset                  | Additional trusted host names or IP addresses, comma-separated without ports.                                                                                                                |
+| `ALLOWED_ORIGINS`       | unset                  | Additional trusted HTTP or HTTPS origins, comma-separated. Does not enable CORS.                                                                                                             |
+| `PORT`                  | `3001`                 | TCP port.                                                                                                                                                                                    |
+| `LOG_LEVEL`             | `info`                 | Minimum pino log level.                                                                                                                                                                      |
+| `DATABASE_URL`          | `file:./data/yajob.db` | SQLite file. Relative paths resolve from `apps/api`.                                                                                                                                         |
+| `FOLLOW_UP_DAYS`        | `7`                    | Days after application activity before a follow-up is due (1–365).                                                                                                                           |
+| `ENABLED_JOB_SOURCES`   | unset                  | Comma-separated job sources to enable. Unset: every source except the opt-in restricted ones.                                                                                                |
+| `LINKEDIN_MAX_PAGES`    | `10`                   | Maximum LinkedIn listing pages (10 cards each) per search run before stopping as partial (`1`–`100`).                                                                                        |
+| `LINKEDIN_FETCH_DETAIL` | `false`                | Enable LinkedIn `fetchDetail()` requests (off by default; each detail fetch costs an extra ≥ 30 s call).                                                                                     |
+
+`AUTH_EXPECTED` is internal to `docker-compose.yml`; do not set it.
 
 The `HTTP_*` variables configure the outbound HTTP client; see
 [Outbound HTTP client](#outbound-http-client).
