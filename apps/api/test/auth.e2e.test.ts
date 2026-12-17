@@ -33,7 +33,7 @@ interface OpenApiDocument {
 const HTTP_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'options']);
 const EXPECTED_WWW_AUTHENTICATE = 'Basic realm="YaJob", charset="UTF-8"';
 const EXPECTED_UNAUTHORIZED_BODY = {
-  defined: false,
+  defined: true,
   code: 'UNAUTHORIZED',
   status: 401,
   message: 'Unauthorized',
@@ -330,10 +330,40 @@ describe('HTTP Basic auth enabled', () => {
           expect(response.headers.get('www-authenticate'), `${upper} ${pathTemplate}`).toBe(
             EXPECTED_WWW_AUTHENTICATE,
           );
+          const unauthorizedSpec = operation.responses?.['401'] as
+            | {
+                content?: {
+                  'application/json'?: {
+                    schema?: {
+                      oneOf?: {
+                        properties?: Record<string, unknown>;
+                        required?: string[];
+                      }[];
+                    };
+                  };
+                };
+              }
+            | undefined;
+          expect(unauthorizedSpec, `${upper} ${pathTemplate} 401 in OpenAPI`).toBeDefined();
+          const definedBranch = unauthorizedSpec?.content?.['application/json']?.schema?.oneOf?.[0];
+          expect(definedBranch?.required, `${upper} ${pathTemplate} 401 required`).toEqual([
+            'defined',
+            'code',
+            'status',
+            'message',
+          ]);
           expect(
-            operation.responses?.['401'],
-            `${upper} ${pathTemplate} 401 in OpenAPI`,
-          ).toBeDefined();
+            definedBranch?.properties,
+            `${upper} ${pathTemplate} 401 properties`,
+          ).toMatchObject({
+            defined: { const: EXPECTED_UNAUTHORIZED_BODY.defined },
+            code: { const: EXPECTED_UNAUTHORIZED_BODY.code },
+            status: { const: EXPECTED_UNAUTHORIZED_BODY.status },
+            message: { type: 'string', default: EXPECTED_UNAUTHORIZED_BODY.message },
+          });
+          expect(await response.json(), `${upper} ${pathTemplate} 401 body`).toEqual(
+            EXPECTED_UNAUTHORIZED_BODY,
+          );
         }
       }
     }

@@ -11,7 +11,7 @@ const PUBLIC_METHODS = new Set(['GET', 'HEAD']);
 const BASIC_HEADER = /^basic +([A-Za-z0-9+/]+={0,2})$/i;
 const WWW_AUTHENTICATE = 'Basic realm="YaJob", charset="UTF-8"';
 const UNAUTHORIZED_BODY = JSON.stringify({
-  defined: false,
+  defined: true,
   code: 'UNAUTHORIZED',
   status: 401,
   message: 'Unauthorized',

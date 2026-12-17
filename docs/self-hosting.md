@@ -52,11 +52,13 @@ A few things to keep in mind about the container and its data:
 - **Data volume.** Compose creates a named volume `<project>_yajob-data` (for example
   `yajob_yajob-data`) and stores the SQLite database at `/data/yajob.db`.
 - **Running without Compose (`docker run`).** Without `-v`, `docker run` creates an anonymous volume
-  that `--rm` deletes. Pass a named volume and bind to loopback unless you intentionally expose the
-  API with authentication (`docker run -p 3001:3001` publishes on every network interface):
+  that `--rm` deletes. Pass a named volume, bind to loopback, and pass `-e PUBLISH_ADDRESS=127.0.0.1`
+  (without it, the API logs an exposure warning because it listens on `0.0.0.0` inside the container
+  and cannot see how Docker publishes the port; `docker run -p 3001:3001` publishes on every
+  interface):
 
   ```sh
-  docker run -d --init -p 127.0.0.1:3001:3001 -v yajob-data:/data <image>
+  docker run -d --init -p 127.0.0.1:3001:3001 -e PUBLISH_ADDRESS=127.0.0.1 -v yajob-data:/data <image>
   ```
 
 ## 3. Configuration
@@ -64,8 +66,9 @@ A few things to keep in mind about the container and its data:
 By default YaJob needs no configuration and binds only to `127.0.0.1:3001`.
 
 To customize settings, create a `.env` file in the **repository root** (next to
-`docker-compose.yml`). Compose reads this file both for `${PUBLISH_ADDRESS}` / `${PUBLISH_PORT}`
-port interpolation and to load variables into the container via `env_file`.
+`docker-compose.yml`). `PUBLISH_ADDRESS`, `PUBLISH_PORT`, `AUTH_USERNAME`, and `AUTH_PASSWORD` can
+also be passed from your shell or via `docker compose --env-file`; all other variables are read only
+from the root `.env` file.
 
 > [!IMPORTANT]
 > Always wrap passwords in **single quotes** in `.env`, for example:
@@ -172,21 +175,26 @@ cleanest setup.
 ### Direct exposure on a LAN or VPN interface
 
 If you publish the port directly on a VPN or LAN IP (instead of through a local proxy), set
-`PUBLISH_ADDRESS` alongside `ALLOWED_HOSTS` and credentials in `.env`:
+`PUBLISH_ADDRESS` to that specific interface address alongside `ALLOWED_HOSTS` and credentials in
+`.env` (`0.0.0.0` publishes on every interface, including a public one):
 
 ```dotenv
-PUBLISH_ADDRESS=0.0.0.0
+PUBLISH_ADDRESS=192.168.1.20
 ALLOWED_HOSTS=192.168.1.20,yajob.local
 AUTH_USERNAME=yajob
 AUTH_PASSWORD='<paste output of openssl rand -base64 32>'
 ```
 
-Then apply with `docker compose up -d --wait`.
+Then apply with `docker compose up -d --wait`. When publishing on a specific address such as
+`192.168.1.20`, check health and call the API on that address (for example
+`http://192.168.1.20:3001/api/v1/health`), not `127.0.0.1`.
 
 ### Verifying authentication with `curl`
 
 Only `GET` and `HEAD` requests to `/api/v1/health` and `/api/v1/openapi.json` remain public; every
-other path, spelling, or method fails closed with `401 Unauthorized`.
+other path, spelling, or method fails closed with `401 Unauthorized`. (The JSON body parser runs
+before the request guard and authentication check, so an unauthenticated write with malformed or
+oversized JSON receives `400` or `413` instead of `401`; no data is read or written.)
 
 ```sh
 # Health check stays public (200)
@@ -240,15 +248,30 @@ partial file, so always check the command's exit code.
 
 ### Scheduled backups with cron
 
-Write to a temporary file in the backup directory and rename it into place only when the backup
-succeeds, so a failure never leaves a corrupt or partial backup behind:
+Create a small backup script (for example `/usr/local/bin/yajob-backup.sh`) that writes to a
+temporary file and renames it into place only on success, removing the temporary file if anything
+fails:
 
-```cron
-0 3 * * * cd /path/to/yajob && tmp="/var/backups/yajob/yajob-$(date +\%Y\%m\%d).db.tmp" && if docker compose exec -T api backup > "$tmp"; then mv "$tmp" "${tmp%.tmp}"; else rm -f "$tmp"; exit 1; fi
+```sh
+#!/bin/sh
+set -eu
+
+cd /path/to/yajob
+mkdir -p /var/backups/yajob
+tmp="/var/backups/yajob/yajob-$(date +%Y%m%d).db.tmp"
+trap 'rm -f "$tmp"' EXIT
+
+docker compose exec -T api backup > "$tmp"
+mv "$tmp" "${tmp%.tmp}"
 ```
 
-(Make sure `/var/backups/yajob` exists and is writable by the user running cron. Inside a crontab
-entry, `%` must be escaped as `\%`.)
+Make it executable (`chmod +x /usr/local/bin/yajob-backup.sh`) and call it from your crontab
+(keeping the logic in a script avoids `%` characters in the crontab, where cron treats an unescaped
+`%` as a newline):
+
+```cron
+0 3 * * * /usr/local/bin/yajob-backup.sh
+```
 
 ### Restoring
 
