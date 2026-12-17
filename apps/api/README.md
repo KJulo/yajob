@@ -194,19 +194,22 @@ them with zod at startup and refuses to start if one is invalid.
 Any startup failure (an invalid variable, a port already in use, a failing module hook) is logged
 once and the process exits with code 1.
 
-| Variable                | Default                | Description                                                                                              |
-| ----------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------- |
-| `NODE_ENV`              | `development`          | `development` logs human-readable lines; anything else logs JSON.                                        |
-| `HOST`                  | `127.0.0.1`            | Interface to listen on. Use `0.0.0.0` to opt in to your network.                                         |
-| `ALLOWED_HOSTS`         | unset                  | Additional trusted host names or IP addresses, comma-separated without ports.                            |
-| `ALLOWED_ORIGINS`       | unset                  | Additional trusted HTTP or HTTPS origins, comma-separated. Does not enable CORS.                         |
-| `PORT`                  | `3001`                 | TCP port.                                                                                                |
-| `LOG_LEVEL`             | `info`                 | Minimum pino log level.                                                                                  |
-| `DATABASE_URL`          | `file:./data/yajob.db` | SQLite file. Relative paths resolve from `apps/api`.                                                     |
-| `FOLLOW_UP_DAYS`        | `7`                    | Days after application activity before a follow-up is due (1–365).                                       |
-| `ENABLED_JOB_SOURCES`   | unset                  | Comma-separated job sources to enable. Unset: every source except the opt-in restricted ones.            |
-| `LINKEDIN_MAX_PAGES`    | `10`                   | Maximum LinkedIn listing pages (10 cards each) per search run before stopping as partial (`1`–`100`).    |
-| `LINKEDIN_FETCH_DETAIL` | `false`                | Enable LinkedIn `fetchDetail()` requests (off by default; each detail fetch costs an extra ≥ 30 s call). |
+| Variable                | Default                | Description                                                                                                                        |
+| ----------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`              | `development`          | `development` logs human-readable lines; anything else logs JSON.                                                                  |
+| `HOST`                  | `127.0.0.1`            | Interface to listen on. Use `0.0.0.0` to opt in to your network.                                                                   |
+| `PUBLISH_ADDRESS`       | unset                  | Host IP address Docker publishes the API port on (IPv4, or IPv6 with or without brackets). Used to warn when exposed without auth. |
+| `AUTH_USERNAME`         | unset                  | Optional HTTP Basic auth username (must be set with `AUTH_PASSWORD`; no `:`, control chars, or whitespace-only; not trimmed).      |
+| `AUTH_PASSWORD`         | unset                  | Optional HTTP Basic auth password (must be set with `AUTH_USERNAME`; no control chars or whitespace-only; not trimmed).            |
+| `ALLOWED_HOSTS`         | unset                  | Additional trusted host names or IP addresses, comma-separated without ports.                                                      |
+| `ALLOWED_ORIGINS`       | unset                  | Additional trusted HTTP or HTTPS origins, comma-separated. Does not enable CORS.                                                   |
+| `PORT`                  | `3001`                 | TCP port.                                                                                                                          |
+| `LOG_LEVEL`             | `info`                 | Minimum pino log level.                                                                                                            |
+| `DATABASE_URL`          | `file:./data/yajob.db` | SQLite file. Relative paths resolve from `apps/api`.                                                                               |
+| `FOLLOW_UP_DAYS`        | `7`                    | Days after application activity before a follow-up is due (1–365).                                                                 |
+| `ENABLED_JOB_SOURCES`   | unset                  | Comma-separated job sources to enable. Unset: every source except the opt-in restricted ones.                                      |
+| `LINKEDIN_MAX_PAGES`    | `10`                   | Maximum LinkedIn listing pages (10 cards each) per search run before stopping as partial (`1`–`100`).                              |
+| `LINKEDIN_FETCH_DETAIL` | `false`                | Enable LinkedIn `fetchDetail()` requests (off by default; each detail fetch costs an extra ≥ 30 s call).                           |
 
 The `HTTP_*` variables configure the outbound HTTP client; see
 [Outbound HTTP client](#outbound-http-client).
@@ -377,7 +380,7 @@ The default test suite skips this check. It stops after the first page and does 
 
 ## REST API
 
-Setting `HOST` to a non-loopback address exposes the write endpoints without authentication. YAJ-35 adds authentication.
+HTTP Basic authentication is optional and enabled when both `AUTH_USERNAME` and `AUTH_PASSWORD` are configured. When enabled, every endpoint except `GET`/`HEAD` on `/api/v1/health` and `/api/v1/openapi.json` requires credentials (other methods, spellings and unknown paths fail closed with `401`). When no credentials are configured and the API is exposed beyond loopback (`PUBLISH_ADDRESS` if set, otherwise `HOST`), the server logs a startup warning; see [`docs/self-hosting.md`](../../docs/self-hosting.md) for deployment and TLS guidance.
 
 Requests must use a trusted Host and, when present, a trusted Origin. Loopback names and a specific configured `HOST` are trusted; add any LAN name used to reach the API to `ALLOWED_HOSTS`, particularly when `HOST` is `0.0.0.0` or `::`. An Origin must match the request Host and port or be listed in `ALLOWED_ORIGINS`; for example, add `http://localhost:3000` for a web app on another port. The scheme of a same-host Origin is not compared because behind a TLS proxy the API only sees HTTP. A reverse proxy should preserve the Host header, and its public name must be in `ALLOWED_HOSTS`; if it rewrites Host, list the public origin in `ALLOWED_ORIGINS`. This setting does not enable CORS. Write requests require `application/json`. Docker's loopback health check remains allowed when listening on `0.0.0.0`.
 

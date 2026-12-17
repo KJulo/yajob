@@ -1,9 +1,22 @@
 services:
   api:
     build: .
-    # Change 127.0.0.1 to 0.0.0.0 to expose the API; it has no authentication yet.
+    # Published on loopback by default. Set PUBLISH_ADDRESS, ALLOWED_HOSTS, AUTH_USERNAME and
+    # AUTH_PASSWORD in a root .env file to expose the API beyond this machine (see docs/self-hosting.md).
     ports:
-      - '127.0.0.1:3001:3001'
+      - '${PUBLISH_ADDRESS:-127.0.0.1}:${PUBLISH_PORT:-3001}:3001'
+    env_file:
+      - path: .env
+        required: false
+    # Pin container-internal settings so copying apps/api/.env.example to .env cannot break
+    # the container, and pass PUBLISH_ADDRESS so the API knows whether its port is exposed.
+    # AUTH_USERNAME and AUTH_PASSWORD come only from env_file so unset values stay unset.
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3001
+      DATABASE_URL: file:/data/yajob.db
+      PUBLISH_ADDRESS: ${PUBLISH_ADDRESS:-127.0.0.1}
     volumes:
       - yajob-data:/data
     restart: unless-stopped

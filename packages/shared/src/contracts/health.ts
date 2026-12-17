@@ -13,6 +13,12 @@ export type HealthStatus = z.infer<typeof HealthStatusSchema>;
 export const healthContract = {
   /** `GET /api/v1/health`: liveness probe for the dashboard, clients and container health checks. */
   check: oc
-    .route({ method: 'GET', path: '/health', summary: 'Health check', tags: ['health'] })
+    .route({
+      method: 'GET',
+      path: '/health',
+      summary: 'Health check',
+      tags: ['health'],
+      spec: (current) => ({ ...current, security: [] }),
+    })
     .output(HealthStatusSchema),
 };

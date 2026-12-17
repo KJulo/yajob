@@ -41,4 +41,12 @@ describe('createLoggerOptions', () => {
       transport: { target: 'pino-pretty', options: { destination: 1 } },
     });
   });
+
+  it('redacts authorization and proxy-authorization headers', () => {
+    const { pinoHttp } = createLoggerOptions({ NODE_ENV: 'production', LOG_LEVEL: 'info' });
+    const [options] = pinoHttp as [{ redact: string[] }];
+    expect(options.redact).toEqual(
+      expect.arrayContaining(['req.headers.authorization', 'req.headers["proxy-authorization"]']),
+    );
+  });
 });
