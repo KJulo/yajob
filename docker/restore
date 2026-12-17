@@ -1,0 +1,107 @@
+#!/usr/bin/env -S node --disable-warning=ExperimentalWarning
+import { randomBytes } from 'node:crypto';
+import { existsSync, renameSync, rmSync } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { DEFAULT_DATABASE_URL, isInMemorySqlitePath, resolveSqlitePath } from '/app/dist/config/database-url.js';
+import { API_ROOT } from '/app/dist/config/paths.js';
+
+const suffixes = ['', '-journal', '-wal', '-shm'];
+const sidecarSuffixes = ['-journal', '-wal', '-shm'];
+
+let temporaryPath;
+let movedTemporary = false;
+
+function cleanupTemporary() {
+  if (!temporaryPath) return;
+  const targets = movedTemporary ? sidecarSuffixes : suffixes;
+  for (const suffix of targets) {
+    rmSync(temporaryPath + suffix, { force: true });
+  }
+}
+
+function uniquePreviousPath(path) {
+  let candidate;
+  do {
+    const timestamp = new Date().toISOString().replace(/[-:.]/g, '');
+    candidate = `${path}.before-restore-${timestamp}`;
+  } while (suffixes.some((suffix) => existsSync(candidate + suffix)));
+  return candidate;
+}
+
+function handleSignal(code) {
+  cleanupTemporary();
+  process.exit(code);
+}
+
+process.once('SIGINT', () => handleSignal(130));
+process.once('SIGTERM', () => handleSignal(143));
+
+try {
+  if (process.stdin.isTTY) {
+    throw new Error('Refusing to read a database from a terminal. Use: docker compose run --rm -T api restore < yajob-backup.db');
+  }
+  const path = resolveSqlitePath(process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL, API_ROOT);
+  if (isInMemorySqlitePath(path)) throw new Error('Cannot restore an in-memory database');
+
+  temporaryPath = join(dirname(path), `.${basename(path)}.restore-${randomBytes(16).toString('hex')}`);
+  const file = await open(temporaryPath, 'wx', 0o600);
+  try {
+    for await (const chunk of process.stdin) await file.writeFile(chunk);
+    await file.sync();
+    if ((await file.stat()).size === 0) throw new Error('Backup is empty');
+  } finally {
+    await file.close();
+  }
+
+  const database = new DatabaseSync(temporaryPath, { readOnly: true });
+  try {
+    const results = database.prepare('PRAGMA integrity_check').all();
+    if (results.length !== 1 || results[0].integrity_check !== 'ok') {
+      throw new Error('Backup failed integrity_check');
+    }
+    const tables = database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('JobOffer', '_prisma_migrations')").all();
+    if (tables.length !== 2) throw new Error('Backup is missing YaJob tables');
+  } finally {
+    database.close();
+  }
+
+  const hadDatabase = existsSync(path);
+  let previousPath;
+  const moved = [];
+  try {
+    if (suffixes.some((suffix) => existsSync(path + suffix))) {
+      previousPath = uniquePreviousPath(path);
+      for (const suffix of suffixes) {
+        if (existsSync(path + suffix)) {
+          renameSync(path + suffix, previousPath + suffix);
+          moved.push(suffix);
+        }
+      }
+    }
+    renameSync(temporaryPath, path);
+    movedTemporary = true;
+  } catch (error) {
+    for (const suffix of moved.reverse()) {
+      try {
+        renameSync(previousPath + suffix, path + suffix);
+      } catch (rollbackError) {
+        console.error(
+          `Restore rollback failed for ${path + suffix}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`,
+        );
+      }
+    }
+    throw error;
+  }
+  const kept = hadDatabase ? `; previous database kept at ${previousPath}` : '';
+  console.error(
+    `Restored database to ${path}${kept}. If the API is still running, restart it because it keeps using the old file.`,
+  );
+} catch (error) {
+  console.error(`Restore failed: ${error instanceof Error ? error.message : String(error)}`);
+  process.exitCode = 1;
+} finally {
+  cleanupTemporary();
+  temporaryPath = undefined;
+}

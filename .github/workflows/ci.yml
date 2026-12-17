@@ -59,14 +59,4 @@ jobs:
       - run: docker build -t yajob:ci .
       - run: docker run --rm --network none yajob:ci yajob --help
       - name: Offline server smoke test
-        run: |
-          docker run -d --name yajob-ci --network none yajob:ci
-          trap 'docker rm -fv yajob-ci' EXIT
-          for attempt in $(seq 1 60); do
-            if docker exec yajob-ci node -e "fetch('http://127.0.0.1:3001/api/v1/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))" >/dev/null 2>&1; then
-              exit 0
-            fi
-            sleep 1
-          done
-          docker logs yajob-ci
-          exit 1
+        run: docker/smoke-test.sh

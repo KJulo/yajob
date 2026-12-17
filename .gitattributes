@@ -1,2 +1,5 @@
 docker/entrypoint.sh text eol=lf
 docker/yajob text eol=lf
+docker/backup text eol=lf
+docker/restore text eol=lf
+docker/smoke-test.sh text eol=lf
