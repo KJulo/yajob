@@ -57,12 +57,13 @@ try {
     await file.close();
   }
 
-  checkDatabase(temporaryPath, API_ROOT);
+  const unknown = checkDatabase(temporaryPath, API_ROOT);
+  if (unknown.length) throw new Error(`unknown migrations: ${unknown.join(', ')}; upgrade YaJob first`);
   await new Promise((resolve) => setImmediate(resolve));
   if (signalled) throw new Error('Interrupted');
 
   const hadDatabase = existsSync(path);
-  const previousPath = hadDatabase ? uniquePreviousPath(path) : undefined;
+  const previousPath = uniquePreviousPath(path);
   let current;
   let locked = false;
   let previousCreated = false;
@@ -71,11 +72,11 @@ try {
   function rollbackStep(description, action) {
     try { action(); } catch (error) { console.error(`Restore cleanup failed for ${description}: ${errorMessage(error)}`); }
   }
-  // These fault injection options are only used by the Docker script tests.
-  const testFault = process.env.YAJOB_TEST_RESTORE_FAULT;
   try {
     if (hadDatabase) {
       try {
+        const writable = openSync(path, 'r+');
+        closeSync(writable);
         current = new DatabaseSync(path);
         current.exec('PRAGMA busy_timeout = 2000');
         current.exec('BEGIN EXCLUSIVE');
@@ -83,6 +84,10 @@ try {
       } catch (error) {
         if ((error.errcode & 255) === 5 || (error.errcode & 255) === 6) {
           throw new Error('API is still using the database; stop it first with docker compose stop api');
+        }
+        const primaryCode = error.errcode & 255;
+        if (primaryCode !== 11 && primaryCode !== 26) {
+          throw new Error(`Cannot open or lock current database ${path} (${error.code ?? 'unknown'}${error.errcode !== undefined ? `, SQLite ${error.errcode}` : ''}): ${errorMessage(error)}`);
         }
         console.error(`Current database is unreadable (${errorMessage(error)}); keeping it as ${previousPath} and restoring anyway`);
         if (current) {
@@ -97,8 +102,8 @@ try {
         previousCreated = true;
       } catch (error) {
         if (!['EXDEV', 'EPERM', 'ENOTSUP', 'EOPNOTSUPP'].includes(error.code)) throw error;
-        copyFileSync(path, previousPath, 1);
         previousCreated = true;
+        try { copyFileSync(path, previousPath, 1); } catch (copyError) { if (copyError.code === 'EEXIST') previousCreated = false; throw copyError; }
         const previous = openSync(previousPath, 'r');
         try { fsyncSync(previous); } finally { closeSync(previous); }
       }
@@ -108,28 +113,31 @@ try {
           movedSidecars.push(suffix);
         }
       }
-    } else if (sidecarSuffixes.some((suffix) => existsSync(path + suffix))) {
-      throw new Error('Database sidecars exist without a database; remove them before restoring');
+    } else {
+      for (const suffix of sidecarSuffixes) {
+        if (existsSync(path + suffix)) {
+          renameSync(path + suffix, previousPath + suffix);
+          movedSidecars.push(suffix);
+          console.error(`Moved orphan sidecar ${path + suffix} to ${previousPath + suffix}`);
+        }
+      }
     }
-    if (testFault === 'rename' || testFault === 'rollback-sidecar') throw new Error('Injected swap rename failure');
     renameSync(temporaryPath, path);
     movedTemporary = true;
     try {
-      if (testFault === 'fsync') throw new Error('Injected directory fsync failure');
       const directory = openSync(dirname(path), 'r');
       try { fsyncSync(directory); } finally { closeSync(directory); }
     } catch (error) {
       console.error(`Warning: could not sync directory ${dirname(path)}: ${errorMessage(error)}`);
     }
   } finally {
-    if (!movedTemporary && previousCreated) {
+    if (!movedTemporary) {
       for (const suffix of movedSidecars.reverse()) {
         rollbackStep(path + suffix, () => {
-          if (testFault === 'rollback-sidecar' && suffix === '-shm') throw new Error('Injected sidecar rollback failure');
           renameSync(previousPath + suffix, path + suffix);
         });
       }
-      rollbackStep(previousPath, () => {
+      if (previousCreated) rollbackStep(previousPath, () => {
         try { unlinkSync(previousPath); } catch (error) { if (error.code !== 'ENOENT') throw error; }
       });
     }

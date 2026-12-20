@@ -43,7 +43,7 @@ wait_for_health() {
   return 1
 }
 
-container_id=$(docker run -d --name "$name" --network none "$image")
+docker run -d --name "$name" --network none "$image" >/dev/null
 wait_for_health "$name"
 
 timeout 30s docker exec "$name" backup > "$backup"
@@ -59,10 +59,10 @@ timeout 30s docker run --rm --name "${name}-restore" --network none -v "${restor
 
 auth_user="smoke-user"
 auth_pass="smoke-secret-pass-yaj35"
-auth_id=$(docker run -d --name "$auth_name" --network none \
+docker run -d --name "$auth_name" --network none \
   -e "AUTH_USERNAME=${auth_user}" \
   -e "AUTH_PASSWORD=${auth_pass}" \
-  "$image")
+  "$image" >/dev/null
 wait_for_health "$auth_name"
 
 timeout 15s docker exec "$auth_name" node -e "

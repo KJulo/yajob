@@ -10,6 +10,7 @@ import {
   existsSync,
   rmSync,
   readdirSync,
+  chmodSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -18,6 +19,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 
 const apiRoot = resolve('apps/api');
+if (!existsSync(join(apiRoot, 'dist/config/database-url.js'))) {
+  throw new Error('apps/api/dist is missing; run pnpm typecheck or pnpm build first');
+}
 const fixture = mkdtempSync(join(tmpdir(), 'yajob-test-'));
 process.on('exit', () => rmSync(fixture, { recursive: true, force: true }));
 writeFileSync(join(fixture, 'package.json'), '{"type":"module"}');
@@ -37,7 +41,28 @@ for (const script of ['backup', 'restore']) {
       "import { randomBytes } from 'node:crypto';",
       "import { randomBytes } from 'node:crypto';\nimport { writeFileSync } from 'node:fs';",
     );
+    // Test-only source rewrites inject failures without exposing hooks in the image.
     source = source
+      .replace(
+        '        linkSync(path, previousPath);',
+        "        if (process.env.YAJOB_TEST_RESTORE_FAULT === 'copy') { const error = new Error('link unsupported'); error.code = 'EPERM'; throw error; }\n        linkSync(path, previousPath);",
+      )
+      .replace(
+        'try { copyFileSync(path, previousPath, 1); }',
+        "try { if (process.env.YAJOB_TEST_RESTORE_FAULT === 'copy') { writeFileSync(previousPath, 'partial'); const error = new Error('Injected copy failure'); error.code = 'ENOSPC'; throw error; } copyFileSync(path, previousPath, 1); }",
+      )
+      .replace(
+        '    renameSync(temporaryPath, path);',
+        "    if (['rename', 'rollback-sidecar'].includes(process.env.YAJOB_TEST_RESTORE_FAULT)) throw new Error('Injected swap rename failure');\n    renameSync(temporaryPath, path);",
+      )
+      .replace(
+        '          renameSync(previousPath + suffix, path + suffix);',
+        "          if (process.env.YAJOB_TEST_RESTORE_FAULT === 'rollback-sidecar' && suffix === '-shm') throw new Error('Injected sidecar rollback failure');\n          renameSync(previousPath + suffix, path + suffix);",
+      )
+      .replace(
+        "      const directory = openSync(dirname(path), 'r');",
+        "      if (process.env.YAJOB_TEST_RESTORE_FAULT === 'fsync') throw new Error('Injected directory fsync failure');\n      const directory = openSync(dirname(path), 'r');",
+      )
       .replace(
         '      await new Promise((resolve) => setImmediate(resolve));',
         "      if (process.env.TEST_CREATE_SIDECARS) { writeFileSync(path + '-journal', 'journal'); writeFileSync(path + '-shm', 'shm'); }\n      await new Promise((resolve) => setImmediate(resolve));",
@@ -62,13 +87,14 @@ function database(path, migration) {
     db.prepare('INSERT INTO _prisma_migrations VALUES (?, ?, NULL)').run(migration, 'done');
   db.close();
 }
+database(join(fixture, 'source.db'));
 function run(script, path, input, extraEnv = {}) {
   return spawnSync(process.execPath, [join(fixture, script)], {
     input,
     env: { ...process.env, DATABASE_URL: `file:${path}`, ...extraEnv },
   });
 }
-test('backup and restore reject empty and newer databases', () => {
+test('backup and restore reject empty databases and handle newer migrations', () => {
   const empty = join(fixture, 'empty.db');
   const emptyDb = new DatabaseSync(empty);
   emptyDb.exec('PRAGMA user_version = 1');
@@ -83,7 +109,10 @@ test('backup and restore reject empty and newer databases', () => {
   const unfinished = new DatabaseSync(newer);
   unfinished.exec('UPDATE _prisma_migrations SET finished_at = NULL');
   unfinished.close();
-  assert.match(run('backup', newer).stderr.toString(), /future_migration.*upgrade YaJob/);
+  const newerBackup = run('backup', newer);
+  assert.equal(newerBackup.status, 0);
+  assert.match(newerBackup.stderr.toString(), /future_migration.*backup is written anyway/);
+  assert.ok(newerBackup.stdout.length > 0);
   assert.match(
     run('restore', join(fixture, 'target.db'), readFileSync(newer)).stderr.toString(),
     /future_migration.*upgrade YaJob/,
@@ -91,7 +120,6 @@ test('backup and restore reject empty and newer databases', () => {
 });
 test('restore creates missing directory', () => {
   const source = join(fixture, 'source.db');
-  database(source);
   const target = join(fixture, 'missing', 'db.sqlite');
   const result = run('restore', target, readFileSync(source));
   assert.equal(result.status, 0, result.stderr.toString());
@@ -259,4 +287,49 @@ test('directory fsync failure warns but keeps a successful restore', () => {
   assert.match(result.stderr.toString(), /Warning: could not sync directory/);
   assert.match(result.stderr.toString(), /Restored database.*previous database kept/);
   assert.deepEqual(readFileSync(target), backup);
+});
+
+test('failed fallback copy removes the partial copy', () => {
+  const target = join(fixture, 'partial.db');
+  database(target);
+  const original = readFileSync(target);
+  const result = run('restore', target, readFileSync(join(fixture, 'source.db')), {
+    YAJOB_TEST_RESTORE_FAULT: 'copy',
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr.toString(), /Injected copy failure/);
+  assert.deepEqual(readFileSync(target), original);
+  assert.equal(
+    readdirSync(fixture).filter((name) => name.startsWith('partial.db.before-restore-')).length,
+    0,
+  );
+});
+test('moves orphan sidecars aside before restoring', () => {
+  const target = join(fixture, 'orphan.db');
+  writeFileSync(target + '-wal', 'wal');
+  writeFileSync(target + '-shm', 'shm');
+  const result = run('restore', target, readFileSync(join(fixture, 'source.db')));
+  assert.equal(result.status, 0, result.stderr.toString());
+  assert.match(result.stderr.toString(), /Moved orphan sidecar/);
+  assert.ok(!existsSync(target + '-wal'));
+  assert.ok(!existsSync(target + '-shm'));
+  const previous = readdirSync(fixture).find(
+    (name) => name.startsWith('orphan.db.before-restore-') && name.endsWith('-wal'),
+  );
+  assert.equal(readFileSync(join(fixture, previous), 'utf8'), 'wal');
+  assert.equal(readFileSync(join(fixture, previous.replace(/-wal$/, '-shm')), 'utf8'), 'shm');
+});
+test('read-only current database aborts restore', { skip: process.getuid?.() === 0 }, () => {
+  const target = join(fixture, 'readonly.db');
+  database(target);
+  const original = readFileSync(target);
+  chmodSync(target, 0o444);
+  try {
+    const result = run('restore', target, readFileSync(join(fixture, 'source.db')));
+    assert.equal(result.status, 1, result.stderr.toString());
+    assert.match(result.stderr.toString(), /readonly.db.*(?:EACCES|SQLITE|SQLite)/);
+    assert.deepEqual(readFileSync(target), original);
+  } finally {
+    chmodSync(target, 0o600);
+  }
 });

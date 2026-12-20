@@ -7,13 +7,16 @@ export function checkDatabase(path, apiRoot) {
   try {
     const results = database.prepare('PRAGMA integrity_check').all();
     if (results.length !== 1 || results[0].integrity_check !== 'ok')
-      throw new Error('Backup failed integrity_check');
+      throw new Error('integrity_check failed');
     const tables = database
       .prepare(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('JobOffer', '_prisma_migrations')",
       )
       .all();
-    if (tables.length !== 2) throw new Error('Backup is missing YaJob tables');
+    if (tables.length !== 2)
+      throw new Error(
+        `missing YaJob tables: ${['JobOffer', '_prisma_migrations'].filter((name) => !tables.some((row) => row.name === name)).join(', ')}`,
+      );
     const known = new Set(
       readdirSync(join(apiRoot, 'prisma', 'migrations'), { withFileTypes: true })
         .filter((entry) => entry.isDirectory())
@@ -24,10 +27,7 @@ export function checkDatabase(path, apiRoot) {
       .all()
       .map((row) => row.migration_name)
       .filter((name) => !known.has(name));
-    if (unknown.length)
-      throw new Error(
-        `Backup contains newer migrations: ${unknown.join(', ')}; upgrade YaJob first`,
-      );
+    return unknown;
   } finally {
     database.close();
   }

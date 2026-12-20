@@ -32,7 +32,8 @@ try {
   } finally {
     database.close();
   }
-  checkDatabase(copy, API_ROOT);
+  const unknown = checkDatabase(copy, API_ROOT);
+  if (unknown.length) console.error(`Database has migrations this YaJob version does not know: ${unknown.join(', ')}; the backup is written anyway`);
   await pipeline(createReadStream(copy), process.stdout);
 } catch (error) {
   console.error(`Backup failed: ${String(error.message).replace(/[\r\n]+/g, ' ')}. If the database is damaged, copy the volume file instead.`);
