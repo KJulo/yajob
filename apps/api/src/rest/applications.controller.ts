@@ -170,6 +170,7 @@ export class ApplicationsController {
   linkJobOffer(@Res({ passthrough: true }) response: Response) {
     return implement(contract.applications.linkJobOffer).handler(async ({ input }) => {
       try {
+        await this.applications.get(input.id);
         const offer = await this.offers.findById(input.jobOfferId);
         if (!offer) throw new JobOfferNotFoundError(input.jobOfferId);
         return serialize(

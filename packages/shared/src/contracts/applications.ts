@@ -140,8 +140,11 @@ export const applicationsContract = {
         id,
         name: text,
         role: z.string().nullable().optional(),
-        email: z.string().nullable().optional(),
-        linkedinUrl: z.string().nullable().optional(),
+        email: z.email().nullable().optional(),
+        linkedinUrl: z
+          .url({ protocol: /^https?$/ })
+          .nullable()
+          .optional(),
       }),
     )
     .output(contact)
@@ -157,8 +160,11 @@ export const applicationsContract = {
           contactId: id,
           name: text.optional(),
           role: z.string().nullable().optional(),
-          email: z.string().nullable().optional(),
-          linkedinUrl: z.string().nullable().optional(),
+          email: z.email().nullable().optional(),
+          linkedinUrl: z
+            .url({ protocol: /^https?$/ })
+            .nullable()
+            .optional(),
         })
         .refine(
           (v) =>

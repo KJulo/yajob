@@ -289,7 +289,7 @@ describe('applications REST', () => {
     const contactB = (await createdB.json()) as { id: string; role: string | null };
     expect(contactB.role).toBeNull();
 
-    // Validation on POST (including control and invisible characters)
+    // Validation on POST (including control/invisible characters, email, and linkedinUrl protocol)
     for (const body of [
       {},
       { name: '' },
@@ -297,6 +297,8 @@ describe('applications REST', () => {
       { name: null },
       { name: 'Ana\u001b[31m' },
       { name: 'Ana', role: 'Tech\u200bRecruiter' },
+      { name: 'Ana', email: 'not-an-email' },
+      { name: 'Ana', linkedinUrl: 'javascript:alert(1)' },
     ]) {
       expect((await request(`/applications/${appA.id}/contacts`, 'POST', body)).status).toBe(400);
     }
@@ -307,8 +309,8 @@ describe('applications REST', () => {
     // PATCH: partial update and clearing optional fields with null / blank
     const patched = await request(`/applications/${appA.id}/contacts/${contactA.id}`, 'PATCH', {
       name: 'Ana M. Pérez',
-      role: null,
-      email: '   ',
+      role: '   ',
+      email: null,
     });
     expect(patched.status).toBe(200);
     expect(await patched.json()).toMatchObject({
@@ -319,8 +321,13 @@ describe('applications REST', () => {
       email: null,
       linkedinUrl: 'https://www.linkedin.com/in/ana',
     });
+    const clearedUrl = await request(`/applications/${appA.id}/contacts/${contactA.id}`, 'PATCH', {
+      linkedinUrl: null,
+    });
+    expect(clearedUrl.status).toBe(200);
+    expect(await clearedUrl.json()).toMatchObject({ id: contactA.id, linkedinUrl: null });
 
-    // Validation on PATCH: empty body, empty/blank/null name, control and invisible characters
+    // Validation on PATCH: empty body, empty/blank/null name, unsafe chars, bad email/linkedinUrl
     for (const body of [
       {},
       { name: '' },
@@ -328,6 +335,8 @@ describe('applications REST', () => {
       { name: null },
       { name: 'Ana\u001b[31m' },
       { role: 'Tech\u200bRecruiter' },
+      { email: 'not-an-email' },
+      { linkedinUrl: 'javascript:alert(1)' },
     ]) {
       expect(
         (await request(`/applications/${appA.id}/contacts/${contactA.id}`, 'PATCH', body)).status,
@@ -377,12 +386,22 @@ describe('applications REST', () => {
     expect(detail.contacts).toEqual([]);
 
     // Request guard: bodiless DELETE succeeds without Content-Type (checked above),
-    // while POST or DELETE carrying a non-JSON body is still rejected with 415.
+    // while DELETE carrying a non-JSON body and POST with or without body still require JSON.
     const noContentTypePost = await fetch(`${base}/applications/${appA.id}/contacts`, {
       method: 'POST',
       body: JSON.stringify({ name: 'No CT' }),
     });
     expect(noContentTypePost.status).toBe(415);
+    const emptyFormPost = await fetch(`${base}/applications/${appA.id}/contacts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', 'content-length': '0' },
+    });
+    expect(emptyFormPost.status).toBe(415);
+    const emptyNoCtPost = await fetch(`${base}/applications/${appA.id}/contacts`, {
+      method: 'POST',
+      headers: { 'content-length': '0' },
+    });
+    expect(emptyNoCtPost.status).toBe(415);
     const nonJsonDelete = await fetch(`${base}/applications/${appB.id}/contacts/${contactB.id}`, {
       method: 'DELETE',
       headers: { 'content-type': 'text/plain' },
@@ -450,12 +469,12 @@ describe('applications REST', () => {
       expect((await request(`/applications/${appA.id}/job-offer`, 'POST', body)).status).toBe(400);
     }
 
-    // 404 application and 404 job
-    const missingApp = await request('/applications/missing/job-offer', 'POST', {
-      jobOfferId: 'rest-link-1',
-    });
-    expect(missingApp.status).toBe(404);
-    expect(await missingApp.json()).toMatchObject({ data: { resource: 'application' } });
+    // 404 application (both when offer exists and when both are missing) and 404 job
+    for (const jobOfferId of ['rest-link-1', 'missing-offer']) {
+      const missingApp = await request('/applications/missing/job-offer', 'POST', { jobOfferId });
+      expect(missingApp.status).toBe(404);
+      expect(await missingApp.json()).toMatchObject({ data: { resource: 'application' } });
+    }
 
     const missingJob = await request(`/applications/${appA.id}/job-offer`, 'POST', {
       jobOfferId: 'missing-offer',
