@@ -256,9 +256,10 @@ partial file, so always check the command's exit code.
 
 ### Scheduled backups with cron
 
-Create a small backup script (for example `/usr/local/bin/yajob-backup.sh`) that writes to a
-temporary file and renames it into place only on success, removing the temporary file if anything
-fails:
+Create a small backup script in a directory you own (for example
+`$HOME/.local/bin/yajob-backup.sh`, creating `$HOME/.local/bin` with
+`mkdir -p "$HOME/.local/bin"` first) that writes to a temporary file and renames it into place only
+on success, removing the temporary file if anything fails:
 
 ```sh
 #!/bin/sh
@@ -266,20 +267,22 @@ set -eu
 umask 077
 
 cd /path/to/yajob
-mkdir -p /var/backups/yajob
-tmp="/var/backups/yajob/yajob-$(date +%Y%m%d).db.tmp"
+backup_dir="${HOME}/yajob-backups"
+mkdir -p "$backup_dir"
+tmp="${backup_dir}/yajob-$(date +%Y%m%d).db.tmp"
 trap 'rm -f "$tmp"' EXIT
 
 docker compose exec -T api backup > "$tmp"
 mv "$tmp" "${tmp%.tmp}"
 ```
 
-Make it executable (`chmod +x /usr/local/bin/yajob-backup.sh`) and call it from your crontab
-(keeping the logic in a script avoids `%` characters in the crontab, where cron treats an unescaped
-`%` as a newline):
+Make it executable (`chmod +x "$HOME/.local/bin/yajob-backup.sh"`) and call it from your crontab
+(keeping the logic in a script avoids `%` characters in the crontab, where an unescaped `%` ends
+the command and turns the rest into standard input, so any `%` in a crontab entry must be escaped
+as `\%`):
 
 ```cron
-0 3 * * * /usr/local/bin/yajob-backup.sh
+0 3 * * * "$HOME/.local/bin/yajob-backup.sh"
 ```
 
 ### Restoring
@@ -372,9 +375,10 @@ Then run `docker compose up -d --wait` and reach the API on `http://127.0.0.1:30
 
 ### Invalid `PUBLISH_ADDRESS`
 
-If `PUBLISH_ADDRESS` is set to a hostname or anything other than an IPv4 address or bracketed IPv6
-address (such as `[::1]`), `docker compose up` fails immediately with `invalid IP address` before a
-container is created. Fix `PUBLISH_ADDRESS` in `.env` and run `docker compose up -d --wait`.
+If `PUBLISH_ADDRESS` is set to a hostname or anything other than an IPv4 or IPv6 address (with or
+without brackets, such as `::1` or `[::1]`), `docker compose up` fails immediately with
+`invalid IP address` before a container is created. Fix `PUBLISH_ADDRESS` in `.env` and run
+`docker compose up -d --wait`.
 
 ### Container keeps restarting
 

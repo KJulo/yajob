@@ -151,7 +151,7 @@ const EVENT_ORDER = [
 const BLANK = /^[\x09-\x0d\x20]*$/;
 
 /** Normalizes line endings and ASCII edges, rejecting blank or unsafe notes except LF and TAB. */
-function normalizeNote(value: string | null | undefined): string | null {
+export function normalizeNote(value: string | null | undefined): string | null {
   if (value == null) return null;
   const note = trimAsciiWhitespace(value.replace(/\r\n?/g, '\n'));
   if (note.trim() === '')

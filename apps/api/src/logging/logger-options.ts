@@ -39,7 +39,8 @@ export function createLoggerOptions(
     // checks: container healthchecks poll them, so they go to debug instead of flooding the logs.
     customLogLevel: (req, res, error) => {
       if (error !== undefined || res.statusCode >= 500) return 'error';
-      const isHealthCheck = req.method === 'GET' && req.url?.split('?')[0] === HEALTH_PATH;
+      const isHealthCheck =
+        (req.method === 'GET' || req.method === 'HEAD') && req.url?.split('?')[0] === HEALTH_PATH;
       if (isHealthCheck && res.statusCode >= 200 && res.statusCode < 300) return 'debug';
       return 'info';
     },

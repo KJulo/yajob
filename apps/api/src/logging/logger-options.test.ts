@@ -1,3 +1,5 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Options as PinoHttpOptions } from 'pino-http';
 import { describe, expect, it } from 'vitest';
 
 import { createLoggerOptions } from './logger-options.js';
@@ -48,5 +50,26 @@ describe('createLoggerOptions', () => {
     expect(options.redact).toEqual(
       expect.arrayContaining(['req.headers.authorization', 'req.headers["proxy-authorization"]']),
     );
+  });
+
+  it('logs 2xx GET and HEAD health checks at debug and other requests at info or error', () => {
+    const { pinoHttp } = createLoggerOptions({ NODE_ENV: 'production', LOG_LEVEL: 'info' });
+    const [options] = pinoHttp as [PinoHttpOptions];
+    const level = options.customLogLevel;
+    expect(level).toBeTypeOf('function');
+
+    const call = (method: string, url: string, statusCode: number, error?: Error) =>
+      level?.({ method, url } as IncomingMessage, { statusCode } as ServerResponse, error);
+
+    expect(call('GET', '/api/v1/health', 200)).toBe('debug');
+    expect(call('GET', '/api/v1/health?probe=1', 200)).toBe('debug');
+    expect(call('HEAD', '/api/v1/health', 200)).toBe('debug');
+    expect(call('HEAD', '/api/v1/health?probe=1', 204)).toBe('debug');
+    expect(call('POST', '/api/v1/health', 200)).toBe('info');
+    expect(call('HEAD', '/api/v1/health', 401)).toBe('info');
+    expect(call('HEAD', '/api/v1/health', 503)).toBe('error');
+    expect(call('GET', '/api/v1/jobs', 200)).toBe('info');
+    expect(call('HEAD', '/api/v1/jobs', 200)).toBe('info');
+    expect(call('HEAD', '/api/v1/health', 200, new Error('boom'))).toBe('error');
   });
 });

@@ -12,6 +12,7 @@ export {
   type CreateApplicationInput,
   type InitialApplicationStatus,
   type LinkJobOfferInput,
+  normalizeNote,
   replayStatus,
 } from './applications.service.js';
 export {
