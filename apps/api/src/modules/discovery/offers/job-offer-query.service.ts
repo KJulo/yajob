@@ -439,8 +439,9 @@ export class JobOfferQueryService {
       // Plain reads, not an interactive transaction: Prisma aborts those after 5 s, which a large
       // table can exceed. Hydration re-applies `where`, so a row changed since the scan (e.g.
       // unpublished) is skipped and the page may come back shorter than requested.
-      // Total is a page-one snapshot and may become stale while offers change. Hydration can
-      // also skip changed rows, leaving a shorter page.
+      // Total is a page-one snapshot and may become stale while offers change. Later pages echo
+      // the supplied cursor total, even if it was edited or reused with different filters.
+      // Hydration can also skip changed rows, leaving a shorter page.
       const calculateTotal = filter.cursor?.total === undefined;
       let total = filter.cursor?.total ?? 0;
       let scanCursor = calculateTotal ? undefined : filter.cursor;

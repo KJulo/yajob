@@ -61,7 +61,7 @@ export class JobsController {
         const validSources = this.registry.sources().map(({ metadata }) => metadata.source);
         if (input.source?.some((source) => !validSources.some((valid) => valid === source)))
           throw new ORPCError('BAD_REQUEST', {
-            message: `Invalid source. Valid sources: ${validSources.join(', ')}.`,
+            message: `Invalid source. Valid sources: ${validSources.join(', ') || 'none'}.`,
             data: { field: 'source' },
           });
         const result = await this.query.query({

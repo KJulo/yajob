@@ -38,7 +38,9 @@ const contact = z.object({
 });
 const errors = {
   UNAUTHORIZED: {},
-  BAD_REQUEST: { data: z.object({ field: z.string().optional() }) },
+  BAD_REQUEST: {
+    data: z.object({ field: z.string().optional(), issues: z.array(z.unknown()).optional() }),
+  },
   NOT_FOUND: { data: z.object({ resource: z.enum(['application', 'job', 'source']) }) },
   CONFLICT: {
     data: z

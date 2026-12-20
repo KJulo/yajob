@@ -9,6 +9,7 @@ import {
   DiscoveryModule,
   InvalidJobOfferQueryError,
   JobOfferQueryService,
+  JobProviderRegistry,
   UnknownJobSourceError,
 } from '../src/modules/discovery/index.js';
 import { RestModule } from '../src/rest/rest.module.js';
@@ -200,6 +201,17 @@ describe('jobs REST', () => {
       expect(await response.json()).toMatchObject({ data: { field: 'cursor' } });
     }
   });
+  it('reports when no sources are registered', async () => {
+    const spy = vi.spyOn(app.get(JobProviderRegistry), 'sources').mockReturnValueOnce([]);
+    try {
+      const response = await fetch(`${base}/jobs?source=unknown`);
+      expect(response.status).toBe(400);
+      const body = (await response.json()) as { message: string };
+      expect(body.message).toContain('Valid sources: none.');
+    } finally {
+      spy.mockRestore();
+    }
+  });
   it('uses the cursor predicate for later keyword candidate reads', async () => {
     const first = (await (await fetch(`${base}/jobs?keyword=engineer&limit=1`)).json()) as Page;
     const findMany = vi.spyOn(app.get(PrismaService).jobOffer, 'findMany');
@@ -376,8 +388,10 @@ describe('jobs REST', () => {
   it('validates the existing input validation error data against the declared shape', async () => {
     const response = await fetch(`${base}/jobs?limit=0`);
     expect(response.status).toBe(400);
-    const body = (await response.json()) as { data?: unknown; message?: string };
+    const body = (await response.json()) as { data?: { issues?: unknown[] }; message?: string };
     expect(body.message).toEqual(expect.any(String));
+    expect(Array.isArray(body.data?.issues)).toBe(true);
+    expect(body.data?.issues?.length).toBeGreaterThan(0);
     expect(contract.jobs.list['~orpc'].errorMap.BAD_REQUEST.data.safeParse(body.data).success).toBe(
       true,
     );
@@ -409,7 +423,16 @@ describe('jobs REST', () => {
       content: {
         'application/json': {
           schema: {
-            oneOf: [{ properties: { data: { properties: { field: { type: 'string' } } } } }, {}],
+            oneOf: [
+              {
+                properties: {
+                  data: {
+                    properties: { field: { type: 'string' }, issues: { type: 'array', items: {} } },
+                  },
+                },
+              },
+              {},
+            ],
           },
         },
       },

@@ -236,7 +236,19 @@ describe('applications REST', () => {
         content: {
           'application/json': {
             schema: {
-              oneOf: [{ properties: { data: { properties: { field: { type: 'string' } } } } }, {}],
+              oneOf: [
+                {
+                  properties: {
+                    data: {
+                      properties: {
+                        field: { type: 'string' },
+                        issues: { type: 'array', items: {} },
+                      },
+                    },
+                  },
+                },
+                {},
+              ],
             },
           },
         },
@@ -328,8 +340,10 @@ describe('applications REST', () => {
   it('validates the existing input validation error data against the declared shape', async () => {
     const response = await request('/applications', 'POST', {});
     expect(response.status).toBe(400);
-    const body = (await response.json()) as { data?: unknown; message?: string };
+    const body = (await response.json()) as { data?: { issues?: unknown[] }; message?: string };
     expect(body.message).toEqual(expect.any(String));
+    expect(Array.isArray(body.data?.issues)).toBe(true);
+    expect(body.data?.issues?.length).toBeGreaterThan(0);
     expect(
       contract.applications.apply['~orpc'].errorMap.BAD_REQUEST.data.safeParse(body.data).success,
     ).toBe(true);
