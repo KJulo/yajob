@@ -27,6 +27,7 @@ import {
   DuplicateApplicationError,
   ApplicationJobOfferConflictError,
   ApplicationNotFoundError,
+  ContactNotFoundError,
   FollowUpOnFinalApplicationError,
   InvalidApplicationInputError,
   InvalidStatusTransitionError,
@@ -109,6 +110,13 @@ export interface AddContactInput {
   readonly linkedinUrl?: string | null;
 }
 
+export interface UpdateContactInput {
+  readonly name?: string;
+  readonly role?: string | null;
+  readonly email?: string | null;
+  readonly linkedinUrl?: string | null;
+}
+
 export interface ApplicationListFilter {
   /** Only these statuses. Omitted or empty: every status. */
   readonly statuses?: readonly ApplicationStatus[];
@@ -175,6 +183,35 @@ function requireText(field: string, value: string): string {
 /** An optional text: blank or missing means unknown (`null`). */
 function optionalText(value: string | null | undefined): string | null {
   return value === undefined || value === null || BLANK.test(value) ? null : value;
+}
+
+/** Trims ASCII edges and rejects empty or unsafe control/invisible text on required contact fields. */
+function normalizeRequiredContactField(field: string, value: string): string {
+  const trimmed = trimAsciiWhitespace(requireText(field, value));
+  if (hasUnsafeTextChars(trimmed))
+    throw new InvalidApplicationInputError(
+      field,
+      `The ${field} cannot contain invisible or control characters.`,
+    );
+  if (trimmed.trim() === '')
+    throw new InvalidApplicationInputError(field, `The ${field} cannot be empty.`);
+  return trimmed;
+}
+
+/** Trims ASCII edges, maps blank/missing to `null`, and rejects unsafe control/invisible text. */
+function normalizeOptionalContactField(
+  field: string,
+  value: string | null | undefined,
+): string | null {
+  const raw = optionalText(value);
+  if (raw === null) return null;
+  const trimmed = trimAsciiWhitespace(raw);
+  if (hasUnsafeTextChars(trimmed))
+    throw new InvalidApplicationInputError(
+      field,
+      `The ${field} cannot contain invisible or control characters.`,
+    );
+  return trimmed.trim() === '' ? null : trimmed;
 }
 
 function isKnownError(error: unknown, code: string): boolean {
@@ -598,7 +635,10 @@ export class ApplicationsService {
   /** Adds a contact to an application. Counts as activity: it bumps `updatedAt`. */
   async addContact(id: string, input: AddContactInput): Promise<Contact> {
     return this.busyAware(async () => {
-      const name = requireText('contact name', input.name);
+      const name = normalizeRequiredContactField('name', input.name);
+      const role = normalizeOptionalContactField('role', input.role);
+      const email = normalizeOptionalContactField('email', input.email);
+      const linkedinUrl = normalizeOptionalContactField('linkedinUrl', input.linkedinUrl);
       return this.prisma.$transaction(async (tx) => {
         const current = await this.lock(tx, id);
         const now = await this.nextEventTime(tx, id);
@@ -613,12 +653,74 @@ export class ApplicationsService {
           data: {
             applicationId: id,
             name,
-            role: optionalText(input.role),
-            email: optionalText(input.email),
-            linkedinUrl: optionalText(input.linkedinUrl),
+            role,
+            email,
+            linkedinUrl,
             createdAt: now,
           },
         });
+      }, TRANSACTION_OPTIONS);
+    });
+  }
+
+  /** Updates a contact belonging to an application. Counts as activity: it bumps `updatedAt`. */
+  async updateContact(id: string, contactId: string, input: UpdateContactInput): Promise<Contact> {
+    return this.busyAware(async () => {
+      const data: Prisma.ContactUpdateInput = {};
+      if (input.name !== undefined) data.name = normalizeRequiredContactField('name', input.name);
+      if (input.role !== undefined) data.role = normalizeOptionalContactField('role', input.role);
+      if (input.email !== undefined)
+        data.email = normalizeOptionalContactField('email', input.email);
+      if (input.linkedinUrl !== undefined)
+        data.linkedinUrl = normalizeOptionalContactField('linkedinUrl', input.linkedinUrl);
+      if (Object.keys(data).length === 0) {
+        throw new InvalidApplicationInputError(
+          'contact',
+          'At least one contact field must be provided.',
+        );
+      }
+      return this.prisma.$transaction(async (tx) => {
+        const current = await this.lock(tx, id);
+        const now = await this.nextEventTime(tx, id);
+        await tx.application.update({
+          where: { id },
+          data: {
+            updatedAt: now,
+            followUpAt: this.followUpFor(current.status, now, current.followUpAt, true),
+          },
+        });
+        try {
+          return await tx.contact.update({
+            where: { id: contactId, applicationId: id },
+            data,
+          });
+        } catch (error) {
+          if (isKnownError(error, 'P2025')) throw new ContactNotFoundError(id, contactId);
+          throw error;
+        }
+      }, TRANSACTION_OPTIONS);
+    });
+  }
+
+  /** Removes a contact belonging to an application. Counts as activity: it bumps `updatedAt`. */
+  async removeContact(id: string, contactId: string): Promise<void> {
+    return this.busyAware(async () => {
+      await this.prisma.$transaction(async (tx) => {
+        const current = await this.lock(tx, id);
+        const now = await this.nextEventTime(tx, id);
+        await tx.application.update({
+          where: { id },
+          data: {
+            updatedAt: now,
+            followUpAt: this.followUpFor(current.status, now, current.followUpAt, true),
+          },
+        });
+        try {
+          await tx.contact.delete({ where: { id: contactId, applicationId: id } });
+        } catch (error) {
+          if (isKnownError(error, 'P2025')) throw new ContactNotFoundError(id, contactId);
+          throw error;
+        }
       }, TRANSACTION_OPTIONS);
     });
   }

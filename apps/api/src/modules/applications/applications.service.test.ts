@@ -13,6 +13,7 @@ import { CANONICAL_URL_NO_KEY, canonicalJobUrlKey } from '../../http/index.js';
 import {
   ApplicationJobOfferConflictError,
   ApplicationNotFoundError,
+  ContactNotFoundError,
   FollowUpOnFinalApplicationError,
   InvalidApplicationInputError,
   InvalidStatusTransitionError,
@@ -577,7 +578,11 @@ describe('ApplicationsService', () => {
     check(await applications.get(created.id));
     await seedOffer('reminder-offer');
     check(await applications.linkJobOffer(created.id, { jobOfferId: 'reminder-offer' }));
-    await applications.addContact(created.id, { name: 'Contact' });
+    const contact = await applications.addContact(created.id, { name: 'Contact' });
+    check(await applications.get(created.id));
+    await applications.updateContact(created.id, contact.id, { role: 'Recruiter' });
+    check(await applications.get(created.id));
+    await applications.removeContact(created.id, contact.id);
     check(await applications.get(created.id));
     check(
       (await applications.changeStatus(created.id, ApplicationStatus.interviewing)).application,
@@ -596,6 +601,12 @@ describe('ApplicationsService', () => {
         .followUpAt,
     ).toBeNull();
     await applications.addNote(rejected.id, 'final note');
+    expect((await applications.get(rejected.id)).followUpAt).toBeNull();
+    const finalContact = await applications.addContact(rejected.id, { name: 'Final' });
+    expect((await applications.get(rejected.id)).followUpAt).toBeNull();
+    await applications.updateContact(rejected.id, finalContact.id, { role: 'HR' });
+    expect((await applications.get(rejected.id)).followUpAt).toBeNull();
+    await applications.removeContact(rejected.id, finalContact.id);
     expect((await applications.get(rejected.id)).followUpAt).toBeNull();
   });
 
@@ -629,7 +640,11 @@ describe('ApplicationsService', () => {
     ).toEqual(expected);
     await applications.addNote(app.id, 'note');
     expect((await applications.get(app.id)).followUpAt).toEqual(expected);
-    await applications.addContact(app.id, { name: 'contact' });
+    const contact = await applications.addContact(app.id, { name: 'contact' });
+    expect((await applications.get(app.id)).followUpAt).toEqual(expected);
+    await applications.updateContact(app.id, contact.id, { role: 'Recruiter' });
+    expect((await applications.get(app.id)).followUpAt).toEqual(expected);
+    await applications.removeContact(app.id, contact.id);
     expect((await applications.get(app.id)).followUpAt).toEqual(expected);
     await seedOffer('later-reminder');
     expect(
@@ -642,7 +657,11 @@ describe('ApplicationsService', () => {
     await applications.setFollowUp(app.id, null);
     await applications.addNote(app.id, 'note');
     expect((await applications.get(app.id)).followUpAt).toBeNull();
-    await applications.addContact(app.id, { name: 'contact' });
+    const contact = await applications.addContact(app.id, { name: 'contact' });
+    expect((await applications.get(app.id)).followUpAt).toBeNull();
+    await applications.updateContact(app.id, contact.id, { role: 'Recruiter' });
+    expect((await applications.get(app.id)).followUpAt).toBeNull();
+    await applications.removeContact(app.id, contact.id);
     expect((await applications.get(app.id)).followUpAt).toBeNull();
     await seedOffer('cleared-reminder');
     expect(
@@ -1006,15 +1025,142 @@ describe('ApplicationsService', () => {
       expect(stored.updatedAt.getTime()).toBeGreaterThan(created.updatedAt.getTime());
     });
 
-    it('rejects an empty name and an unknown application', async () => {
+    it('rejects an empty name, unsafe characters in any field, and an unknown application', async () => {
       const { id } = await applications.create({ url: 'https://example.com/a' });
-      await expect(applications.addContact(id, { name: '' })).rejects.toBeInstanceOf(
-        InvalidApplicationInputError,
-      );
+      await expect(applications.addContact(id, { name: '' })).rejects.toMatchObject({
+        name: 'InvalidApplicationInputError',
+        field: 'name',
+      });
+      await expect(applications.addContact(id, { name: 'Ana\u001b[31m' })).rejects.toMatchObject({
+        name: 'InvalidApplicationInputError',
+        field: 'name',
+      });
+      await expect(
+        applications.addContact(id, { name: 'Ana', role: 'Tech\u200bRecruiter' }),
+      ).rejects.toMatchObject({ name: 'InvalidApplicationInputError', field: 'role' });
+      await expect(
+        applications.addContact(id, { name: 'Ana', email: 'ana\u0007@example.com' }),
+      ).rejects.toMatchObject({ name: 'InvalidApplicationInputError', field: 'email' });
+      await expect(
+        applications.addContact(id, { name: 'Ana', linkedinUrl: 'https://linkedin.com/\u202eana' }),
+      ).rejects.toMatchObject({ name: 'InvalidApplicationInputError', field: 'linkedinUrl' });
       await expect(applications.addContact('missing', { name: 'Ana' })).rejects.toBeInstanceOf(
         ApplicationNotFoundError,
       );
       expect(await db.prisma.contact.count()).toBe(0);
+    });
+  });
+
+  describe('updateContact', () => {
+    it('updates provided fields, clears optional fields with null or blank, and bumps updatedAt', async () => {
+      const created = await applications.create({ url: 'https://example.com/a' });
+      const contact = await applications.addContact(created.id, {
+        name: 'Ana Pérez',
+        role: 'Tech recruiter',
+        email: 'ana@example.com',
+        linkedinUrl: 'https://www.linkedin.com/in/ana',
+      });
+      const before = await applications.get(created.id);
+      await tick();
+
+      const updated = await applications.updateContact(created.id, contact.id, {
+        name: 'Ana M. Pérez',
+        role: null,
+        email: '   ',
+      });
+
+      expect(updated).toMatchObject({
+        id: contact.id,
+        applicationId: created.id,
+        name: 'Ana M. Pérez',
+        role: null,
+        email: null,
+        linkedinUrl: 'https://www.linkedin.com/in/ana',
+      });
+      const stored = await applications.get(created.id);
+      expect(stored.updatedAt.getTime()).toBeGreaterThan(before.updatedAt.getTime());
+      expect(stored.events).toEqual(before.events);
+    });
+
+    it('rejects empty input, empty or blank name, unknown application, and unknown or foreign contact', async () => {
+      const appA = await applications.create({ url: 'https://example.com/a' });
+      const appB = await applications.create({ url: 'https://example.com/b' });
+      const contactA = await applications.addContact(appA.id, { name: 'Ana', role: 'HR' });
+      const contactB = await applications.addContact(appB.id, { name: 'Bruno', role: 'Lead' });
+      const beforeA = await applications.get(appA.id);
+      const beforeB = await applications.get(appB.id);
+
+      await expect(applications.updateContact(appA.id, contactA.id, {})).rejects.toBeInstanceOf(
+        InvalidApplicationInputError,
+      );
+      for (const name of ['', '   ', '\t\n']) {
+        await expect(
+          applications.updateContact(appA.id, contactA.id, { name }),
+        ).rejects.toBeInstanceOf(InvalidApplicationInputError);
+      }
+      for (const [field, input] of [
+        ['name', { name: 'Ana\u001b[31m' }],
+        ['role', { role: 'Tech\u200bRecruiter' }],
+        ['email', { email: 'ana\u0007@example.com' }],
+        ['linkedinUrl', { linkedinUrl: 'https://linkedin.com/\u202eana' }],
+      ] as const) {
+        await expect(applications.updateContact(appA.id, contactA.id, input)).rejects.toMatchObject(
+          {
+            name: 'InvalidApplicationInputError',
+            field,
+          },
+        );
+      }
+      await expect(
+        applications.updateContact('missing', contactA.id, { name: 'New' }),
+      ).rejects.toBeInstanceOf(ApplicationNotFoundError);
+      await expect(
+        applications.updateContact(appA.id, 'missing', { name: 'New' }),
+      ).rejects.toBeInstanceOf(ContactNotFoundError);
+      await expect(
+        applications.updateContact(appA.id, contactB.id, { name: 'Hijack' }),
+      ).rejects.toBeInstanceOf(ContactNotFoundError);
+
+      expect(await applications.get(appA.id)).toEqual(beforeA);
+      expect(await applications.get(appB.id)).toEqual(beforeB);
+    });
+  });
+
+  describe('removeContact', () => {
+    it('removes a contact belonging to the application and bumps updatedAt', async () => {
+      const created = await applications.create({ url: 'https://example.com/a' });
+      const first = await applications.addContact(created.id, { name: 'Ana' });
+      const second = await applications.addContact(created.id, { name: 'Bruno' });
+      const before = await applications.get(created.id);
+      await tick();
+
+      await applications.removeContact(created.id, first.id);
+
+      const stored = await applications.get(created.id);
+      expect(stored.contacts.map((c) => c.id)).toEqual([second.id]);
+      expect(stored.updatedAt.getTime()).toBeGreaterThan(before.updatedAt.getTime());
+      expect(stored.events).toEqual(before.events);
+    });
+
+    it('rejects unknown application and unknown or foreign contact without mutating state', async () => {
+      const appA = await applications.create({ url: 'https://example.com/a' });
+      const appB = await applications.create({ url: 'https://example.com/b' });
+      const contactB = await applications.addContact(appB.id, { name: 'Bruno' });
+      const beforeA = await applications.get(appA.id);
+      const beforeB = await applications.get(appB.id);
+
+      await expect(applications.removeContact('missing', contactB.id)).rejects.toBeInstanceOf(
+        ApplicationNotFoundError,
+      );
+      await expect(applications.removeContact(appA.id, 'missing')).rejects.toBeInstanceOf(
+        ContactNotFoundError,
+      );
+      await expect(applications.removeContact(appA.id, contactB.id)).rejects.toBeInstanceOf(
+        ContactNotFoundError,
+      );
+
+      expect(await applications.get(appA.id)).toEqual(beforeA);
+      expect(await applications.get(appB.id)).toEqual(beforeB);
     });
   });
 
@@ -1210,6 +1356,11 @@ describe('database failures', () => {
       (service: ApplicationsService) => service.linkJobOffer('id', { jobOfferId: 'offer' }),
     ],
     ['addContact', (service: ApplicationsService) => service.addContact('id', { name: 'name' })],
+    [
+      'updateContact',
+      (service: ApplicationsService) => service.updateContact('id', 'cid', { name: 'name' }),
+    ],
+    ['removeContact', (service: ApplicationsService) => service.removeContact('id', 'cid')],
     ['get', (service: ApplicationsService) => service.get('id')],
     ['history', (service: ApplicationsService) => service.history('id')],
     ['list', (service: ApplicationsService) => service.list()],

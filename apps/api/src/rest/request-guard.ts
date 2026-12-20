@@ -44,10 +44,14 @@ export class RequestGuard implements NestMiddleware {
       reject(403, 'FORBIDDEN', 'Forbidden');
       return;
     }
-    if (
-      ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method ?? '') &&
-      !/^application\/json\s*(?:;|$)/i.test(req.headers['content-type'] ?? '')
-    ) {
+    const method = req.method ?? '';
+    const contentLength = req.headers['content-length'];
+    const hasBody =
+      req.headers['transfer-encoding'] !== undefined ||
+      (contentLength !== undefined && contentLength.trim() !== '0');
+    const requiresJson =
+      ['POST', 'PUT', 'PATCH'].includes(method) || (method === 'DELETE' && hasBody);
+    if (requiresJson && !/^application\/json\s*(?:;|$)/i.test(req.headers['content-type'] ?? '')) {
       reject(415, 'UNSUPPORTED_MEDIA_TYPE', 'Unsupported Media Type');
       return;
     }

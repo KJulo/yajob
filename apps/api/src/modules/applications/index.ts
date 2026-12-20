@@ -12,12 +12,14 @@ export {
   type CreateApplicationInput,
   type InitialApplicationStatus,
   type LinkJobOfferInput,
+  type UpdateContactInput,
   replayStatus,
 } from './applications.service.js';
 export {
   DuplicateApplicationError,
   ApplicationJobOfferConflictError,
   ApplicationNotFoundError,
+  ContactNotFoundError,
   FollowUpOnFinalApplicationError,
   InvalidApplicationInputError,
   InvalidStatusTransitionError,
