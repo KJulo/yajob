@@ -1,9 +1,9 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
 import { randomBytes } from 'node:crypto';
-import { existsSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, renameSync, rmSync, mkdirSync, linkSync, copyFileSync, openSync, closeSync, fsyncSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { checkDatabase } from './lib/check-database.mjs';
 import { DEFAULT_DATABASE_URL, isInMemorySqlitePath, resolveSqlitePath } from '/app/dist/config/database-url.js';
 import { API_ROOT } from '/app/dist/config/paths.js';
 
@@ -30,11 +30,11 @@ function uniquePreviousPath(path) {
   return candidate;
 }
 
+let signalled;
 function handleSignal(code) {
-  cleanupTemporary();
-  process.exit(code);
+  signalled ??= code;
+  process.stdin.destroy();
 }
-
 process.once('SIGINT', () => handleSignal(130));
 process.once('SIGTERM', () => handleSignal(143));
 
@@ -45,6 +45,7 @@ try {
   const path = resolveSqlitePath(process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL, API_ROOT);
   if (isInMemorySqlitePath(path)) throw new Error('Cannot restore an in-memory database');
 
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   temporaryPath = join(dirname(path), `.${basename(path)}.restore-${randomBytes(16).toString('hex')}`);
   const file = await open(temporaryPath, 'wx', 0o600);
   try {
@@ -55,53 +56,41 @@ try {
     await file.close();
   }
 
-  const database = new DatabaseSync(temporaryPath, { readOnly: true });
-  try {
-    const results = database.prepare('PRAGMA integrity_check').all();
-    if (results.length !== 1 || results[0].integrity_check !== 'ok') {
-      throw new Error('Backup failed integrity_check');
-    }
-    const tables = database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('JobOffer', '_prisma_migrations')").all();
-    if (tables.length !== 2) throw new Error('Backup is missing YaJob tables');
-  } finally {
-    database.close();
-  }
+  checkDatabase(temporaryPath, API_ROOT);
+  await new Promise((resolve) => setImmediate(resolve));
+  if (signalled) throw new Error('Interrupted');
 
   const hadDatabase = existsSync(path);
   let previousPath;
-  const moved = [];
-  try {
-    if (suffixes.some((suffix) => existsSync(path + suffix))) {
-      previousPath = uniquePreviousPath(path);
-      for (const suffix of suffixes) {
-        if (existsSync(path + suffix)) {
-          renameSync(path + suffix, previousPath + suffix);
-          moved.push(suffix);
-        }
-      }
-    }
-    renameSync(temporaryPath, path);
-    movedTemporary = true;
-  } catch (error) {
-    for (const suffix of moved.reverse()) {
-      try {
-        renameSync(previousPath + suffix, path + suffix);
-      } catch (rollbackError) {
-        console.error(
-          `Restore rollback failed for ${path + suffix}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`,
-        );
-      }
-    }
-    throw error;
+  if (['-journal', '-wal'].some((suffix) => existsSync(path + suffix))) {
+    throw new Error('Database has a journal or WAL; stop the API first');
   }
+  if (hadDatabase) {
+    previousPath = uniquePreviousPath(path);
+    try {
+      linkSync(path, previousPath);
+    } catch (error) {
+      if (!['EXDEV', 'EPERM', 'ENOTSUP', 'EOPNOTSUPP'].includes(error.code)) throw error;
+      copyFileSync(path, previousPath, 1);
+    }
+    if (existsSync(path + '-shm')) renameSync(path + '-shm', previousPath + '-shm');
+  } else if (existsSync(path + '-shm')) {
+    rmSync(path + '-shm');
+  }
+  renameSync(temporaryPath, path);
+  movedTemporary = true;
+  const directory = openSync(dirname(path), 'r');
+  try { fsyncSync(directory); } finally { closeSync(directory); }
+  await new Promise((resolve) => setImmediate(resolve));
   const kept = hadDatabase ? `; previous database kept at ${previousPath}` : '';
   console.error(
-    `Restored database to ${path}${kept}. If the API is still running, restart it because it keeps using the old file.`,
+    `Restored database to ${path}${kept}. A running API keeps using the old file and its writes may fail or go to the replaced file; restart it with docker compose restart api.`,
   );
 } catch (error) {
   console.error(`Restore failed: ${error instanceof Error ? error.message : String(error)}`);
-  process.exitCode = 1;
+  process.exitCode = signalled ?? 1;
 } finally {
   cleanupTemporary();
   temporaryPath = undefined;
+  if (signalled) process.exitCode = signalled;
 }

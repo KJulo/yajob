@@ -8,11 +8,17 @@ restore_volume="${name}-restore"
 backup=$(mktemp)
 
 cleanup() {
-  docker rm -fv "$name" "$auth_name" "${name}-restore" >/dev/null 2>&1 || true
+  status=$?
+  if [ "$status" -ne 0 ]; then docker logs "$container_id" >&2 || true; fi
+  docker rm -fv "$container_id" ${auth_id:+"$auth_id"} >/dev/null 2>&1 || true
   docker volume rm "$restore_volume" >/dev/null 2>&1 || true
   rm -f "$backup"
 }
-trap cleanup EXIT
+if [ -n "$(docker ps -aq --filter "name=^/${name}$")" ] || [ -n "$(docker ps -aq --filter "name=^/${auth_name}$")" ] || [ -n "$(docker ps -aq --filter "name=^/${name}-restore$")" ]; then
+  echo "A smoke test container name already exists" >&2
+  rm -f "$backup"
+  exit 1
+fi
 
 wait_for_health() {
   container=$1
@@ -30,7 +36,8 @@ wait_for_health() {
   return 1
 }
 
-docker run -d --name "$name" --network none "$image" >/dev/null
+container_id=$(docker run -d --name "$name" --network none "$image")
+trap cleanup EXIT
 wait_for_health "$name"
 
 timeout 30s docker exec "$name" backup > "$backup"
@@ -46,10 +53,10 @@ timeout 30s docker run --rm --name "${name}-restore" --network none -v "${restor
 
 auth_user="smoke-user"
 auth_pass="smoke-secret-pass-yaj35"
-docker run -d --name "$auth_name" --network none \
+auth_id=$(docker run -d --name "$auth_name" --network none \
   -e "AUTH_USERNAME=${auth_user}" \
   -e "AUTH_PASSWORD=${auth_pass}" \
-  "$image" >/dev/null
+  "$image")
 wait_for_health "$auth_name"
 
 timeout 15s docker exec "$auth_name" node -e "

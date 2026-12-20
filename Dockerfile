@@ -32,6 +32,7 @@ COPY docker/entrypoint.sh /usr/local/bin/entrypoint
 COPY docker/yajob /usr/local/bin/yajob
 COPY docker/backup /usr/local/bin/backup
 COPY docker/restore /usr/local/bin/restore
+COPY docker/lib /usr/local/bin/lib
 RUN mkdir -p /data && chown node:node /data
 VOLUME /data
 USER node
