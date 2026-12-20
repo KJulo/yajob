@@ -1,6 +1,7 @@
 import {
   ApplicationsService,
   JobOfferNotFoundError,
+  normalizeNote,
   type InitialApplicationStatus,
 } from '../modules/applications/index.js';
 import { JobOfferQueryService } from '../modules/discovery/index.js';
@@ -20,6 +21,7 @@ export async function applyForJob(
     note?: string | undefined;
   },
 ) {
+  normalizeNote(input.note);
   const matches = input.url !== undefined ? await offers.findAllByUrl(input.url) : undefined;
   const offer = matches ? matches[0] : await offers.findById(input.jobId ?? '');
   if (!matches && !offer) throw new ApplyOfferNotFoundError(input.jobId ?? '');

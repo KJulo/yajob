@@ -309,6 +309,48 @@ describe('validateEnv', () => {
     }
   });
 
+  it('reports credential pair and AUTH_EXPECTED problems alongside unrelated invalid variables', () => {
+    const userSecret = 'combo-secret-user-sentinel';
+    const passSecret = 'combo-secret-pass-sentinel';
+
+    for (const [input, expectedMessages] of [
+      [
+        { PORT: 'abc', AUTH_USERNAME: userSecret },
+        ['PORT', 'AUTH_PASSWORD must be set when AUTH_USERNAME is set'],
+      ],
+      [
+        { LOG_LEVEL: 'verbose', AUTH_PASSWORD: passSecret },
+        ['LOG_LEVEL', 'AUTH_USERNAME must be set when AUTH_PASSWORD is set'],
+      ],
+      [
+        { PORT: 'abc', AUTH_EXPECTED: 'yesyes' },
+        ['PORT', 'AUTH_EXPECTED', 'Docker Compose saw credentials'],
+      ],
+      [
+        { PORT: 'abc', AUTH_USERNAME: `${userSecret}:bad` },
+        [
+          'PORT',
+          'AUTH_USERNAME must not contain ":"',
+          'AUTH_PASSWORD must be set when AUTH_USERNAME is set',
+        ],
+      ],
+    ] as const) {
+      let caught: unknown;
+      try {
+        validateEnv(input);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      const message = (caught as Error).message;
+      for (const expected of expectedMessages) {
+        expect(message).toContain(expected);
+      }
+      expect(message).not.toContain(userSecret);
+      expect(message).not.toContain(passSecret);
+    }
+  });
+
   it('ignores variables it does not know', () => {
     expect(validateEnv({ PATH: '/usr/bin' })).not.toHaveProperty('PATH');
   });

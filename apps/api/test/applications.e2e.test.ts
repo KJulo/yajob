@@ -150,6 +150,9 @@ describe('applications REST', () => {
     expect(missing.status).toBe(404);
     expect(await missing.json()).toMatchObject({ data: { resource: 'job' } });
     expect(
+      (await request('/applications', 'POST', { jobId: 'missing', note: 'bad\u001bnote' })).status,
+    ).toBe(400);
+    expect(
       (await request('/applications/missing/status', 'POST', { status: 'applied' })).status,
     ).toBe(404);
     const row = await db.prisma.application.create({

@@ -314,7 +314,14 @@ const baseEnvSchema = z.object({
   LINKEDIN_FETCH_DETAIL: booleanFlag(false),
 });
 
-export const envSchema = baseEnvSchema.superRefine((env, context) => {
+function checkAuthConsistency(
+  env: {
+    readonly AUTH_USERNAME?: unknown;
+    readonly AUTH_PASSWORD?: unknown;
+    readonly AUTH_EXPECTED?: unknown;
+  },
+  context: z.RefinementCtx,
+): void {
   if (env.AUTH_USERNAME !== undefined && env.AUTH_PASSWORD === undefined) {
     context.addIssue({
       code: 'custom',
@@ -330,7 +337,7 @@ export const envSchema = baseEnvSchema.superRefine((env, context) => {
     });
   }
   if (
-    env.AUTH_EXPECTED !== undefined &&
+    typeof env.AUTH_EXPECTED === 'string' &&
     env.AUTH_EXPECTED !== '' &&
     env.AUTH_USERNAME === undefined &&
     env.AUTH_PASSWORD === undefined
@@ -342,7 +349,17 @@ export const envSchema = baseEnvSchema.superRefine((env, context) => {
         'Docker Compose saw credentials that did not reach the container; put AUTH_USERNAME and AUTH_PASSWORD in the .env file next to docker-compose.yml',
     });
   }
-});
+}
+
+const authConsistencySchema = z
+  .object({
+    AUTH_USERNAME: z.unknown().optional(),
+    AUTH_PASSWORD: z.unknown().optional(),
+    AUTH_EXPECTED: z.unknown().optional(),
+  })
+  .superRefine(checkAuthConsistency);
+
+export const envSchema = baseEnvSchema.superRefine(checkAuthConsistency);
 
 export type Env = z.infer<typeof envSchema>;
 
@@ -351,9 +368,16 @@ export type Env = z.infer<typeof envSchema>;
  * missing or invalid variable fails fast with a readable list of problems.
  */
 export function validateEnv(config: Record<string, unknown>): Env {
-  const result = envSchema.safeParse(config);
-  if (!result.success) {
-    throw new Error(`Invalid environment configuration:\n${z.prettifyError(result.error)}`);
+  const result = baseEnvSchema.safeParse(config);
+  const authResult = authConsistencySchema.safeParse(config);
+  if (!result.success || !authResult.success) {
+    const issues = [
+      ...(result.success ? [] : result.error.issues),
+      ...(authResult.success ? [] : authResult.error.issues),
+    ];
+    throw new Error(
+      `Invalid environment configuration:\n${z.prettifyError(new z.ZodError(issues))}`,
+    );
   }
   return result.data;
 }

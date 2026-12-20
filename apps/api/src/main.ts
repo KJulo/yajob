@@ -11,6 +11,8 @@ import type { Env } from './config/env.js';
 import { shouldWarnUnauthenticatedExposure } from './config/host.js';
 
 const CONTEXT = 'Bootstrap';
+const UNAUTHENTICATED_EXPOSURE_WARNING =
+  'YaJob API is exposed without authentication: anyone who can reach this port can read and change your data (the Host allowlist does not stop them because a client can send "Host: localhost"). Set AUTH_USERNAME and AUTH_PASSWORD to require HTTP Basic authentication.';
 
 // Every startup failure is logged exactly once. Nest logs some of them itself before rethrowing
 // (see the comments below), so those are not logged again here.
@@ -69,10 +71,13 @@ async function start(app: INestApplication, config: ConfigService<Env, true>): P
       AUTH_PASSWORD: config.get('AUTH_PASSWORD', { infer: true }),
     })
   ) {
-    logger.warn(
-      'YaJob API is exposed without authentication: anyone who can reach this port can read and change your data (the Host allowlist does not stop them because a client can send "Host: localhost"). Set AUTH_USERNAME and AUTH_PASSWORD to require HTTP Basic authentication.',
-      CONTEXT,
-    );
+    logger.warn(UNAUTHENTICATED_EXPOSURE_WARNING, CONTEXT);
+    // `logger.warn` is dropped when LOG_LEVEL is `error`, `fatal`, or `silent`; write directly to
+    // stderr in those cases so an unauthenticated exposed API is never silent at startup.
+    const logLevel = config.get('LOG_LEVEL', { infer: true });
+    if (logLevel === 'error' || logLevel === 'fatal' || logLevel === 'silent') {
+      process.stderr.write(`${UNAUTHENTICATED_EXPOSURE_WARNING}\n`);
+    }
   }
 }
 
