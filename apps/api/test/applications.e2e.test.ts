@@ -2,16 +2,25 @@ import type { INestApplication } from '@nestjs/common';
 import { request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
 import { Test } from '@nestjs/testing';
-import { ORPCModule } from '@orpc/nest';
+import { ORPCError, ORPCModule } from '@orpc/nest';
+import { contract } from '@yajob/shared';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { runCli } from '../src/cli/run-cli.js';
 import { CoreModule } from '../src/core.module.js';
 import { DatabaseBusyError, Prisma, PrismaService } from '../src/database/index.js';
-import { ApplicationsModule, ApplicationsService } from '../src/modules/applications/index.js';
-import { DiscoveryModule } from '../src/modules/discovery/index.js';
+import {
+  ApplicationsModule,
+  ApplicationsService,
+  InvalidApplicationInputError,
+  ApplicationNotFoundError,
+  DuplicateApplicationError,
+  InvalidStatusTransitionError,
+} from '../src/modules/applications/index.js';
+import { DiscoveryModule, JobOfferQueryService } from '../src/modules/discovery/index.js';
 import { HealthModule } from '../src/modules/health/index.js';
 import { RestModule } from '../src/rest/rest.module.js';
 import { createTestDatabase, type TestDatabase } from './database.js';
+import { expectDeclaredError } from './rest-error-contract.js';
 
 describe('applications REST', () => {
   let app: INestApplication;
@@ -223,7 +232,121 @@ describe('applications REST', () => {
       expect(responses).toBeDefined();
       expect(responses?.['503']).toBeDefined();
       expect(responses?.['409']).toBeDefined();
+      expect(responses?.['400']).toMatchObject({
+        content: {
+          'application/json': {
+            schema: {
+              oneOf: [
+                {
+                  properties: {
+                    data: {
+                      properties: {
+                        field: { type: 'string' },
+                        issues: { type: 'array', items: {} },
+                      },
+                    },
+                  },
+                },
+                {},
+              ],
+            },
+          },
+        },
+      });
+      expect(responses?.['404']).toMatchObject({
+        content: {
+          'application/json': {
+            schema: {
+              oneOf: [
+                {
+                  properties: {
+                    data: { properties: { resource: { enum: ['application', 'job'] } } },
+                  },
+                },
+                {},
+              ],
+            },
+          },
+        },
+      });
     }
+  });
+  it('emits each declared error shape on each applications route', async () => {
+    const errors = {
+      UNAUTHORIZED: { status: 401, error: () => new ORPCError('UNAUTHORIZED') },
+      BAD_REQUEST: {
+        status: 400,
+        error: () => new InvalidApplicationInputError('note', 'Invalid note'),
+      },
+      NOT_FOUND: { status: 404, error: () => new ApplicationNotFoundError('missing') },
+      CONFLICT: { status: 409, error: () => new DuplicateApplicationError('url', 'existing') },
+      UNPROCESSABLE_CONTENT: {
+        status: 422,
+        error: () => new InvalidStatusTransitionError('applied', 'saved'),
+      },
+      SERVICE_UNAVAILABLE: { status: 503, error: () => new DatabaseBusyError(null) },
+    };
+    const service = app.get(ApplicationsService);
+    const offers = app.get(JobOfferQueryService);
+    const routes = [
+      {
+        route: contract.applications.list,
+        call: () => request('/applications'),
+        spy: (error: Error) => vi.spyOn(service, 'list').mockRejectedValueOnce(error),
+      },
+      {
+        route: contract.applications.get,
+        call: () => request('/applications/id'),
+        spy: (error: Error) => vi.spyOn(service, 'get').mockRejectedValueOnce(error),
+      },
+      {
+        route: contract.applications.apply,
+        call: () => request('/applications', 'POST', { jobId: 'link' }),
+        spy: (error: Error) => vi.spyOn(offers, 'findById').mockRejectedValueOnce(error),
+      },
+      {
+        route: contract.applications.changeStatus,
+        call: () => request('/applications/id/status', 'POST', { status: 'applied' }),
+        spy: (error: Error) => vi.spyOn(service, 'changeStatus').mockRejectedValueOnce(error),
+      },
+      {
+        route: contract.applications.addNote,
+        call: () => request('/applications/id/notes', 'POST', { text: 'hello' }),
+        spy: (error: Error) => vi.spyOn(service, 'addNote').mockRejectedValueOnce(error),
+      },
+      {
+        route: contract.applications.setFollowUp,
+        call: () => request('/applications/id/follow-up', 'PUT', { delayMs: 1 }),
+        spy: (error: Error) => vi.spyOn(service, 'setFollowUp').mockRejectedValueOnce(error),
+      },
+    ];
+    for (const { route, call, spy } of routes) {
+      for (const code of Object.keys(route['~orpc'].errorMap) as (keyof typeof errors)[]) {
+        const entry = errors[code];
+        const mock = spy(entry.error());
+        try {
+          await expectDeclaredError(
+            await call(),
+            code,
+            entry.status,
+            route['~orpc'].errorMap[code],
+          );
+        } finally {
+          mock.mockRestore();
+        }
+      }
+    }
+  });
+  it('validates the existing input validation error data against the declared shape', async () => {
+    const response = await request('/applications', 'POST', {});
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as { data?: { issues?: unknown[] }; message?: string };
+    expect(body.message).toEqual(expect.any(String));
+    expect(Array.isArray(body.data?.issues)).toBe(true);
+    expect(body.data?.issues?.length).toBeGreaterThan(0);
+    expect(
+      contract.applications.apply['~orpc'].errorMap.BAD_REQUEST.data.safeParse(body.data).success,
+    ).toBe(true);
   });
   it('stores or rejects the same note text through CLI and REST', async () => {
     const row = await db.prisma.application.create({ data: { url: 'https://example.com/parity' } });
@@ -240,6 +363,12 @@ describe('applications REST', () => {
       const response = await request(`/applications/${row.id}/notes`, 'POST', { text });
       expect(exitCode === 0).toBe(expected !== null);
       expect(response.status).toBe(expected === null ? 400 : 201);
+      if (text === 'a\u001bb') {
+        expect(await response.json()).toMatchObject({
+          message: 'The note cannot contain invisible or control characters.',
+          data: { field: 'note' },
+        });
+      }
       if (expected !== null) {
         expect(
           await db.prisma.applicationEvent.count({

@@ -29,7 +29,8 @@ export function mapRestError(error: unknown, setRetryAfter: () => void): never {
   }
   if (error instanceof SearchProfileNotFoundError)
     throw new ORPCError('NOT_FOUND', { data: { resource: 'profile' } });
-  if (error instanceof UnknownJobSourceError) throw new ORPCError('NOT_FOUND');
+  if (error instanceof UnknownJobSourceError)
+    throw new ORPCError('NOT_FOUND', { data: { resource: 'source' } });
   if (
     error instanceof SearchProfileNameTakenError ||
     error instanceof AmbiguousSearchProfileError ||
@@ -42,7 +43,7 @@ export function mapRestError(error: unknown, setRetryAfter: () => void): never {
     error instanceof InvalidScrapeOverridesError ||
     error instanceof InvalidSearchProfileError
   )
-    throw new ORPCError('BAD_REQUEST');
+    throw new ORPCError('BAD_REQUEST', { message: error.message });
   if (error instanceof JobProviderError) throw new ORPCError('BAD_GATEWAY');
   if (error instanceof ApplicationNotFoundError)
     throw new ORPCError('NOT_FOUND', { data: { resource: 'application' } });
@@ -62,7 +63,12 @@ export function mapRestError(error: unknown, setRetryAfter: () => void): never {
     error instanceof FollowUpOnFinalApplicationError
   )
     throw new ORPCError('CONFLICT');
-  if (error instanceof InvalidApplicationInputError || error instanceof InvalidJobOfferQueryError)
-    throw new ORPCError('BAD_REQUEST');
+  if (error instanceof InvalidApplicationInputError)
+    throw new ORPCError('BAD_REQUEST', { message: error.message, data: { field: error.field } });
+  if (error instanceof InvalidJobOfferQueryError) {
+    if (error.field !== undefined)
+      throw new ORPCError('BAD_REQUEST', { message: error.message, data: { field: error.field } });
+    throw new ORPCError('BAD_REQUEST', { message: error.message });
+  }
   throw error;
 }
