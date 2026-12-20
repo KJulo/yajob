@@ -8,11 +8,24 @@ restore_volume="${name}-restore"
 backup=$(mktemp)
 
 cleanup() {
-  docker rm -fv "$name" "$auth_name" "${name}-restore" >/dev/null 2>&1 || true
-  docker volume rm "$restore_volume" >/dev/null 2>&1 || true
+  status=$?
+  if [ "${names_checked:-}" = yes ]; then
+    if [ "$status" -ne 0 ]; then
+      if docker inspect "$name" >/dev/null 2>&1; then docker logs "$name" >&2 || true; fi
+      if docker inspect "$auth_name" >/dev/null 2>&1; then docker logs "$auth_name" >&2 || true; fi
+    fi
+    docker rm -fv "$name" "$auth_name" "${name}-restore" >/dev/null 2>&1 || true
+    docker volume rm "$restore_volume" >/dev/null 2>&1 || true
+  fi
   rm -f "$backup"
 }
 trap cleanup EXIT
+if [ -n "$(docker ps -aq --filter "name=^/${name}$")" ] || [ -n "$(docker ps -aq --filter "name=^/${auth_name}$")" ] || [ -n "$(docker ps -aq --filter "name=^/${name}-restore$")" ]; then
+  echo "A smoke test container name already exists" >&2
+  exit 1
+fi
+
+names_checked=yes
 
 wait_for_health() {
   container=$1

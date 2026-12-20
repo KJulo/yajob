@@ -1,9 +1,10 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
 import { randomBytes } from 'node:crypto';
-import { existsSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, renameSync, rmSync, mkdirSync, linkSync, unlinkSync, copyFileSync, openSync, closeSync, fsyncSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { checkDatabase } from './lib/check-database.mjs';
 import { DEFAULT_DATABASE_URL, isInMemorySqlitePath, resolveSqlitePath } from '/app/dist/config/database-url.js';
 import { API_ROOT } from '/app/dist/config/paths.js';
 
@@ -30,11 +31,11 @@ function uniquePreviousPath(path) {
   return candidate;
 }
 
+let signalled;
 function handleSignal(code) {
-  cleanupTemporary();
-  process.exit(code);
+  signalled ??= code;
+  process.stdin.destroy();
 }
-
 process.once('SIGINT', () => handleSignal(130));
 process.once('SIGTERM', () => handleSignal(143));
 
@@ -45,6 +46,7 @@ try {
   const path = resolveSqlitePath(process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL, API_ROOT);
   if (isInMemorySqlitePath(path)) throw new Error('Cannot restore an in-memory database');
 
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   temporaryPath = join(dirname(path), `.${basename(path)}.restore-${randomBytes(16).toString('hex')}`);
   const file = await open(temporaryPath, 'wx', 0o600);
   try {
@@ -55,53 +57,104 @@ try {
     await file.close();
   }
 
-  const database = new DatabaseSync(temporaryPath, { readOnly: true });
-  try {
-    const results = database.prepare('PRAGMA integrity_check').all();
-    if (results.length !== 1 || results[0].integrity_check !== 'ok') {
-      throw new Error('Backup failed integrity_check');
-    }
-    const tables = database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('JobOffer', '_prisma_migrations')").all();
-    if (tables.length !== 2) throw new Error('Backup is missing YaJob tables');
-  } finally {
-    database.close();
-  }
+  const unknown = checkDatabase(temporaryPath, API_ROOT);
+  if (unknown.length) throw new Error(`unknown migrations: ${unknown.join(', ')}; upgrade YaJob first`);
+  await new Promise((resolve) => setImmediate(resolve));
+  if (signalled) throw new Error('Interrupted');
 
   const hadDatabase = existsSync(path);
-  let previousPath;
-  const moved = [];
+  const previousPath = uniquePreviousPath(path);
+  let current;
+  let locked = false;
+  let previousCreated = false;
+  const movedSidecars = [];
+  const errorMessage = (error) => (error instanceof Error ? error.message : String(error)).replace(/[\r\n]+/g, ' ');
+  function rollbackStep(description, action) {
+    try { action(); } catch (error) { console.error(`Restore cleanup failed for ${description}: ${errorMessage(error)}`); }
+  }
   try {
-    if (suffixes.some((suffix) => existsSync(path + suffix))) {
-      previousPath = uniquePreviousPath(path);
-      for (const suffix of suffixes) {
+    if (hadDatabase) {
+      try {
+        const writable = openSync(path, 'r+');
+        closeSync(writable);
+        current = new DatabaseSync(path);
+        current.exec('PRAGMA busy_timeout = 2000');
+        current.exec('BEGIN EXCLUSIVE');
+        locked = true;
+      } catch (error) {
+        if ((error.errcode & 255) === 5 || (error.errcode & 255) === 6) {
+          throw new Error('API is still using the database; stop it first with docker compose stop api');
+        }
+        const primaryCode = error.errcode & 255;
+        if (primaryCode !== 11 && primaryCode !== 26) {
+          throw new Error(`Cannot open or lock current database ${path} (${error.code ?? 'unknown'}${error.errcode !== undefined ? `, SQLite ${error.errcode}` : ''}): ${errorMessage(error)}`);
+        }
+        console.error(`Current database is unreadable (${errorMessage(error)}); keeping it as ${previousPath} and restoring anyway`);
+        if (current) {
+          rollbackStep(path, () => current.close());
+          current = undefined;
+        }
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+      if (signalled) throw new Error('Interrupted');
+      try {
+        linkSync(path, previousPath);
+        previousCreated = true;
+      } catch (error) {
+        if (!['EXDEV', 'EPERM', 'ENOTSUP', 'EOPNOTSUPP'].includes(error.code)) throw error;
+        previousCreated = true;
+        try { copyFileSync(path, previousPath, 1); } catch (copyError) { if (copyError.code === 'EEXIST') previousCreated = false; throw copyError; }
+        const previous = openSync(previousPath, 'r');
+        try { fsyncSync(previous); } finally { closeSync(previous); }
+      }
+      for (const suffix of sidecarSuffixes) {
         if (existsSync(path + suffix)) {
           renameSync(path + suffix, previousPath + suffix);
-          moved.push(suffix);
+          movedSidecars.push(suffix);
+        }
+      }
+    } else {
+      for (const suffix of sidecarSuffixes) {
+        if (existsSync(path + suffix)) {
+          renameSync(path + suffix, previousPath + suffix);
+          movedSidecars.push(suffix);
+          console.error(`Moved orphan sidecar ${path + suffix} to ${previousPath + suffix}`);
         }
       }
     }
     renameSync(temporaryPath, path);
     movedTemporary = true;
-  } catch (error) {
-    for (const suffix of moved.reverse()) {
-      try {
-        renameSync(previousPath + suffix, path + suffix);
-      } catch (rollbackError) {
-        console.error(
-          `Restore rollback failed for ${path + suffix}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`,
-        );
-      }
+    try {
+      const directory = openSync(dirname(path), 'r');
+      try { fsyncSync(directory); } finally { closeSync(directory); }
+    } catch (error) {
+      console.error(`Warning: could not sync directory ${dirname(path)}: ${errorMessage(error)}`);
     }
-    throw error;
+  } finally {
+    if (!movedTemporary) {
+      for (const suffix of movedSidecars.reverse()) {
+        rollbackStep(path + suffix, () => {
+          renameSync(previousPath + suffix, path + suffix);
+        });
+      }
+      if (previousCreated) rollbackStep(previousPath, () => {
+        try { unlinkSync(previousPath); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      });
+    }
+    if (current) {
+      if (locked) rollbackStep(path, () => current.exec('ROLLBACK'));
+      rollbackStep(path, () => current.close());
+    }
   }
   const kept = hadDatabase ? `; previous database kept at ${previousPath}` : '';
   console.error(
-    `Restored database to ${path}${kept}. If the API is still running, restart it because it keeps using the old file.`,
+    `Restored database to ${path}${kept}. A running API keeps using the old file and its writes may fail or go to the replaced file; restart it with docker compose restart api.`,
   );
 } catch (error) {
   console.error(`Restore failed: ${error instanceof Error ? error.message : String(error)}`);
-  process.exitCode = 1;
+  process.exitCode = signalled ?? 1;
 } finally {
   cleanupTemporary();
   temporaryPath = undefined;
+  if (signalled && !movedTemporary) process.exitCode = signalled;
 }

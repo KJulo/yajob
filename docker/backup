@@ -4,10 +4,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { DatabaseSync } from 'node:sqlite';
+import { checkDatabase } from './lib/check-database.mjs';
 import { DEFAULT_DATABASE_URL, isInMemorySqlitePath, resolveSqlitePath } from '/app/dist/config/database-url.js';
 import { API_ROOT } from '/app/dist/config/paths.js';
 
 let temporaryDirectory;
+function interrupt(code) {
+  if (temporaryDirectory) rmSync(temporaryDirectory, { recursive: true, force: true });
+  process.exit(code);
+}
+process.once('SIGINT', () => interrupt(130));
+process.once('SIGTERM', () => interrupt(143));
 try {
   if (process.stdout.isTTY) {
     throw new Error('Refusing to write a database to a terminal. Use: docker compose exec -T api backup > yajob-backup.db');
@@ -25,9 +32,11 @@ try {
   } finally {
     database.close();
   }
+  const unknown = checkDatabase(copy, API_ROOT);
+  if (unknown.length) console.error(`Database has migrations this YaJob version does not know: ${unknown.join(', ')}; the backup is written anyway`);
   await pipeline(createReadStream(copy), process.stdout);
 } catch (error) {
-  console.error(`Backup failed: ${error.message}`);
+  console.error(`Backup failed: ${String(error.message).replace(/[\r\n]+/g, ' ')}. If the database is damaged, copy the volume file instead.`);
   process.exitCode = 1;
 } finally {
   if (temporaryDirectory) rmSync(temporaryDirectory, { recursive: true, force: true });
