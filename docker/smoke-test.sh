@@ -9,9 +9,12 @@ backup=$(mktemp)
 
 cleanup() {
   status=$?
-  if [ -n "${container_id:-}" ]; then
-    if [ "$status" -ne 0 ]; then docker logs "$container_id" >&2 || true; fi
-    docker rm -fv "$container_id" ${auth_id:+"$auth_id"} "${name}-restore" >/dev/null 2>&1 || true
+  if [ "${names_checked:-}" = yes ]; then
+    if [ "$status" -ne 0 ]; then
+      if docker inspect "$name" >/dev/null 2>&1; then docker logs "$name" >&2 || true; fi
+      if docker inspect "$auth_name" >/dev/null 2>&1; then docker logs "$auth_name" >&2 || true; fi
+    fi
+    docker rm -fv "$name" "$auth_name" "${name}-restore" >/dev/null 2>&1 || true
     docker volume rm "$restore_volume" >/dev/null 2>&1 || true
   fi
   rm -f "$backup"
@@ -21,6 +24,8 @@ if [ -n "$(docker ps -aq --filter "name=^/${name}$")" ] || [ -n "$(docker ps -aq
   echo "A smoke test container name already exists" >&2
   exit 1
 fi
+
+names_checked=yes
 
 wait_for_health() {
   container=$1

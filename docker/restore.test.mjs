@@ -1,4 +1,5 @@
 import process from 'node:process';
+import { Buffer } from 'node:buffer';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -32,7 +33,15 @@ for (const script of ['backup', 'restore']) {
       pathToFileURL(join(apiRoot, 'dist/config/paths.js')).href,
     );
   if (script === 'restore') {
+    source = source.replace(
+      "import { randomBytes } from 'node:crypto';",
+      "import { randomBytes } from 'node:crypto';\nimport { writeFileSync } from 'node:fs';",
+    );
     source = source
+      .replace(
+        '      await new Promise((resolve) => setImmediate(resolve));',
+        "      if (process.env.TEST_CREATE_SIDECARS) { writeFileSync(path + '-journal', 'journal'); writeFileSync(path + '-shm', 'shm'); }\n      await new Promise((resolve) => setImmediate(resolve));",
+      )
       .replace(
         '    for await (const chunk of process.stdin) await file.writeFile(chunk);',
         "    if (process.env.TEST_READY) process.stderr.write('ready\\n');\n    for await (const chunk of process.stdin) await file.writeFile(chunk);",
@@ -53,10 +62,10 @@ function database(path, migration) {
     db.prepare('INSERT INTO _prisma_migrations VALUES (?, ?, NULL)').run(migration, 'done');
   db.close();
 }
-function run(script, path, input) {
+function run(script, path, input, extraEnv = {}) {
   return spawnSync(process.execPath, [join(fixture, script)], {
     input,
-    env: { ...process.env, DATABASE_URL: `file:${path}` },
+    env: { ...process.env, DATABASE_URL: `file:${path}`, ...extraEnv },
   });
 }
 test('backup and restore reject empty and newer databases', () => {
@@ -184,4 +193,70 @@ test('refuses restore while another process holds a write lock', async () => {
     child.kill('SIGKILL');
     await new Promise((r) => child.on('exit', r));
   }
+});
+
+test('restores over garbage and truncated databases while preserving their bytes', () => {
+  const backup = readFileSync(join(fixture, 'source.db'));
+  for (const [name, damaged] of [
+    ['garbage.db', Buffer.from('this is not sqlite')],
+    ['truncated.db', backup.subarray(0, 100)],
+  ]) {
+    const target = join(fixture, name);
+    writeFileSync(target, damaged);
+    const result = run('restore', target, backup);
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.match(result.stderr.toString(), /Current database is unreadable/);
+    assert.deepEqual(readFileSync(target), backup);
+    const previous = readdirSync(fixture).find((file) =>
+      file.startsWith(name + '.before-restore-'),
+    );
+    assert.ok(previous);
+    assert.deepEqual(readFileSync(join(fixture, previous)), damaged);
+  }
+});
+test('failed swap removes its previous database link', () => {
+  const target = join(fixture, 'failure.db');
+  database(target);
+  const original = readFileSync(target);
+  const result = run('restore', target, readFileSync(join(fixture, 'source.db')), {
+    YAJOB_TEST_RESTORE_FAULT: 'rename',
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr.toString(), /Injected swap rename failure/);
+  assert.deepEqual(readFileSync(target), original);
+  assert.equal(
+    readdirSync(fixture).filter((name) => name.startsWith('failure.db.before-restore-')).length,
+    0,
+  );
+});
+test('rollback continues after a sidecar rename failure and reports original error', () => {
+  const target = join(fixture, 'sidecar.db');
+  writeFileSync(target, 'corrupt');
+  writeFileSync(target + '-journal', 'journal');
+  writeFileSync(target + '-shm', 'shm');
+  const result = run('restore', target, readFileSync(join(fixture, 'source.db')), {
+    YAJOB_TEST_RESTORE_FAULT: 'rollback-sidecar',
+    TEST_CREATE_SIDECARS: '1',
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr.toString(), /Restore failed: Injected swap rename failure/);
+  assert.match(result.stderr.toString(), /Restore cleanup failed for .*sidecar.db-shm/);
+  assert.equal(readFileSync(target + '-journal', 'utf8'), 'journal');
+  assert.equal(readFileSync(target, 'utf8'), 'corrupt');
+  assert.equal(
+    readdirSync(fixture).filter(
+      (name) => name.startsWith('sidecar.db.before-restore-') && !name.endsWith('-shm'),
+    ).length,
+    0,
+  );
+});
+test('directory fsync failure warns but keeps a successful restore', () => {
+  const target = join(fixture, 'fsync.db');
+  database(target);
+  const backup = readFileSync(join(fixture, 'source.db'));
+  const result = run('restore', target, backup, { YAJOB_TEST_RESTORE_FAULT: 'fsync' });
+  assert.equal(result.status, 0, result.stderr.toString());
+  assert.match(result.stderr.toString(), /Warning: could not sync directory/);
+  assert.match(result.stderr.toString(), /Restored database.*previous database kept/);
+  assert.deepEqual(readFileSync(target), backup);
 });

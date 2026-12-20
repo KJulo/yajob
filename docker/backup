@@ -35,7 +35,7 @@ try {
   checkDatabase(copy, API_ROOT);
   await pipeline(createReadStream(copy), process.stdout);
 } catch (error) {
-  console.error(`Backup failed: ${error.message}`);
+  console.error(`Backup failed: ${String(error.message).replace(/[\r\n]+/g, ' ')}. If the database is damaged, copy the volume file instead.`);
   process.exitCode = 1;
 } finally {
   if (temporaryDirectory) rmSync(temporaryDirectory, { recursive: true, force: true });
