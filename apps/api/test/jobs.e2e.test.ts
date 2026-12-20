@@ -10,7 +10,7 @@ import {
   InvalidJobOfferQueryError,
   JobOfferQueryService,
   JobProviderRegistry,
-  UnknownJobSourceError,
+  SearchProfileNotFoundError,
 } from '../src/modules/discovery/index.js';
 import { RestModule } from '../src/rest/rest.module.js';
 import { createTestDatabase, type TestDatabase } from './database.js';
@@ -185,9 +185,12 @@ describe('jobs REST', () => {
       firstSeenAt: string;
       id: string;
       total?: number;
+      filters?: string;
     };
     expect(cursor.total).toBe(2);
+    expect(cursor.filters).toMatch(/^[0-9a-f]{16}$/);
     delete cursor.total;
+    delete cursor.filters;
     const legacy = Buffer.from(JSON.stringify(cursor)).toString('base64url');
     const second = (await (
       await fetch(`${base}/jobs?keyword=engineer&limit=1&cursor=${legacy}`)
@@ -203,6 +206,9 @@ describe('jobs REST', () => {
   });
   it('reports when no sources are registered', async () => {
     const spy = vi.spyOn(app.get(JobProviderRegistry), 'sources').mockReturnValueOnce([]);
+    const stored = vi
+      .spyOn(app.get(JobOfferQueryService), 'storedSources')
+      .mockResolvedValueOnce([]);
     try {
       const response = await fetch(`${base}/jobs?source=unknown`);
       expect(response.status).toBe(400);
@@ -210,27 +216,120 @@ describe('jobs REST', () => {
       expect(body.message).toContain('Valid sources: none.');
     } finally {
       spy.mockRestore();
+      stored.mockRestore();
     }
   });
   it('uses the cursor predicate for later keyword candidate reads', async () => {
     const first = (await (await fetch(`${base}/jobs?keyword=engineer&limit=1`)).json()) as Page;
     const findMany = vi.spyOn(app.get(PrismaService).jobOffer, 'findMany');
-    await fetch(`${base}/jobs?keyword=engineer&limit=1&cursor=${first.nextCursor ?? ''}`);
-    expect(findMany.mock.calls[0]?.[0]).toMatchObject({
-      take: 5000,
-      where: {
-        AND: [
-          expect.anything(),
-          {
-            OR: [
-              { firstSeenAt: { lt: new Date('2025-01-01T00:00:00.000Z') } },
-              { firstSeenAt: new Date('2025-01-01T00:00:00.000Z'), id: { gt: 'a' } },
-            ],
-          },
-        ],
+    try {
+      await fetch(`${base}/jobs?keyword=engineer&limit=1&cursor=${first.nextCursor ?? ''}`);
+      expect(findMany.mock.calls[0]?.[0]).toMatchObject({
+        take: 5000,
+        where: {
+          AND: [
+            expect.anything(),
+            {
+              OR: [
+                { firstSeenAt: { lt: new Date('2025-01-01T00:00:00.000Z') } },
+                { firstSeenAt: new Date('2025-01-01T00:00:00.000Z'), id: { gt: 'a' } },
+              ],
+            },
+          ],
+        },
+      });
+    } finally {
+      findMany.mockRestore();
+    }
+  });
+  it('reuses totals for equivalent folded and reordered keyword filters', async () => {
+    const first = (await (
+      await fetch(`${base}/jobs?keyword=developer&keyword=engineer&limit=1`)
+    ).json()) as Page;
+    const findMany = vi.spyOn(app.get(PrismaService).jobOffer, 'findMany');
+    try {
+      const next = await fetch(
+        `${base}/jobs?keyword=ENGINEER&keyword=${encodeURIComponent('DÉVELOPER')}&limit=1&cursor=${first.nextCursor ?? ''}`,
+      );
+      expect(next.status).toBe(200);
+      expect(((await next.json()) as Page).total).toBe(3);
+      expect(findMany.mock.calls[0]?.[0]).toMatchObject({
+        where: {
+          AND: [
+            expect.anything(),
+            {
+              OR: [
+                { firstSeenAt: { lt: new Date('2025-01-01T00:00:00.000Z') } },
+                { firstSeenAt: new Date('2025-01-01T00:00:00.000Z'), id: { gt: 'a' } },
+              ],
+            },
+          ],
+        },
+      });
+    } finally {
+      findMany.mockRestore();
+    }
+  });
+  it('recounts when a keyword cursor is used with different filters', async () => {
+    for (const id of ['d', 'e', 'f']) {
+      await db.prisma.jobOffer.create({
+        data: {
+          id,
+          source: 'linkedin',
+          externalId: id,
+          title: 'Designer',
+          company: 'Company',
+          url: `https://example.com/${id}`,
+          firstSeenAt: new Date('2025-01-01T00:00:00.000Z'),
+        },
+      });
+    }
+    const first = (await (await fetch(`${base}/jobs?keyword=engineer&limit=1`)).json()) as Page;
+    const next = (await (
+      await fetch(`${base}/jobs?keyword=designer&limit=1&cursor=${first.nextCursor ?? ''}`)
+    ).json()) as Page;
+    expect(first.total).toBe(2);
+    expect(next.total).toBe(3);
+    expect(next.items.map((item) => item.id)).toEqual(['d']);
+  });
+  it('accepts sources present in stored offers and rejects unknown sources', async () => {
+    await db.prisma.jobOffer.create({
+      data: {
+        id: 'old',
+        source: 'oldboard',
+        externalId: 'old',
+        title: 'Old',
+        company: 'Company',
+        url: 'https://example.com/old',
       },
     });
-    findMany.mockRestore();
+    const response = await fetch(`${base}/jobs?source=oldboard`);
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as Page).items.map((item) => item.id)).toEqual(['old']);
+    const unknown = await fetch(`${base}/jobs?source=linkdin`);
+    expect(unknown.status).toBe(400);
+    const body = (await unknown.json()) as { message: string; data: unknown };
+    expect(body.message).toContain('oldboard');
+    expect(body.data).toEqual({ field: 'source' });
+  });
+  it('rejects invalid cursor totals in the service', async () => {
+    for (const total of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(
+        app
+          .get(JobOfferQueryService)
+          .query({ cursor: { firstSeenAt: new Date(), id: 'a', total } }),
+      ).rejects.toMatchObject({ field: 'cursor' });
+    }
+  });
+  it('rejects malformed cursor filter hashes', async () => {
+    for (const filters of ['ABCDEF0123456789', 'short', 123]) {
+      const cursor = Buffer.from(
+        JSON.stringify({ firstSeenAt: '2025-01-01T00:00:00.000Z', id: 'a', filters }),
+      ).toString('base64url');
+      const response = await fetch(`${base}/jobs?cursor=${cursor}`);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ data: { field: 'cursor' } });
+    }
   });
   it('reports keyword errors with a field and message', async () => {
     const response = await fetch(`${base}/jobs?keyword=${encodeURIComponent('\u0301')}`);
@@ -353,7 +452,7 @@ describe('jobs REST', () => {
         status: 400,
         error: () => new InvalidJobOfferQueryError('Bad keyword', 'keyword'),
       },
-      NOT_FOUND: { status: 404, error: () => new UnknownJobSourceError('unknown', []) },
+      NOT_FOUND: { status: 404, error: () => new SearchProfileNotFoundError('unknown') },
       SERVICE_UNAVAILABLE: { status: 503, error: () => new DatabaseBusyError(null) },
     };
     for (const [route, path, method] of [

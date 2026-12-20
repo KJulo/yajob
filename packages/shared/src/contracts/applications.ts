@@ -41,7 +41,7 @@ const errors = {
   BAD_REQUEST: {
     data: z.object({ field: z.string().optional(), issues: z.array(z.unknown()).optional() }),
   },
-  NOT_FOUND: { data: z.object({ resource: z.enum(['application', 'job', 'source']) }) },
+  NOT_FOUND: { data: z.object({ resource: z.enum(['application', 'job']) }) },
   CONFLICT: {
     data: z
       .object({

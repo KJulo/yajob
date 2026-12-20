@@ -260,7 +260,7 @@ describe('applications REST', () => {
               oneOf: [
                 {
                   properties: {
-                    data: { properties: { resource: { enum: ['application', 'job', 'source'] } } },
+                    data: { properties: { resource: { enum: ['application', 'job'] } } },
                   },
                 },
                 {},

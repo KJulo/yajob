@@ -34,7 +34,11 @@ function decode(value: string) {
       !decoded.id ||
       ('total' in decoded &&
         (!Number.isSafeInteger(decoded.total) || (decoded.total as number) < 0)) ||
-      Object.keys(decoded).some((key) => !['firstSeenAt', 'id', 'total'].includes(key)) ||
+      ('filters' in decoded &&
+        (typeof decoded.filters !== 'string' || !/^[0-9a-f]{16}$/.test(decoded.filters))) ||
+      Object.keys(decoded).some(
+        (key) => !['firstSeenAt', 'id', 'total', 'filters'].includes(key),
+      ) ||
       new Date(decoded.firstSeenAt).toISOString() !== decoded.firstSeenAt ||
       Buffer.from(JSON.stringify(decoded)).toString('base64url') !== value
     )
@@ -43,6 +47,7 @@ function decode(value: string) {
       firstSeenAt: new Date(decoded.firstSeenAt),
       id: decoded.id,
       ...('total' in decoded ? { total: decoded.total as number } : {}),
+      ...('filters' in decoded ? { filters: decoded.filters as string } : {}),
     };
   } catch {
     throw new ORPCError('BAD_REQUEST', { message: 'Invalid cursor', data: { field: 'cursor' } });
@@ -58,8 +63,15 @@ export class JobsController {
   list(@Res({ passthrough: true }) response: Response) {
     return implement(contract.jobs.list).handler(async ({ input }) => {
       try {
-        const validSources = this.registry.sources().map(({ metadata }) => metadata.source);
-        if (input.source?.some((source) => !validSources.some((valid) => valid === source)))
+        const registeredSources = this.registry.sources().map(({ metadata }) => metadata.source);
+        const validSources = input.source
+          ? [...new Set([...registeredSources, ...(await this.query.storedSources())])].sort()
+          : registeredSources;
+        if (
+          input.source?.some(
+            (source) => source === '' || !validSources.some((valid) => valid === source),
+          )
+        )
           throw new ORPCError('BAD_REQUEST', {
             message: `Invalid source. Valid sources: ${validSources.join(', ') || 'none'}.`,
             data: { field: 'source' },
@@ -84,6 +96,9 @@ export class JobsController {
                   firstSeenAt: result.nextCursor.firstSeenAt.toISOString(),
                   id: result.nextCursor.id,
                   ...(result.nextCursor.total !== undefined && { total: result.nextCursor.total }),
+                  ...(result.nextCursor.filters !== undefined && {
+                    filters: result.nextCursor.filters,
+                  }),
                 }),
               ).toString('base64url')
             : null,

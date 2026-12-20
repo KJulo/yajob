@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import {
   canonicalJobUrlKey,
@@ -55,7 +56,12 @@ export interface JobOfferQueryFilter {
   readonly limit?: number;
   readonly workModes?: readonly WorkMode[];
   readonly profileId?: string;
-  readonly cursor?: { readonly firstSeenAt: Date; readonly id: string; readonly total?: number };
+  readonly cursor?: {
+    readonly firstSeenAt: Date;
+    readonly id: string;
+    readonly total?: number;
+    readonly filters?: string;
+  };
 }
 
 export interface QueriedJobOffer {
@@ -94,6 +100,7 @@ export interface JobOfferQueryResult {
     readonly firstSeenAt: Date;
     readonly id: string;
     readonly total?: number;
+    readonly filters?: string;
   } | null;
 }
 
@@ -339,6 +346,21 @@ export class JobOfferQueryService {
     }
   }
 
+  /** All source IDs present in stored offers, including retired providers. */
+  async storedSources(): Promise<string[]> {
+    try {
+      const rows = await this.prisma.jobOffer.findMany({
+        distinct: ['source'],
+        select: { source: true },
+      });
+      return rows.map((row) => row.source);
+    } catch (error) {
+      if (isPrismaOrDriverError(error) && isDatabaseContention(error))
+        throw new DatabaseBusyError(error);
+      throw error;
+    }
+  }
+
   async query(filter: JobOfferQueryFilter = {}): Promise<JobOfferQueryResult> {
     try {
       return await this.queryInternal(filter);
@@ -362,7 +384,10 @@ export class JobOfferQueryService {
       (!(filter.cursor.firstSeenAt instanceof Date) ||
         !Number.isFinite(filter.cursor.firstSeenAt.getTime()) ||
         typeof filter.cursor.id !== 'string' ||
-        filter.cursor.id.length === 0)
+        filter.cursor.id.length === 0 ||
+        (filter.cursor.total !== undefined &&
+          (!Number.isSafeInteger(filter.cursor.total) || filter.cursor.total < 0)) ||
+        (filter.cursor.filters !== undefined && !/^[0-9a-f]{16}$/.test(filter.cursor.filters)))
     )
       throw new InvalidJobOfferQueryError('Invalid cursor.', 'cursor');
 
@@ -435,15 +460,31 @@ export class JobOfferQueryService {
       );
     }
 
+    const filters = createHash('sha256')
+      .update(
+        JSON.stringify({
+          sources: [...new Set(sources ?? [])].sort(),
+          since: filter.since?.toISOString() ?? null,
+          keywords: [...new Set(foldedKeywords)].sort(),
+          onlyNew: filter.onlyNew ?? false,
+          includeAll: filter.includeAll ?? false,
+          workModes: [...new Set(filter.workModes ?? [])].sort(),
+          profileId: filter.profileId ?? null,
+        }),
+      )
+      .digest('hex')
+      .slice(0, 16);
+
     if (foldedKeywords.length > 0) {
       // Plain reads, not an interactive transaction: Prisma aborts those after 5 s, which a large
       // table can exceed. Hydration re-applies `where`, so a row changed since the scan (e.g.
       // unpublished) is skipped and the page may come back shorter than requested.
-      // Total is a page-one snapshot and may become stale while offers change. Later pages echo
-      // the supplied cursor total, even if it was edited or reused with different filters.
-      // Hydration can also skip changed rows, leaving a shorter page.
-      const calculateTotal = filter.cursor?.total === undefined;
-      let total = filter.cursor?.total ?? 0;
+      // Keyword pages keep the first page total for matching filters. Legacy cursors and
+      // mismatched hashes recount in batches without a snapshot, so count and page can differ
+      // if rows change between reads. Hydration may also leave a shorter page.
+      const calculateTotal =
+        filter.cursor?.total === undefined || filter.cursor.filters !== filters;
+      let total = calculateTotal ? 0 : filter.cursor.total;
       let scanCursor = calculateTotal ? undefined : filter.cursor;
       let counting = calculateTotal;
       const matches: { id: string; firstSeenAt: Date }[] = [];
@@ -500,7 +541,7 @@ export class JobOfferQueryService {
       const last = page.at(-1);
       const nextCursor =
         filter.limit !== undefined && matches.length > filter.limit && last
-          ? { firstSeenAt: last.firstSeenAt, id: last.id, total }
+          ? { firstSeenAt: last.firstSeenAt, id: last.id, total, filters }
           : null;
       if (pageIds.length === 0) {
         return { offers: [], total, nextCursor: null };
@@ -534,6 +575,7 @@ export class JobOfferQueryService {
       return { offers, total: offers.length };
     }
 
+    // Non-keyword pages continue to recount with SQL on each request.
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.jobOffer.count({ where }),
       this.prisma.jobOffer.findMany({
@@ -562,7 +604,7 @@ export class JobOfferQueryService {
     return {
       offers: page.map(toQueriedJobOffer),
       total,
-      nextCursor: hasMore && last ? { firstSeenAt: last.firstSeenAt, id: last.id } : null,
+      nextCursor: hasMore && last ? { firstSeenAt: last.firstSeenAt, id: last.id, filters } : null,
     };
   }
 }
