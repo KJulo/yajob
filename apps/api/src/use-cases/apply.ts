@@ -21,7 +21,7 @@ export async function applyForJob(
     note?: string | undefined;
   },
 ) {
-  const note = normalizeNote(input.note);
+  normalizeNote(input.note);
   const matches = input.url !== undefined ? await offers.findAllByUrl(input.url) : undefined;
   const offer = matches ? matches[0] : await offers.findById(input.jobId ?? '');
   if (!matches && !offer) throw new ApplyOfferNotFoundError(input.jobId ?? '');
@@ -34,7 +34,7 @@ export async function applyForJob(
   const result = await applications.apply({
     url: offer?.url ?? (input.url ? new URL(input.url).href : undefined) ?? '',
     status: input.status,
-    ...(note !== null && { note }),
+    ...(input.note !== undefined && { note: input.note }),
     ...(matches ? { offers: matches.map(snapshot) } : offer && { offer: snapshot(offer) }),
   });
   return { result, offer };
