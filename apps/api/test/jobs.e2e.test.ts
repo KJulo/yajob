@@ -1,12 +1,19 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { ORPCModule } from '@orpc/nest';
+import { ORPCError, ORPCModule } from '@orpc/nest';
+import { contract } from '@yajob/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CoreModule } from '../src/core.module.js';
 import { DatabaseBusyError, Prisma, PrismaService } from '../src/database/index.js';
-import { DiscoveryModule, JobOfferQueryService } from '../src/modules/discovery/index.js';
+import {
+  DiscoveryModule,
+  InvalidJobOfferQueryError,
+  JobOfferQueryService,
+  UnknownJobSourceError,
+} from '../src/modules/discovery/index.js';
 import { RestModule } from '../src/rest/rest.module.js';
 import { createTestDatabase, type TestDatabase } from './database.js';
+import { expectDeclaredError } from './rest-error-contract.js';
 
 interface Page {
   items: { id: string }[];
@@ -27,7 +34,7 @@ describe('jobs REST', () => {
       await db.prisma.jobOffer.create({
         data: {
           id,
-          source: id === 'c' ? 'other' : 'test',
+          source: id === 'c' ? 'getonbrd' : 'linkedin',
           externalId: id,
           title: id === 'b' ? 'Déveloper' : 'Engineer',
           company: 'Company',
@@ -69,7 +76,7 @@ describe('jobs REST', () => {
     await db.prisma.jobOffer.create({
       data: {
         id: 'new',
-        source: 'test',
+        source: 'linkedin',
         externalId: 'new',
         title: 'New',
         company: 'Company',
@@ -90,7 +97,7 @@ describe('jobs REST', () => {
   });
   it('filters and validates', async () => {
     const response = await fetch(
-      `${base}/jobs?keyword=developer&workMode=remote&source=test&profile=p`,
+      `${base}/jobs?keyword=developer&workMode=remote&source=linkedin&profile=p`,
     );
     expect(response.status).toBe(200);
     expect(((await response.json()) as Page).items.map((x: { id: string }) => x.id)).toEqual(['b']);
@@ -118,7 +125,7 @@ describe('jobs REST', () => {
     await db.prisma.jobOffer.create({
       data: {
         id: 'new',
-        source: 'test',
+        source: 'linkedin',
         externalId: 'new',
         title: 'New',
         company: 'Company',
@@ -127,7 +134,7 @@ describe('jobs REST', () => {
       },
     });
     const cases: [string, string[]][] = [
-      ['source=other&source=test&workMode=onsite', ['c']],
+      ['source=getonbrd&source=linkedin&workMode=onsite', ['c']],
       ['since=2025-06-01T00%3A00%3A00Z', ['new']],
       ['new=true', []],
       ['new=false&profile=p', ['b']],
@@ -140,10 +147,86 @@ describe('jobs REST', () => {
       ).toEqual(expected);
     }
     await db.prisma.jobOffer.update({ where: { id: 'c' }, data: { unpublishedAt: new Date() } });
-    expect(((await (await fetch(`${base}/jobs?source=other`)).json()) as Page).total).toBe(0);
+    expect(((await (await fetch(`${base}/jobs?source=getonbrd`)).json()) as Page).total).toBe(0);
     expect(
-      ((await (await fetch(`${base}/jobs?source=other&includeAll=true`)).json()) as Page).total,
+      ((await (await fetch(`${base}/jobs?source=getonbrd&includeAll=true`)).json()) as Page).total,
     ).toBe(1);
+  });
+  it('keeps the first page keyword total when matching offers change', async () => {
+    const first = (await (await fetch(`${base}/jobs?keyword=engineer&limit=1`)).json()) as Page;
+    await db.prisma.jobOffer.create({
+      data: {
+        id: 'new-match',
+        source: 'linkedin',
+        externalId: 'new-match',
+        title: 'Engineer',
+        company: 'Company',
+        url: 'https://example.com/new-match',
+        firstSeenAt: new Date('2026-01-01'),
+      },
+    });
+    const second = (await (
+      await fetch(`${base}/jobs?keyword=engineer&limit=1&cursor=${first.nextCursor ?? ''}`)
+    ).json()) as Page;
+    expect(second.total).toBe(2);
+    expect(second.items.map((item) => item.id)).toEqual(['c']);
+  });
+  it('validates sources and cursor totals and accepts legacy cursors', async () => {
+    for (const query of ['source=linkdin', 'source=']) {
+      const response = await fetch(`${base}/jobs?${query}`);
+      expect(response.status).toBe(400);
+      const body = (await response.json()) as { message: string; data: unknown };
+      expect(body.message).toContain('linkedin');
+      expect(body.data).toEqual({ field: 'source' });
+    }
+    const first = (await (await fetch(`${base}/jobs?keyword=engineer&limit=1`)).json()) as Page;
+    const cursor = JSON.parse(Buffer.from(first.nextCursor ?? '', 'base64url').toString()) as {
+      firstSeenAt: string;
+      id: string;
+      total?: number;
+    };
+    expect(cursor.total).toBe(2);
+    delete cursor.total;
+    const legacy = Buffer.from(JSON.stringify(cursor)).toString('base64url');
+    const second = (await (
+      await fetch(`${base}/jobs?keyword=engineer&limit=1&cursor=${legacy}`)
+    ).json()) as Page;
+    expect(second.items.map((item) => item.id)).toEqual(['c']);
+    expect(second.total).toBe(2);
+    for (const total of [-1, 1.5, '2']) {
+      const invalid = Buffer.from(JSON.stringify({ ...cursor, total })).toString('base64url');
+      const response = await fetch(`${base}/jobs?cursor=${invalid}`);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ data: { field: 'cursor' } });
+    }
+  });
+  it('uses the cursor predicate for later keyword candidate reads', async () => {
+    const first = (await (await fetch(`${base}/jobs?keyword=engineer&limit=1`)).json()) as Page;
+    const findMany = vi.spyOn(app.get(PrismaService).jobOffer, 'findMany');
+    await fetch(`${base}/jobs?keyword=engineer&limit=1&cursor=${first.nextCursor ?? ''}`);
+    expect(findMany.mock.calls[0]?.[0]).toMatchObject({
+      take: 5000,
+      where: {
+        AND: [
+          expect.anything(),
+          {
+            OR: [
+              { firstSeenAt: { lt: new Date('2025-01-01T00:00:00.000Z') } },
+              { firstSeenAt: new Date('2025-01-01T00:00:00.000Z'), id: { gt: 'a' } },
+            ],
+          },
+        ],
+      },
+    });
+    findMany.mockRestore();
+  });
+  it('reports keyword errors with a field and message', async () => {
+    const response = await fetch(`${base}/jobs?keyword=${encodeURIComponent('\u0301')}`);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      message: 'Keyword filter contains no searchable characters.',
+      data: { field: 'keyword' },
+    });
   });
   it('uses only the selected profile latest runs for new offers', async () => {
     const monday = new Date('2025-02-03T00:00:00.000Z');
@@ -159,8 +242,8 @@ describe('jobs REST', () => {
     });
     await db.prisma.scrapeRun.createMany({
       data: [
-        { source: 'test', searchProfileId: 'p', status: 'succeeded', startedAt: monday },
-        { source: 'test', searchProfileId: 'q', status: 'succeeded', startedAt: tuesday },
+        { source: 'linkedin', searchProfileId: 'p', status: 'succeeded', startedAt: monday },
+        { source: 'linkedin', searchProfileId: 'q', status: 'succeeded', startedAt: tuesday },
       ],
     });
     for (const [id, firstSeenAt] of [
@@ -170,7 +253,7 @@ describe('jobs REST', () => {
       await db.prisma.jobOffer.create({
         data: {
           id,
-          source: 'test',
+          source: 'linkedin',
           externalId: id,
           title: id,
           company: 'Company',
@@ -251,6 +334,54 @@ describe('jobs REST', () => {
       spy.mockRestore();
     }
   });
+  it('emits each declared error shape on each jobs route', async () => {
+    const errors = {
+      UNAUTHORIZED: { status: 401, error: () => new ORPCError('UNAUTHORIZED') },
+      BAD_REQUEST: {
+        status: 400,
+        error: () => new InvalidJobOfferQueryError('Bad keyword', 'keyword'),
+      },
+      NOT_FOUND: { status: 404, error: () => new UnknownJobSourceError('unknown', []) },
+      SERVICE_UNAVAILABLE: { status: 503, error: () => new DatabaseBusyError(null) },
+    };
+    for (const [route, path, method] of [
+      [contract.jobs.list, '/jobs', 'query'],
+      [contract.jobs.get, '/jobs/a', 'getDetails'],
+    ] as const) {
+      for (const code of Object.keys(route['~orpc'].errorMap) as (keyof typeof errors)[]) {
+        const entry = errors[code];
+        const spy = vi
+          .spyOn(app.get(JobOfferQueryService), method)
+          .mockRejectedValueOnce(entry.error());
+        try {
+          await expectDeclaredError(
+            await fetch(`${base}${path}`),
+            code,
+            entry.status,
+            route['~orpc'].errorMap[code],
+          );
+        } finally {
+          spy.mockRestore();
+        }
+      }
+    }
+    const missing = await fetch(`${base}/jobs/missing`);
+    await expectDeclaredError(
+      missing,
+      'NOT_FOUND',
+      404,
+      contract.jobs.get['~orpc'].errorMap.NOT_FOUND,
+    );
+  });
+  it('validates the existing input validation error data against the declared shape', async () => {
+    const response = await fetch(`${base}/jobs?limit=0`);
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as { data?: unknown; message?: string };
+    expect(body.message).toEqual(expect.any(String));
+    expect(contract.jobs.list['~orpc'].errorMap.BAD_REQUEST.data.safeParse(body.data).success).toBe(
+      true,
+    );
+  });
   it('serves the OpenAPI document', async () => {
     const r = await fetch(`${base}/openapi.json`);
     expect(r.status).toBe(200);
@@ -272,5 +403,32 @@ describe('jobs REST', () => {
       ]),
     );
     expect(spec.paths['/jobs/{id}']).toBeDefined();
+    const responses = (spec.paths['/jobs'] as { get: { responses: Record<string, unknown> } }).get
+      .responses;
+    expect(responses['400']).toMatchObject({
+      content: {
+        'application/json': {
+          schema: {
+            oneOf: [{ properties: { data: { properties: { field: { type: 'string' } } } } }, {}],
+          },
+        },
+      },
+    });
+    expect(responses['404']).toMatchObject({
+      content: {
+        'application/json': {
+          schema: {
+            oneOf: [
+              {
+                properties: {
+                  data: { properties: { resource: { enum: ['profile', 'job', 'source'] } } },
+                },
+              },
+              {},
+            ],
+          },
+        },
+      },
+    });
   });
 });

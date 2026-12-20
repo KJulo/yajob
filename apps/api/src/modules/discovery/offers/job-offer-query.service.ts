@@ -20,6 +20,12 @@ import { JobOfferStore } from '../deduplication/job-offer.store.js';
 
 export class InvalidJobOfferQueryError extends RangeError {
   override readonly name = 'InvalidJobOfferQueryError';
+  constructor(
+    message: string,
+    readonly field?: string,
+  ) {
+    super(message);
+  }
 }
 
 export interface JobOfferQueryFilter {
@@ -49,7 +55,7 @@ export interface JobOfferQueryFilter {
   readonly limit?: number;
   readonly workModes?: readonly WorkMode[];
   readonly profileId?: string;
-  readonly cursor?: { readonly firstSeenAt: Date; readonly id: string };
+  readonly cursor?: { readonly firstSeenAt: Date; readonly id: string; readonly total?: number };
 }
 
 export interface QueriedJobOffer {
@@ -84,7 +90,11 @@ export interface JobOfferQueryResult {
   readonly offers: readonly QueriedJobOffer[];
   /** Total matching offers before applying `limit`. */
   readonly total: number;
-  readonly nextCursor?: { readonly firstSeenAt: Date; readonly id: string } | null;
+  readonly nextCursor?: {
+    readonly firstSeenAt: Date;
+    readonly id: string;
+    readonly total?: number;
+  } | null;
 }
 
 const OFFER_SELECT = {
@@ -124,6 +134,7 @@ const OFFER_ORDER_BY: Prisma.JobOfferOrderByWithRelationInput[] = [
 
 const FINISHED_RUN_STATUSES = ['succeeded', 'partial'] as const;
 const FETCH_BY_ID_CHUNK_SIZE = 500;
+const CANDIDATE_BATCH_SIZE = 5000;
 
 function parseTags(value: Prisma.JsonValue | null): string[] {
   if (!Array.isArray(value)) {
@@ -342,6 +353,7 @@ export class JobOfferQueryService {
     if (filter.limit !== undefined && (!Number.isInteger(filter.limit) || filter.limit < 1)) {
       throw new InvalidJobOfferQueryError(
         `Query limit must be a positive integer (got ${String(filter.limit)}).`,
+        'limit',
       );
     }
 
@@ -352,7 +364,7 @@ export class JobOfferQueryService {
         typeof filter.cursor.id !== 'string' ||
         filter.cursor.id.length === 0)
     )
-      throw new InvalidJobOfferQueryError('Invalid cursor.');
+      throw new InvalidJobOfferQueryError('Invalid cursor.', 'cursor');
 
     const sources =
       filter.sources !== undefined && filter.sources.length > 0
@@ -417,40 +429,77 @@ export class JobOfferQueryService {
     const rawKeywords = filter.keywords ?? [];
     const foldedKeywords = rawKeywords.map(foldText).filter((value) => value !== '');
     if (rawKeywords.length > 0 && foldedKeywords.length === 0) {
-      throw new InvalidJobOfferQueryError('Keyword filter contains no searchable characters.');
+      throw new InvalidJobOfferQueryError(
+        'Keyword filter contains no searchable characters.',
+        'keyword',
+      );
     }
 
     if (foldedKeywords.length > 0) {
       // Plain reads, not an interactive transaction: Prisma aborts those after 5 s, which a large
       // table can exceed. Hydration re-applies `where`, so a row changed since the scan (e.g.
       // unpublished) is skipped and the page may come back shorter than requested.
-      const candidates = await this.prisma.jobOffer.findMany({
-        where,
-        select: KEYWORD_MATCH_SELECT,
-        orderBy: OFFER_ORDER_BY,
-      });
-      const matches = candidates.filter((candidate) =>
-        matchesAnyKeyword(
-          candidate.title,
-          candidate.company,
-          parseTags(candidate.tags),
-          foldedKeywords,
-        ),
-      );
-      const total = matches.length;
-      const after = matches.filter(
-        (row) =>
-          !filter.cursor ||
-          row.firstSeenAt < filter.cursor.firstSeenAt ||
-          (row.firstSeenAt.getTime() === filter.cursor.firstSeenAt.getTime() &&
-            row.id > filter.cursor.id),
-      );
-      const page = filter.limit !== undefined ? after.slice(0, filter.limit) : after;
+      // Total is a page-one snapshot and may become stale while offers change. Hydration can
+      // also skip changed rows, leaving a shorter page.
+      const calculateTotal = filter.cursor?.total === undefined;
+      let total = filter.cursor?.total ?? 0;
+      let scanCursor = calculateTotal ? undefined : filter.cursor;
+      let counting = calculateTotal;
+      const matches: { id: string; firstSeenAt: Date }[] = [];
+      for (;;) {
+        const candidates = await this.prisma.jobOffer.findMany({
+          where: scanCursor
+            ? {
+                AND: [
+                  where,
+                  {
+                    OR: [
+                      { firstSeenAt: { lt: scanCursor.firstSeenAt } },
+                      { firstSeenAt: scanCursor.firstSeenAt, id: { gt: scanCursor.id } },
+                    ],
+                  },
+                ],
+              }
+            : where,
+          select: KEYWORD_MATCH_SELECT,
+          orderBy: OFFER_ORDER_BY,
+          take: CANDIDATE_BATCH_SIZE,
+        });
+        for (const candidate of candidates) {
+          if (
+            matchesAnyKeyword(
+              candidate.title,
+              candidate.company,
+              parseTags(candidate.tags),
+              foldedKeywords,
+            )
+          ) {
+            if (counting) total++;
+            if (
+              (!counting || !filter.cursor) &&
+              (filter.limit === undefined || matches.length <= filter.limit)
+            )
+              matches.push(candidate);
+          }
+        }
+        const lastCandidate = candidates.at(-1);
+        if (candidates.length < CANDIDATE_BATCH_SIZE || !lastCandidate) {
+          if (counting && filter.cursor) {
+            counting = false;
+            scanCursor = filter.cursor;
+            continue;
+          }
+          break;
+        }
+        if (!counting && filter.limit !== undefined && matches.length > filter.limit) break;
+        scanCursor = lastCandidate;
+      }
+      const page = filter.limit !== undefined ? matches.slice(0, filter.limit) : matches;
       const pageIds = page.map((row) => row.id);
       const last = page.at(-1);
       const nextCursor =
-        filter.limit !== undefined && after.length > filter.limit && last
-          ? { firstSeenAt: last.firstSeenAt, id: last.id }
+        filter.limit !== undefined && matches.length > filter.limit && last
+          ? { firstSeenAt: last.firstSeenAt, id: last.id, total }
           : null;
       if (pageIds.length === 0) {
         return { offers: [], total, nextCursor: null };
