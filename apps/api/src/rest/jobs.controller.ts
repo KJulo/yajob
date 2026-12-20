@@ -64,7 +64,10 @@ export class JobsController {
     return implement(contract.jobs.list).handler(async ({ input }) => {
       try {
         const registeredSources = this.registry.sources().map(({ metadata }) => metadata.source);
-        const validSources = input.source
+        const needsStoredSources = input.source?.some(
+          (source) => !registeredSources.some((registered) => registered === source),
+        );
+        const validSources = needsStoredSources
           ? [...new Set([...registeredSources, ...(await this.query.storedSources())])].sort()
           : registeredSources;
         if (

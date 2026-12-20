@@ -11,6 +11,7 @@ import {
   JobOfferQueryService,
   JobProviderRegistry,
   SearchProfileNotFoundError,
+  SearchProfileValidationError,
 } from '../src/modules/discovery/index.js';
 import { RestModule } from '../src/rest/rest.module.js';
 import { createTestDatabase, type TestDatabase } from './database.js';
@@ -311,6 +312,80 @@ describe('jobs REST', () => {
     const body = (await unknown.json()) as { message: string; data: unknown };
     expect(body.message).toContain('oldboard');
     expect(body.data).toEqual({ field: 'source' });
+  });
+  it('queries grouped stored sources only for unregistered sources', async () => {
+    const groupBy = vi.spyOn(app.get(PrismaService).jobOffer, 'groupBy');
+    try {
+      expect((await fetch(`${base}/jobs?source=linkedin`)).status).toBe(200);
+      expect(groupBy).not.toHaveBeenCalled();
+      expect((await fetch(`${base}/jobs?source=linkdin`)).status).toBe(400);
+      expect(groupBy).toHaveBeenCalledOnce();
+      expect(groupBy.mock.calls[0]?.[0]).toMatchObject({ by: ['source'] });
+    } finally {
+      groupBy.mockRestore();
+    }
+  });
+  it('recounts new keyword totals when a newer scrape completes', async () => {
+    const oldTime = new Date('2025-01-01T00:00:00.000Z');
+    const newTime = new Date('2025-02-01T00:00:00.000Z');
+    await db.prisma.jobOffer.update({ where: { id: 'b' }, data: { title: 'Engineer' } });
+    await db.prisma.scrapeRun.create({
+      data: { source: 'linkedin', searchProfileId: 'p', status: 'succeeded', startedAt: oldTime },
+    });
+    const first = (await (
+      await fetch(`${base}/jobs?new=true&keyword=engineer&limit=1`)
+    ).json()) as Page;
+    expect(first.total).toBe(2);
+    expect(first.nextCursor).not.toBeNull();
+    for (const id of ['d', 'e', 'f']) {
+      await db.prisma.jobOffer.create({
+        data: {
+          id,
+          source: 'linkedin',
+          externalId: id,
+          title: 'Engineer',
+          company: 'Company',
+          url: `https://example.com/${id}`,
+          firstSeenAt: newTime,
+        },
+      });
+    }
+    await db.prisma.scrapeRun.create({
+      data: { source: 'linkedin', searchProfileId: 'p', status: 'succeeded', startedAt: newTime },
+    });
+    const next = (await (
+      await fetch(`${base}/jobs?new=true&keyword=engineer&limit=1&cursor=${first.nextCursor ?? ''}`)
+    ).json()) as Page;
+    expect(next.total).toBe(3);
+  });
+  it('does not include paging metadata in non-keyword cursors', async () => {
+    const page = (await (await fetch(`${base}/jobs?limit=1`)).json()) as Page;
+    const decoded = JSON.parse(
+      Buffer.from(page.nextCursor ?? '', 'base64url').toString(),
+    ) as unknown;
+    expect(decoded).toEqual({ firstSeenAt: '2025-01-01T00:00:00.000Z', id: 'a' });
+  });
+  it('reports fieldless validation errors without fabricated data', async () => {
+    const spy = vi
+      .spyOn(app.get(JobOfferQueryService), 'query')
+      .mockRejectedValueOnce(new SearchProfileValidationError(['Invalid profile.']));
+    try {
+      const response = await fetch(`${base}/jobs`);
+      await expectDeclaredError(
+        response.clone(),
+        'BAD_REQUEST',
+        400,
+        contract.jobs.list['~orpc'].errorMap.BAD_REQUEST,
+      );
+      const body = (await response.json()) as { message: string; data?: unknown };
+      expect(body.message).toBe('Invalid profile.');
+      expect(body.data).toBeUndefined();
+      expect(
+        contract.jobs.list['~orpc'].errorMap.BAD_REQUEST.data.safeParse(body.data).success,
+      ).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
   it('rejects invalid cursor totals in the service', async () => {
     for (const total of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {

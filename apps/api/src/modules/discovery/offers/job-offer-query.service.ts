@@ -349,10 +349,7 @@ export class JobOfferQueryService {
   /** All source IDs present in stored offers, including retired providers. */
   async storedSources(): Promise<string[]> {
     try {
-      const rows = await this.prisma.jobOffer.findMany({
-        distinct: ['source'],
-        select: { source: true },
-      });
+      const rows = await this.prisma.jobOffer.groupBy({ by: ['source'] });
       return rows.map((row) => row.source);
     } catch (error) {
       if (isPrismaOrDriverError(error) && isDatabaseContention(error))
@@ -479,11 +476,14 @@ export class JobOfferQueryService {
       // Plain reads, not an interactive transaction: Prisma aborts those after 5 s, which a large
       // table can exceed. Hydration re-applies `where`, so a row changed since the scan (e.g.
       // unpublished) is skipped and the page may come back shorter than requested.
-      // Keyword pages keep the first page total for matching filters. Legacy cursors and
-      // mismatched hashes recount in batches without a snapshot, so count and page can differ
-      // if rows change between reads. Hydration may also leave a shorter page.
+      // Keyword pages keep the first page total for matching filters, except onlyNew, whose
+      // latest scrape runs may change. Legacy and mismatched cursors also recount in batches
+      // without a snapshot, so count and page can differ if rows change between reads.
+      // Hydration may also leave a shorter page.
       const calculateTotal =
-        filter.cursor?.total === undefined || filter.cursor.filters !== filters;
+        filter.onlyNew === true ||
+        filter.cursor?.total === undefined ||
+        filter.cursor.filters !== filters;
       let total = calculateTotal ? 0 : filter.cursor.total;
       let scanCursor = calculateTotal ? undefined : filter.cursor;
       let counting = calculateTotal;
@@ -604,7 +604,7 @@ export class JobOfferQueryService {
     return {
       offers: page.map(toQueriedJobOffer),
       total,
-      nextCursor: hasMore && last ? { firstSeenAt: last.firstSeenAt, id: last.id, filters } : null,
+      nextCursor: hasMore && last ? { firstSeenAt: last.firstSeenAt, id: last.id } : null,
     };
   }
 }
