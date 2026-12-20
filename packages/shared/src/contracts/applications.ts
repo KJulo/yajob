@@ -39,7 +39,7 @@ const contact = z.object({
 const errors = {
   UNAUTHORIZED: {},
   BAD_REQUEST: {},
-  NOT_FOUND: { data: z.object({ resource: z.enum(['application', 'job']) }) },
+  NOT_FOUND: { data: z.object({ resource: z.enum(['application', 'job', 'contact']) }) },
   CONFLICT: {
     data: z
       .object({
@@ -55,7 +55,7 @@ const errors = {
 const id = z.string().min(1);
 const text = z.string().refine((value) => value.trim().length > 0);
 const route = (
-  method: 'GET' | 'POST' | 'PUT',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: `/${string}`,
   summary: string,
   successStatus?: number,
@@ -131,6 +131,62 @@ export const applicationsContract = {
         delayMs: z.number().int().positive().max(315_360_000_000).nullable(),
       }),
     )
+    .output(application)
+    .errors(errors),
+  addContact: oc
+    .route(route('POST', '/applications/{id}/contacts', 'Add an application contact', 201))
+    .input(
+      z.object({
+        id,
+        name: text,
+        role: z.string().nullable().optional(),
+        email: z.string().nullable().optional(),
+        linkedinUrl: z.string().nullable().optional(),
+      }),
+    )
+    .output(contact)
+    .errors(errors),
+  updateContact: oc
+    .route(
+      route('PATCH', '/applications/{id}/contacts/{contactId}', 'Update an application contact'),
+    )
+    .input(
+      z
+        .object({
+          id,
+          contactId: id,
+          name: text.optional(),
+          role: z.string().nullable().optional(),
+          email: z.string().nullable().optional(),
+          linkedinUrl: z.string().nullable().optional(),
+        })
+        .refine(
+          (v) =>
+            v.name !== undefined ||
+            v.role !== undefined ||
+            v.email !== undefined ||
+            v.linkedinUrl !== undefined,
+        ),
+    )
+    .output(contact)
+    .errors(errors),
+  removeContact: oc
+    .route({
+      ...route(
+        'DELETE',
+        '/applications/{id}/contacts/{contactId}',
+        'Remove an application contact',
+        204,
+      ),
+      outputStructure: 'detailed',
+      successDescription: 'No Content',
+    })
+    .input(z.object({ id, contactId: id }))
+    .output(z.object({ status: z.literal(204) }))
+    .errors(errors),
+  linkJobOffer: oc
+    .route(route('POST', '/applications/{id}/job-offer', 'Link a job offer to an application'))
+    .input(z.object({ id, jobOfferId: text }))
     .output(application)
     .errors(errors),
 };

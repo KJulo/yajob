@@ -27,6 +27,7 @@ import {
   DuplicateApplicationError,
   ApplicationJobOfferConflictError,
   ApplicationNotFoundError,
+  ContactNotFoundError,
   FollowUpOnFinalApplicationError,
   InvalidApplicationInputError,
   InvalidStatusTransitionError,
@@ -104,6 +105,13 @@ export interface LinkJobOfferInput {
 
 export interface AddContactInput {
   readonly name: string;
+  readonly role?: string | null;
+  readonly email?: string | null;
+  readonly linkedinUrl?: string | null;
+}
+
+export interface UpdateContactInput {
+  readonly name?: string;
   readonly role?: string | null;
   readonly email?: string | null;
   readonly linkedinUrl?: string | null;
@@ -619,6 +627,66 @@ export class ApplicationsService {
             createdAt: now,
           },
         });
+      }, TRANSACTION_OPTIONS);
+    });
+  }
+
+  /** Updates a contact belonging to an application. Counts as activity: it bumps `updatedAt`. */
+  async updateContact(id: string, contactId: string, input: UpdateContactInput): Promise<Contact> {
+    return this.busyAware(async () => {
+      const data: Prisma.ContactUpdateInput = {};
+      if (input.name !== undefined) data.name = requireText('contact name', input.name);
+      if (input.role !== undefined) data.role = optionalText(input.role);
+      if (input.email !== undefined) data.email = optionalText(input.email);
+      if (input.linkedinUrl !== undefined) data.linkedinUrl = optionalText(input.linkedinUrl);
+      if (Object.keys(data).length === 0) {
+        throw new InvalidApplicationInputError(
+          'contact',
+          'At least one contact field must be provided.',
+        );
+      }
+      return this.prisma.$transaction(async (tx) => {
+        const current = await this.lock(tx, id);
+        const now = await this.nextEventTime(tx, id);
+        await tx.application.update({
+          where: { id },
+          data: {
+            updatedAt: now,
+            followUpAt: this.followUpFor(current.status, now, current.followUpAt, true),
+          },
+        });
+        try {
+          return await tx.contact.update({
+            where: { id: contactId, applicationId: id },
+            data,
+          });
+        } catch (error) {
+          if (isKnownError(error, 'P2025')) throw new ContactNotFoundError(id, contactId);
+          throw error;
+        }
+      }, TRANSACTION_OPTIONS);
+    });
+  }
+
+  /** Removes a contact belonging to an application. Counts as activity: it bumps `updatedAt`. */
+  async removeContact(id: string, contactId: string): Promise<void> {
+    return this.busyAware(async () => {
+      await this.prisma.$transaction(async (tx) => {
+        const current = await this.lock(tx, id);
+        const now = await this.nextEventTime(tx, id);
+        await tx.application.update({
+          where: { id },
+          data: {
+            updatedAt: now,
+            followUpAt: this.followUpFor(current.status, now, current.followUpAt, true),
+          },
+        });
+        try {
+          await tx.contact.delete({ where: { id: contactId, applicationId: id } });
+        } catch (error) {
+          if (isKnownError(error, 'P2025')) throw new ContactNotFoundError(id, contactId);
+          throw error;
+        }
       }, TRANSACTION_OPTIONS);
     });
   }

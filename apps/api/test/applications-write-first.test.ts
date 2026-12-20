@@ -59,11 +59,16 @@ describe('ApplicationsService write-first transactions', () => {
     });
     const { id } = await applications.create({ url: 'https://example.com/a' });
 
+    let contactId = '';
     const calls: Record<string, () => Promise<unknown>> = {
       changeStatus: () => applications.changeStatus(id, 'applied'),
       addNote: () => applications.addNote(id, 'note'),
       linkJobOffer: () => applications.linkJobOffer(id, { jobOfferId: 'offer-1' }),
-      addContact: () => applications.addContact(id, { name: 'Ana' }),
+      addContact: async () => {
+        contactId = (await applications.addContact(id, { name: 'Ana' })).id;
+      },
+      updateContact: () => applications.updateContact(id, contactId, { role: 'Recruiter' }),
+      removeContact: () => applications.removeContact(id, contactId),
     };
     for (const [name, call] of Object.entries(calls)) {
       const [first] = await statementsOf(call);

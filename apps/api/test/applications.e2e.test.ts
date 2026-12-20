@@ -21,7 +21,11 @@ describe('applications REST', () => {
   const request = (path: string, method = 'GET', body?: object) =>
     fetch(`${base}${path}`, {
       method,
-      ...(body && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      ...(body !== undefined
+        ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
+        : method !== 'GET'
+          ? { headers: { 'content-type': 'application/json' } }
+          : {}),
     });
   beforeAll(async () => {
     db = await createTestDatabase();
@@ -218,11 +222,300 @@ describe('applications REST', () => {
       ['/applications/{id}/status', 'post'],
       ['/applications/{id}/notes', 'post'],
       ['/applications/{id}/follow-up', 'put'],
+      ['/applications/{id}/contacts', 'post'],
+      ['/applications/{id}/contacts/{contactId}', 'patch'],
+      ['/applications/{id}/contacts/{contactId}', 'delete'],
+      ['/applications/{id}/job-offer', 'post'],
     ]) {
       const responses = spec.paths[path ?? '']?.[method ?? '']?.responses;
       expect(responses).toBeDefined();
       expect(responses?.['503']).toBeDefined();
       expect(responses?.['409']).toBeDefined();
+      expect(responses?.['404']).toBeDefined();
+    }
+    expect(spec.paths['/applications/{id}/contacts']?.post?.responses['201']).toBeDefined();
+    expect(
+      spec.paths['/applications/{id}/contacts/{contactId}']?.patch?.responses['200'],
+    ).toBeDefined();
+    const delete204 = spec.paths['/applications/{id}/contacts/{contactId}']?.delete?.responses[
+      '204'
+    ] as { content?: unknown } | undefined;
+    expect(delete204).toBeDefined();
+    expect(delete204?.content).toBeUndefined();
+    expect(spec.paths['/applications/{id}/job-offer']?.post?.responses['200']).toBeDefined();
+    expect(
+      JSON.stringify(
+        spec.paths['/applications/{id}/contacts/{contactId}']?.patch?.responses['404'],
+      ),
+    ).toContain('"contact"');
+  });
+
+  it('adds, updates, and removes contacts with validation, scoping, contention, and guard', async () => {
+    const appA = await db.prisma.application.create({
+      data: { url: 'https://example.com/contacts-a', status: 'saved' },
+    });
+    const appB = await db.prisma.application.create({
+      data: { url: 'https://example.com/contacts-b', status: 'saved' },
+    });
+
+    const created = await request(`/applications/${appA.id}/contacts`, 'POST', {
+      name: 'Ana Pérez',
+      role: 'Tech recruiter',
+      email: 'ana@example.com',
+      linkedinUrl: 'https://www.linkedin.com/in/ana',
+    });
+    expect(created.status).toBe(201);
+    const contactA = (await created.json()) as {
+      id: string;
+      applicationId: string;
+      name: string;
+      role: string | null;
+      email: string | null;
+      linkedinUrl: string | null;
+      createdAt: string;
+    };
+    expect(contactA).toMatchObject({
+      applicationId: appA.id,
+      name: 'Ana Pérez',
+      role: 'Tech recruiter',
+      email: 'ana@example.com',
+      linkedinUrl: 'https://www.linkedin.com/in/ana',
+    });
+
+    const createdB = await request(`/applications/${appB.id}/contacts`, 'POST', {
+      name: 'Bruno',
+      role: '   ',
+    });
+    expect(createdB.status).toBe(201);
+    const contactB = (await createdB.json()) as { id: string; role: string | null };
+    expect(contactB.role).toBeNull();
+
+    // Validation on POST
+    for (const body of [{}, { name: '' }, { name: '   ' }, { name: null }]) {
+      expect((await request(`/applications/${appA.id}/contacts`, 'POST', body)).status).toBe(400);
+    }
+    const missingAppPost = await request('/applications/missing/contacts', 'POST', { name: 'Ana' });
+    expect(missingAppPost.status).toBe(404);
+    expect(await missingAppPost.json()).toMatchObject({ data: { resource: 'application' } });
+
+    // PATCH: partial update and clearing optional fields with null / blank
+    const patched = await request(`/applications/${appA.id}/contacts/${contactA.id}`, 'PATCH', {
+      name: 'Ana M. Pérez',
+      role: null,
+      email: '   ',
+    });
+    expect(patched.status).toBe(200);
+    expect(await patched.json()).toMatchObject({
+      id: contactA.id,
+      applicationId: appA.id,
+      name: 'Ana M. Pérez',
+      role: null,
+      email: null,
+      linkedinUrl: 'https://www.linkedin.com/in/ana',
+    });
+
+    // Validation on PATCH: empty body, empty/blank/null name
+    for (const body of [{}, { name: '' }, { name: '   ' }, { name: null }]) {
+      expect(
+        (await request(`/applications/${appA.id}/contacts/${contactA.id}`, 'PATCH', body)).status,
+      ).toBe(400);
+    }
+    const missingAppPatch = await request(
+      `/applications/missing/contacts/${contactA.id}`,
+      'PATCH',
+      { name: 'Other' },
+    );
+    expect(missingAppPatch.status).toBe(404);
+    expect(await missingAppPatch.json()).toMatchObject({ data: { resource: 'application' } });
+
+    // 404 contact for missing contact AND contact belonging to another application
+    for (const contactId of ['missing', contactB.id]) {
+      const res = await request(`/applications/${appA.id}/contacts/${contactId}`, 'PATCH', {
+        name: 'Hijack',
+      });
+      expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({ data: { resource: 'contact' } });
+    }
+    expect(await db.prisma.contact.findUnique({ where: { id: contactB.id } })).toMatchObject({
+      name: 'Bruno',
+    });
+
+    // DELETE: 404 application, 404 missing/foreign contact, then 204 with no body
+    const missingAppDelete = await request(
+      `/applications/missing/contacts/${contactA.id}`,
+      'DELETE',
+    );
+    expect(missingAppDelete.status).toBe(404);
+    expect(await missingAppDelete.json()).toMatchObject({ data: { resource: 'application' } });
+
+    for (const contactId of ['missing', contactB.id]) {
+      const res = await request(`/applications/${appA.id}/contacts/${contactId}`, 'DELETE');
+      expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({ data: { resource: 'contact' } });
+    }
+    expect(await db.prisma.contact.findUnique({ where: { id: contactB.id } })).not.toBeNull();
+
+    const deleted = await request(`/applications/${appA.id}/contacts/${contactA.id}`, 'DELETE');
+    expect(deleted.status).toBe(204);
+    expect(await deleted.text()).toBe('');
+    const detail = (await (await request(`/applications/${appA.id}`)).json()) as {
+      contacts: unknown[];
+    };
+    expect(detail.contacts).toEqual([]);
+
+    // Request guard: missing JSON content-type on new write endpoints
+    const noContentTypePost = await fetch(`${base}/applications/${appA.id}/contacts`, {
+      method: 'POST',
+      body: JSON.stringify({ name: 'No CT' }),
+    });
+    expect(noContentTypePost.status).toBe(415);
+    const noContentTypeDelete = await fetch(
+      `${base}/applications/${appB.id}/contacts/${contactB.id}`,
+      { method: 'DELETE' },
+    );
+    expect(noContentTypeDelete.status).toBe(415);
+
+    // Contention (503 + Retry-After) on contact endpoints
+    const service = app.get(ApplicationsService);
+    for (const [methodName, path, httpMethod, body] of [
+      ['addContact', `/applications/${appA.id}/contacts`, 'POST', { name: 'Busy' }],
+      [
+        'updateContact',
+        `/applications/${appB.id}/contacts/${contactB.id}`,
+        'PATCH',
+        { role: 'Busy' },
+      ],
+      ['removeContact', `/applications/${appB.id}/contacts/${contactB.id}`, 'DELETE', undefined],
+    ] as const) {
+      const spy = vi.spyOn(service, methodName).mockRejectedValueOnce(new DatabaseBusyError(null));
+      try {
+        const response = await request(path, httpMethod, body);
+        expect(response.status, methodName).toBe(503);
+        expect(response.headers.get('retry-after'), methodName).toBe('1');
+      } finally {
+        spy.mockRestore();
+      }
+    }
+  });
+
+  it('links a job offer to an application with snapshot fill, conflicts, and contention', async () => {
+    await db.prisma.jobOffer.create({
+      data: {
+        id: 'rest-link-1',
+        source: 'getonbrd',
+        externalId: 'rest-link-1',
+        title: 'Backend Engineer',
+        company: 'Acme',
+        url: 'https://example.com/rest-link-1',
+      },
+    });
+    await db.prisma.jobOffer.create({
+      data: {
+        id: 'rest-link-2',
+        source: 'getonbrd',
+        externalId: 'rest-link-2',
+        title: 'Frontend Engineer',
+        company: 'Beta',
+        url: 'https://example.com/rest-link-2',
+      },
+    });
+    const appA = await db.prisma.application.create({
+      data: {
+        url: 'https://example.com/bare-link-a',
+        title: 'Custom Title',
+        status: 'saved',
+      },
+    });
+    const appB = await db.prisma.application.create({
+      data: { url: 'https://example.com/bare-link-b', status: 'saved' },
+    });
+
+    // Validation
+    for (const body of [{}, { jobOfferId: '' }, { jobOfferId: '   ' }]) {
+      expect((await request(`/applications/${appA.id}/job-offer`, 'POST', body)).status).toBe(400);
+    }
+
+    // 404 application and 404 job
+    const missingApp = await request('/applications/missing/job-offer', 'POST', {
+      jobOfferId: 'rest-link-1',
+    });
+    expect(missingApp.status).toBe(404);
+    expect(await missingApp.json()).toMatchObject({ data: { resource: 'application' } });
+
+    const missingJob = await request(`/applications/${appA.id}/job-offer`, 'POST', {
+      jobOfferId: 'missing-offer',
+    });
+    expect(missingJob.status).toBe(404);
+    expect(await missingJob.json()).toMatchObject({ data: { resource: 'job' } });
+
+    // Success: fills missing snapshot fields while preserving existing title and url
+    const linked = await request(`/applications/${appA.id}/job-offer`, 'POST', {
+      jobOfferId: 'rest-link-1',
+    });
+    expect(linked.status).toBe(200);
+    expect(await linked.json()).toMatchObject({
+      id: appA.id,
+      jobOfferId: 'rest-link-1',
+      url: 'https://example.com/bare-link-a',
+      title: 'Custom Title',
+      company: 'Acme',
+      source: 'getonbrd',
+    });
+    const detail = (await (await request(`/applications/${appA.id}`)).json()) as {
+      events: { type: string; jobOfferId: string | null }[];
+    };
+    expect(detail.events.at(-1)).toMatchObject({
+      type: 'job_offer_linked',
+      jobOfferId: 'rest-link-1',
+    });
+
+    // 409 already-linked
+    expect(
+      (
+        await request(`/applications/${appA.id}/job-offer`, 'POST', {
+          jobOfferId: 'rest-link-2',
+        })
+      ).status,
+    ).toBe(409);
+
+    // 409 offer-taken
+    expect(
+      (
+        await request(`/applications/${appB.id}/job-offer`, 'POST', {
+          jobOfferId: 'rest-link-1',
+        })
+      ).status,
+    ).toBe(409);
+
+    // Contention (503 + Retry-After) during lookup and during link transaction
+    const busy = new Prisma.PrismaClientKnownRequestError('busy', {
+      code: 'P1008',
+      clientVersion: '7.10.1',
+      meta: { driverAdapterError: { cause: { originalCode: 'SQLITE_BUSY' } } },
+    });
+    const findSpy = vi
+      .spyOn(app.get(PrismaService).jobOffer, 'findUnique')
+      .mockRejectedValueOnce(busy);
+    try {
+      const response = await request(`/applications/${appB.id}/job-offer`, 'POST', {
+        jobOfferId: 'rest-link-2',
+      });
+      expect(response.status).toBe(503);
+      expect(response.headers.get('retry-after')).toBe('1');
+    } finally {
+      findSpy.mockRestore();
+    }
+    const txSpy = vi
+      .spyOn(app.get(ApplicationsService), 'linkJobOffer')
+      .mockRejectedValueOnce(new DatabaseBusyError(null));
+    try {
+      const response = await request(`/applications/${appB.id}/job-offer`, 'POST', {
+        jobOfferId: 'rest-link-2',
+      });
+      expect(response.status).toBe(503);
+      expect(response.headers.get('retry-after')).toBe('1');
+    } finally {
+      txSpy.mockRestore();
     }
   });
   it('stores or rejects the same note text through CLI and REST', async () => {

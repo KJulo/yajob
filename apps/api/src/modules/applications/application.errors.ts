@@ -20,6 +20,18 @@ export class ApplicationNotFoundError extends Error {
   }
 }
 
+/** No contact with this id belongs to the given application. */
+export class ContactNotFoundError extends Error {
+  override readonly name = 'ContactNotFoundError';
+
+  constructor(
+    readonly applicationId: string,
+    readonly contactId: string,
+  ) {
+    super(`No contact with id "${contactId}" on application "${applicationId}".`);
+  }
+}
+
 /** The status move is not in `ALLOWED_TRANSITIONS`. */
 export class InvalidStatusTransitionError extends Error {
   override readonly name = 'InvalidStatusTransitionError';

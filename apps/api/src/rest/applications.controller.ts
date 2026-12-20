@@ -120,4 +120,69 @@ export class ApplicationsController {
       }
     });
   }
+  @Implement(contract.applications.addContact)
+  addContact(@Res({ passthrough: true }) response: Response) {
+    return implement(contract.applications.addContact).handler(async ({ input }) => {
+      try {
+        return serializeContact(
+          await this.applications.addContact(input.id, {
+            name: input.name,
+            ...(input.role !== undefined && { role: input.role }),
+            ...(input.email !== undefined && { email: input.email }),
+            ...(input.linkedinUrl !== undefined && { linkedinUrl: input.linkedinUrl }),
+          }),
+        );
+      } catch (error) {
+        return mapRestError(error, () => response.setHeader('Retry-After', '1'));
+      }
+    });
+  }
+  @Implement(contract.applications.updateContact)
+  updateContact(@Res({ passthrough: true }) response: Response) {
+    return implement(contract.applications.updateContact).handler(async ({ input }) => {
+      try {
+        return serializeContact(
+          await this.applications.updateContact(input.id, input.contactId, {
+            ...(input.name !== undefined && { name: input.name }),
+            ...(input.role !== undefined && { role: input.role }),
+            ...(input.email !== undefined && { email: input.email }),
+            ...(input.linkedinUrl !== undefined && { linkedinUrl: input.linkedinUrl }),
+          }),
+        );
+      } catch (error) {
+        return mapRestError(error, () => response.setHeader('Retry-After', '1'));
+      }
+    });
+  }
+  @Implement(contract.applications.removeContact)
+  removeContact(@Res({ passthrough: true }) response: Response) {
+    return implement(contract.applications.removeContact).handler(async ({ input }) => {
+      try {
+        await this.applications.removeContact(input.id, input.contactId);
+        return { status: 204 as const };
+      } catch (error) {
+        return mapRestError(error, () => response.setHeader('Retry-After', '1'));
+      }
+    });
+  }
+  @Implement(contract.applications.linkJobOffer)
+  linkJobOffer(@Res({ passthrough: true }) response: Response) {
+    return implement(contract.applications.linkJobOffer).handler(async ({ input }) => {
+      try {
+        const offer = await this.offers.findById(input.jobOfferId);
+        return serialize(
+          await this.applications.linkJobOffer(input.id, {
+            jobOfferId: input.jobOfferId,
+            ...(offer && {
+              title: offer.title,
+              company: offer.company,
+              source: offer.source,
+            }),
+          }),
+        );
+      } catch (error) {
+        return mapRestError(error, () => response.setHeader('Retry-After', '1'));
+      }
+    });
+  }
 }

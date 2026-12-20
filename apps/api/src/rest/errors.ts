@@ -15,6 +15,7 @@ import {
 } from '../modules/discovery/index.js';
 import {
   ApplicationNotFoundError,
+  ContactNotFoundError,
   JobOfferNotFoundError,
   DuplicateApplicationError,
   ApplicationJobOfferConflictError,
@@ -48,6 +49,8 @@ export function mapRestError(error: unknown, setRetryAfter: () => void): never {
     throw new ORPCError('NOT_FOUND', { data: { resource: 'application' } });
   if (error instanceof JobOfferNotFoundError)
     throw new ORPCError('NOT_FOUND', { data: { resource: 'job' } });
+  if (error instanceof ContactNotFoundError)
+    throw new ORPCError('NOT_FOUND', { data: { resource: 'contact' } });
   if (error instanceof DuplicateApplicationError)
     throw new ORPCError('CONFLICT', {
       data: {
