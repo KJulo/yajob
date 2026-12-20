@@ -185,6 +185,35 @@ function optionalText(value: string | null | undefined): string | null {
   return value === undefined || value === null || BLANK.test(value) ? null : value;
 }
 
+/** Trims ASCII edges and rejects empty or unsafe control/invisible text on required contact fields. */
+function normalizeRequiredContactField(field: string, value: string): string {
+  const trimmed = trimAsciiWhitespace(requireText(field, value));
+  if (hasUnsafeTextChars(trimmed))
+    throw new InvalidApplicationInputError(
+      field,
+      `The ${field} cannot contain invisible or control characters.`,
+    );
+  if (trimmed.trim() === '')
+    throw new InvalidApplicationInputError(field, `The ${field} cannot be empty.`);
+  return trimmed;
+}
+
+/** Trims ASCII edges, maps blank/missing to `null`, and rejects unsafe control/invisible text. */
+function normalizeOptionalContactField(
+  field: string,
+  value: string | null | undefined,
+): string | null {
+  const raw = optionalText(value);
+  if (raw === null) return null;
+  const trimmed = trimAsciiWhitespace(raw);
+  if (hasUnsafeTextChars(trimmed))
+    throw new InvalidApplicationInputError(
+      field,
+      `The ${field} cannot contain invisible or control characters.`,
+    );
+  return trimmed.trim() === '' ? null : trimmed;
+}
+
 function isKnownError(error: unknown, code: string): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === code;
 }
@@ -606,7 +635,10 @@ export class ApplicationsService {
   /** Adds a contact to an application. Counts as activity: it bumps `updatedAt`. */
   async addContact(id: string, input: AddContactInput): Promise<Contact> {
     return this.busyAware(async () => {
-      const name = requireText('contact name', input.name);
+      const name = normalizeRequiredContactField('name', input.name);
+      const role = normalizeOptionalContactField('role', input.role);
+      const email = normalizeOptionalContactField('email', input.email);
+      const linkedinUrl = normalizeOptionalContactField('linkedinUrl', input.linkedinUrl);
       return this.prisma.$transaction(async (tx) => {
         const current = await this.lock(tx, id);
         const now = await this.nextEventTime(tx, id);
@@ -621,9 +653,9 @@ export class ApplicationsService {
           data: {
             applicationId: id,
             name,
-            role: optionalText(input.role),
-            email: optionalText(input.email),
-            linkedinUrl: optionalText(input.linkedinUrl),
+            role,
+            email,
+            linkedinUrl,
             createdAt: now,
           },
         });
@@ -635,10 +667,12 @@ export class ApplicationsService {
   async updateContact(id: string, contactId: string, input: UpdateContactInput): Promise<Contact> {
     return this.busyAware(async () => {
       const data: Prisma.ContactUpdateInput = {};
-      if (input.name !== undefined) data.name = requireText('contact name', input.name);
-      if (input.role !== undefined) data.role = optionalText(input.role);
-      if (input.email !== undefined) data.email = optionalText(input.email);
-      if (input.linkedinUrl !== undefined) data.linkedinUrl = optionalText(input.linkedinUrl);
+      if (input.name !== undefined) data.name = normalizeRequiredContactField('name', input.name);
+      if (input.role !== undefined) data.role = normalizeOptionalContactField('role', input.role);
+      if (input.email !== undefined)
+        data.email = normalizeOptionalContactField('email', input.email);
+      if (input.linkedinUrl !== undefined)
+        data.linkedinUrl = normalizeOptionalContactField('linkedinUrl', input.linkedinUrl);
       if (Object.keys(data).length === 0) {
         throw new InvalidApplicationInputError(
           'contact',

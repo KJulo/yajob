@@ -3,6 +3,7 @@ import { Implement, implement } from '@orpc/nest';
 import { contract } from '@yajob/shared';
 import {
   ApplicationsService,
+  JobOfferNotFoundError,
   type Application,
   type ApplicationEvent,
   type Contact,
@@ -170,14 +171,13 @@ export class ApplicationsController {
     return implement(contract.applications.linkJobOffer).handler(async ({ input }) => {
       try {
         const offer = await this.offers.findById(input.jobOfferId);
+        if (!offer) throw new JobOfferNotFoundError(input.jobOfferId);
         return serialize(
           await this.applications.linkJobOffer(input.id, {
-            jobOfferId: input.jobOfferId,
-            ...(offer && {
-              title: offer.title,
-              company: offer.company,
-              source: offer.source,
-            }),
+            jobOfferId: offer.id,
+            title: offer.title,
+            company: offer.company,
+            source: offer.source,
           }),
         );
       } catch (error) {

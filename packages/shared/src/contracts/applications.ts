@@ -43,8 +43,8 @@ const errors = {
   CONFLICT: {
     data: z
       .object({
-        reason: z.enum(['url', 'offer']),
-        applicationId: z.string(),
+        reason: z.enum(['url', 'offer', 'already-linked', 'offer-taken']),
+        applicationId: z.string().optional(),
         jobOfferId: z.string().optional(),
       })
       .optional(),

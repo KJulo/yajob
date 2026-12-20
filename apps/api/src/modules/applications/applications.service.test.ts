@@ -1025,11 +1025,25 @@ describe('ApplicationsService', () => {
       expect(stored.updatedAt.getTime()).toBeGreaterThan(created.updatedAt.getTime());
     });
 
-    it('rejects an empty name and an unknown application', async () => {
+    it('rejects an empty name, unsafe characters in any field, and an unknown application', async () => {
       const { id } = await applications.create({ url: 'https://example.com/a' });
-      await expect(applications.addContact(id, { name: '' })).rejects.toBeInstanceOf(
-        InvalidApplicationInputError,
-      );
+      await expect(applications.addContact(id, { name: '' })).rejects.toMatchObject({
+        name: 'InvalidApplicationInputError',
+        field: 'name',
+      });
+      await expect(applications.addContact(id, { name: 'Ana\u001b[31m' })).rejects.toMatchObject({
+        name: 'InvalidApplicationInputError',
+        field: 'name',
+      });
+      await expect(
+        applications.addContact(id, { name: 'Ana', role: 'Tech\u200bRecruiter' }),
+      ).rejects.toMatchObject({ name: 'InvalidApplicationInputError', field: 'role' });
+      await expect(
+        applications.addContact(id, { name: 'Ana', email: 'ana\u0007@example.com' }),
+      ).rejects.toMatchObject({ name: 'InvalidApplicationInputError', field: 'email' });
+      await expect(
+        applications.addContact(id, { name: 'Ana', linkedinUrl: 'https://linkedin.com/\u202eana' }),
+      ).rejects.toMatchObject({ name: 'InvalidApplicationInputError', field: 'linkedinUrl' });
       await expect(applications.addContact('missing', { name: 'Ana' })).rejects.toBeInstanceOf(
         ApplicationNotFoundError,
       );
@@ -1083,6 +1097,19 @@ describe('ApplicationsService', () => {
         await expect(
           applications.updateContact(appA.id, contactA.id, { name }),
         ).rejects.toBeInstanceOf(InvalidApplicationInputError);
+      }
+      for (const [field, input] of [
+        ['name', { name: 'Ana\u001b[31m' }],
+        ['role', { role: 'Tech\u200bRecruiter' }],
+        ['email', { email: 'ana\u0007@example.com' }],
+        ['linkedinUrl', { linkedinUrl: 'https://linkedin.com/\u202eana' }],
+      ] as const) {
+        await expect(applications.updateContact(appA.id, contactA.id, input)).rejects.toMatchObject(
+          {
+            name: 'InvalidApplicationInputError',
+            field,
+          },
+        );
       }
       await expect(
         applications.updateContact('missing', contactA.id, { name: 'New' }),

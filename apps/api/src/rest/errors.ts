@@ -60,11 +60,15 @@ export function mapRestError(error: unknown, setRetryAfter: () => void): never {
       },
     });
   if (error instanceof InvalidStatusTransitionError) throw new ORPCError('UNPROCESSABLE_CONTENT');
-  if (
-    error instanceof ApplicationJobOfferConflictError ||
-    error instanceof FollowUpOnFinalApplicationError
-  )
-    throw new ORPCError('CONFLICT');
+  if (error instanceof ApplicationJobOfferConflictError)
+    throw new ORPCError('CONFLICT', {
+      data: {
+        reason: error.reason,
+        ...(error.applicationId && { applicationId: error.applicationId }),
+        jobOfferId: error.jobOfferId,
+      },
+    });
+  if (error instanceof FollowUpOnFinalApplicationError) throw new ORPCError('CONFLICT');
   if (error instanceof InvalidApplicationInputError || error instanceof InvalidJobOfferQueryError)
     throw new ORPCError('BAD_REQUEST');
   throw error;

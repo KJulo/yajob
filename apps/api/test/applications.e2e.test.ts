@@ -21,11 +21,10 @@ describe('applications REST', () => {
   const request = (path: string, method = 'GET', body?: object) =>
     fetch(`${base}${path}`, {
       method,
-      ...(body !== undefined
-        ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
-        : method !== 'GET'
-          ? { headers: { 'content-type': 'application/json' } }
-          : {}),
+      ...(body !== undefined && {
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
     });
   beforeAll(async () => {
     db = await createTestDatabase();
@@ -290,8 +289,15 @@ describe('applications REST', () => {
     const contactB = (await createdB.json()) as { id: string; role: string | null };
     expect(contactB.role).toBeNull();
 
-    // Validation on POST
-    for (const body of [{}, { name: '' }, { name: '   ' }, { name: null }]) {
+    // Validation on POST (including control and invisible characters)
+    for (const body of [
+      {},
+      { name: '' },
+      { name: '   ' },
+      { name: null },
+      { name: 'Ana\u001b[31m' },
+      { name: 'Ana', role: 'Tech\u200bRecruiter' },
+    ]) {
       expect((await request(`/applications/${appA.id}/contacts`, 'POST', body)).status).toBe(400);
     }
     const missingAppPost = await request('/applications/missing/contacts', 'POST', { name: 'Ana' });
@@ -314,8 +320,15 @@ describe('applications REST', () => {
       linkedinUrl: 'https://www.linkedin.com/in/ana',
     });
 
-    // Validation on PATCH: empty body, empty/blank/null name
-    for (const body of [{}, { name: '' }, { name: '   ' }, { name: null }]) {
+    // Validation on PATCH: empty body, empty/blank/null name, control and invisible characters
+    for (const body of [
+      {},
+      { name: '' },
+      { name: '   ' },
+      { name: null },
+      { name: 'Ana\u001b[31m' },
+      { role: 'Tech\u200bRecruiter' },
+    ]) {
       expect(
         (await request(`/applications/${appA.id}/contacts/${contactA.id}`, 'PATCH', body)).status,
       ).toBe(400);
@@ -363,17 +376,19 @@ describe('applications REST', () => {
     };
     expect(detail.contacts).toEqual([]);
 
-    // Request guard: missing JSON content-type on new write endpoints
+    // Request guard: bodiless DELETE succeeds without Content-Type (checked above),
+    // while POST or DELETE carrying a non-JSON body is still rejected with 415.
     const noContentTypePost = await fetch(`${base}/applications/${appA.id}/contacts`, {
       method: 'POST',
       body: JSON.stringify({ name: 'No CT' }),
     });
     expect(noContentTypePost.status).toBe(415);
-    const noContentTypeDelete = await fetch(
-      `${base}/applications/${appB.id}/contacts/${contactB.id}`,
-      { method: 'DELETE' },
-    );
-    expect(noContentTypeDelete.status).toBe(415);
+    const nonJsonDelete = await fetch(`${base}/applications/${appB.id}/contacts/${contactB.id}`, {
+      method: 'DELETE',
+      headers: { 'content-type': 'text/plain' },
+      body: 'x=1',
+    });
+    expect(nonJsonDelete.status).toBe(415);
 
     // Contention (503 + Retry-After) on contact endpoints
     const service = app.get(ApplicationsService);
@@ -469,23 +484,30 @@ describe('applications REST', () => {
       jobOfferId: 'rest-link-1',
     });
 
-    // 409 already-linked
-    expect(
-      (
-        await request(`/applications/${appA.id}/job-offer`, 'POST', {
-          jobOfferId: 'rest-link-2',
-        })
-      ).status,
-    ).toBe(409);
+    // 404 job even when application is already linked
+    const missingJobOnLinked = await request(`/applications/${appA.id}/job-offer`, 'POST', {
+      jobOfferId: 'missing-offer',
+    });
+    expect(missingJobOnLinked.status).toBe(404);
+    expect(await missingJobOnLinked.json()).toMatchObject({ data: { resource: 'job' } });
 
-    // 409 offer-taken
-    expect(
-      (
-        await request(`/applications/${appB.id}/job-offer`, 'POST', {
-          jobOfferId: 'rest-link-1',
-        })
-      ).status,
-    ).toBe(409);
+    // 409 already-linked with structured conflict data
+    const alreadyLinked = await request(`/applications/${appA.id}/job-offer`, 'POST', {
+      jobOfferId: 'rest-link-2',
+    });
+    expect(alreadyLinked.status).toBe(409);
+    expect(await alreadyLinked.json()).toMatchObject({
+      data: { reason: 'already-linked', applicationId: appA.id, jobOfferId: 'rest-link-1' },
+    });
+
+    // 409 offer-taken with structured conflict data
+    const offerTaken = await request(`/applications/${appB.id}/job-offer`, 'POST', {
+      jobOfferId: 'rest-link-1',
+    });
+    expect(offerTaken.status).toBe(409);
+    expect(await offerTaken.json()).toMatchObject({
+      data: { reason: 'offer-taken', jobOfferId: 'rest-link-1' },
+    });
 
     // Contention (503 + Retry-After) during lookup and during link transaction
     const busy = new Prisma.PrismaClientKnownRequestError('busy', {
