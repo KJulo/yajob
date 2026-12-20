@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, renameSync, rmSync, mkdirSync, linkSync, copyFileSync, openSync, closeSync, fsyncSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { checkDatabase } from './lib/check-database.mjs';
 import { DEFAULT_DATABASE_URL, isInMemorySqlitePath, resolveSqlitePath } from '/app/dist/config/database-url.js';
 import { API_ROOT } from '/app/dist/config/paths.js';
@@ -62,26 +63,54 @@ try {
 
   const hadDatabase = existsSync(path);
   let previousPath;
-  if (['-journal', '-wal'].some((suffix) => existsSync(path + suffix))) {
-    throw new Error('Database has a journal or WAL; stop the API first');
-  }
-  if (hadDatabase) {
-    previousPath = uniquePreviousPath(path);
-    try {
-      linkSync(path, previousPath);
-    } catch (error) {
-      if (!['EXDEV', 'EPERM', 'ENOTSUP', 'EOPNOTSUPP'].includes(error.code)) throw error;
-      copyFileSync(path, previousPath, 1);
+  let current;
+  let locked = false;
+  const movedSidecars = [];
+  try {
+    if (hadDatabase) {
+      current = new DatabaseSync(path);
+      try {
+        current.exec('PRAGMA busy_timeout = 2000');
+        current.exec('BEGIN EXCLUSIVE');
+        locked = true;
+      } catch (error) {
+        if ((error.errcode & 255) === 5 || (error.errcode & 255) === 6) {
+          throw new Error('API is still using the database; stop it first with docker compose stop api');
+        }
+        throw error;
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+      if (signalled) throw new Error('Interrupted');
+      previousPath = uniquePreviousPath(path);
+      try {
+        linkSync(path, previousPath);
+      } catch (error) {
+        if (!['EXDEV', 'EPERM', 'ENOTSUP', 'EOPNOTSUPP'].includes(error.code)) throw error;
+        copyFileSync(path, previousPath, 1);
+        const previous = openSync(previousPath, 'r');
+        try { fsyncSync(previous); } finally { closeSync(previous); }
+      }
+      for (const suffix of sidecarSuffixes) {
+        if (existsSync(path + suffix)) {
+          renameSync(path + suffix, previousPath + suffix);
+          movedSidecars.push(suffix);
+        }
+      }
+    } else if (sidecarSuffixes.some((suffix) => existsSync(path + suffix))) {
+      throw new Error('Database sidecars exist without a database; remove them before restoring');
     }
-    if (existsSync(path + '-shm')) renameSync(path + '-shm', previousPath + '-shm');
-  } else if (existsSync(path + '-shm')) {
-    rmSync(path + '-shm');
+    renameSync(temporaryPath, path);
+    movedTemporary = true;
+    const directory = openSync(dirname(path), 'r');
+    try { fsyncSync(directory); } finally { closeSync(directory); }
+  } finally {
+    if (!movedTemporary && previousPath) {
+      for (const suffix of movedSidecars.reverse()) renameSync(previousPath + suffix, path + suffix);
+    }
+    if (current) {
+      try { if (locked) current.exec('ROLLBACK'); } finally { current.close(); }
+    }
   }
-  renameSync(temporaryPath, path);
-  movedTemporary = true;
-  const directory = openSync(dirname(path), 'r');
-  try { fsyncSync(directory); } finally { closeSync(directory); }
-  await new Promise((resolve) => setImmediate(resolve));
   const kept = hadDatabase ? `; previous database kept at ${previousPath}` : '';
   console.error(
     `Restored database to ${path}${kept}. A running API keeps using the old file and its writes may fail or go to the replaced file; restart it with docker compose restart api.`,
@@ -92,5 +121,5 @@ try {
 } finally {
   cleanupTemporary();
   temporaryPath = undefined;
-  if (signalled) process.exitCode = signalled;
+  if (signalled && !movedTemporary) process.exitCode = signalled;
 }

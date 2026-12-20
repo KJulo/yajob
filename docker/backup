@@ -9,9 +9,7 @@ import { DEFAULT_DATABASE_URL, isInMemorySqlitePath, resolveSqlitePath } from '/
 import { API_ROOT } from '/app/dist/config/paths.js';
 
 let temporaryDirectory;
-let signalled;
 function interrupt(code) {
-  signalled ??= code;
   if (temporaryDirectory) rmSync(temporaryDirectory, { recursive: true, force: true });
   process.exit(code);
 }

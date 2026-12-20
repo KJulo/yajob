@@ -20,9 +20,7 @@ export function checkDatabase(path, apiRoot) {
         .map((entry) => entry.name),
     );
     const unknown = database
-      .prepare(
-        'SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL',
-      )
+      .prepare('SELECT migration_name FROM _prisma_migrations WHERE rolled_back_at IS NULL')
       .all()
       .map((row) => row.migration_name)
       .filter((name) => !known.has(name));

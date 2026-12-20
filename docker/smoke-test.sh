@@ -9,14 +9,16 @@ backup=$(mktemp)
 
 cleanup() {
   status=$?
-  if [ "$status" -ne 0 ]; then docker logs "$container_id" >&2 || true; fi
-  docker rm -fv "$container_id" ${auth_id:+"$auth_id"} >/dev/null 2>&1 || true
-  docker volume rm "$restore_volume" >/dev/null 2>&1 || true
+  if [ -n "${container_id:-}" ]; then
+    if [ "$status" -ne 0 ]; then docker logs "$container_id" >&2 || true; fi
+    docker rm -fv "$container_id" ${auth_id:+"$auth_id"} "${name}-restore" >/dev/null 2>&1 || true
+    docker volume rm "$restore_volume" >/dev/null 2>&1 || true
+  fi
   rm -f "$backup"
 }
+trap cleanup EXIT
 if [ -n "$(docker ps -aq --filter "name=^/${name}$")" ] || [ -n "$(docker ps -aq --filter "name=^/${auth_name}$")" ] || [ -n "$(docker ps -aq --filter "name=^/${name}-restore$")" ]; then
   echo "A smoke test container name already exists" >&2
-  rm -f "$backup"
   exit 1
 fi
 
@@ -37,7 +39,6 @@ wait_for_health() {
 }
 
 container_id=$(docker run -d --name "$name" --network none "$image")
-trap cleanup EXIT
 wait_for_health "$name"
 
 timeout 30s docker exec "$name" backup > "$backup"
